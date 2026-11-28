@@ -53,6 +53,9 @@ def test_draft_sentence_until_approved(client, monkeypatch, path: str) -> None:
     # Plain sentence first in the main column: no box, banner or pill class.
     assert re.search(r'<main[^>]*>\s*<p id="legal-draft"><strong>DRAFT\.</strong>', html)
     monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    # Placeholders remain in the repository copy: the DRAFT sentence stays.
+    assert DRAFT in _html(client, path)
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
     assert DRAFT not in _html(client, path)
 
 

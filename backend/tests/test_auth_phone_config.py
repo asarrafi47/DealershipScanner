@@ -74,6 +74,7 @@ def prod(monkeypatch):
     from backend.auth.phone import legal
 
     monkeypatch.setattr(legal, "missing_legal_pages", lambda *a, **k: [])  # card S14's pages: own tests
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])  # a fully filled copy
     return monkeypatch
 
 

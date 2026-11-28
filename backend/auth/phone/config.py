@@ -324,6 +324,8 @@ def soft_problems_for_production() -> list[str]:
     ] if allow_list_unparsable_count() else [])
     if legal_pages_approved_version() != CONSENT_TEXT_VERSION:
         problems.append("LEGAL_PAGES_APPROVED_VERSION (must equal the consent text version)")
+    else:
+        _try("LEGAL_PAGES_APPROVED_VERSION", _legal_placeholder_problems)
     _try("TRUSTED_PROXY_CIDRS", lambda: [
         "TRUSTED_PROXY_CIDRS (set it to cloudflare: with TRUSTED_PROXY_HOPS of 2 or more and no trusted "
         "ranges, a request sent straight to the origin picks its own address and escapes every per-address limit)"
@@ -344,6 +346,15 @@ def soft_problems_for_production() -> list[str]:
             problems.append("TWILIO_VERIFY_SERVICE_SID")
     problems.extend(_legal_problems())
     return problems
+
+
+def _legal_placeholder_problems() -> list[str]:
+    from backend.auth.phone import legal  # local: legal imports this module
+
+    found = legal.unfilled_placeholders()
+    if not found:
+        return []
+    return ["LEGAL_PAGES_APPROVED_VERSION (the legal pages still contain %d owner placeholder(s))" % len(found)]
 
 
 def missing_for_production() -> list[str]:
