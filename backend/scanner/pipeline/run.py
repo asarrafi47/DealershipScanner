@@ -184,7 +184,8 @@ def _run(args) -> int:
                 rows_kept = int(r.get("rows_stamped") if r.get("rows_stamped") is not None else (r.get("rows") or 0))
                 r["reconcile"] = reconcile_dealer(conn, did, since_iso, known[did], rows_kept, str(r.get("verdict")),
                                                   dry_run=args.no_reconcile, baseline_buckets=known_buckets[did],
-                                                  rows_buckets=bucket_counts(conn, did, since_iso=since_iso))
+                                                  rows_buckets=bucket_counts(conn, did, since_iso=since_iso),
+                                                  feed_truncated=r.get("feed_truncated"))
             except Exception as exc:  # noqa: BLE001
                 r["reconcile"] = {"error": str(exc)[:120]}
             results.append(r)

@@ -335,7 +335,8 @@ def run_lifecycle_pass(results: list[dict[str, Any]], dealers: dict[str, dict[st
                 r2["reconcile"] = reconcile_dealer(conn, did, retry_since.isoformat(), known.get(did, 0), rows_kept2,
                                                    str(r2.get("verdict")), dry_run=no_reconcile,
                                                    baseline_buckets=(known_buckets or {}).get(did) or {},
-                                                   rows_buckets=bucket_counts(conn, did, since_iso=retry_since.isoformat()))
+                                                   rows_buckets=bucket_counts(conn, did, since_iso=retry_since.isoformat()),
+                                                   feed_truncated=r2.get("feed_truncated"))
             except Exception as exc:  # noqa: BLE001
                 r2["reconcile"] = {"error": str(exc)[:120]}
             for k in ("lifecycle", "lifecycle_detail", "lifecycle_route"):
