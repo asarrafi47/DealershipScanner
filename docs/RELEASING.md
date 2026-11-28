@@ -329,7 +329,7 @@ Verify: `python -m pytest backend/tests/test_secret_scan.py -q -p no:cacheprovid
 (scratch repositories, no network), and `python3 scripts/secret_scan.py --all` prints
 `secret_scan: OK`.
 
-## Dependencies and base images
+## Dependencies, base images and vendored files
 
 The images and CI install exactly what is locked, checked by hash. Nothing is resolved at
 build time.
@@ -374,6 +374,10 @@ build time.
   operator's explicit, logged opt-out; there is no silent fallback.
 - **CI image check.** The `docker-images` job builds the three images and runs
   `scripts/ci/docker_smoke.sh <web|scanner|discovery> <image>`, which also runs locally.
+- **Vendored front-end files.** `frontend/static/vendor/VENDORED.json` lists each library
+  under `frontend/static/vendor/` with its version, npm tarball, `dist.integrity` and the
+  sha256 of every copied file; `backend/tests/test_vendored_static.py` checks the files and
+  their version headers against it.
 
 ## CI runs per release
 
