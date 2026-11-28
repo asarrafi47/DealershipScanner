@@ -106,8 +106,15 @@ def test_privacy_content(client) -> None:
         "Rate-limit counters keyed by a one-way hash are kept up to 35 days",
         "Backups are overwritten on the provider's schedule",
         "ZIP code area", "13 or older",
+        # What the code underneath does: logs carry a length and digest, the assistant transcript is
+        # in session storage and cleared at sign-out, history ages out, export and delete are self-service.
+        "a short keyed digest of it, never its text", "session storage", "Signing out clears the site's storage",
+        "deletes them automatically once they pass that age", "Delete my account", "Download my data",
+        "recognised for that number's sign-in limits",
     ):
         assert piece in text, piece
+    assert "first 120 characters" not in text
+    assert "the sidebar assistant's recent conversation and last search, the ZIP" not in text
 
 
 @pytest.mark.parametrize("path", PAGES)
