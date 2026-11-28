@@ -14,6 +14,8 @@
 #      /data that already holds a root-owned file from an "earlier deploy": the process must end up as
 #      uid 10001 with no_new_privs set and be able to write the old file and new ones;
 #   2. started with --user 10001 directly and no volume: the image's own dirs must be enough.
+# Both times every directory in the image's APP_WRITABLE_DIRS (set in its Dockerfile, the one list of
+# what app writes) must be app-owned and take a new file, while /app and the code under it refuse one.
 # What each kind must do on top:
 #   web        gunicorn answers GET /health with 200, every process in the container is uid 10001,
 #              and the baked embedding model loads offline as app;
@@ -69,6 +71,19 @@ probe_user='
   touch "$HOME/.smoke" && rm "$HOME/.smoke"
   t="$(mktemp)" && rm "$t"
 '
+# Every directory the image says app writes (APP_WRITABLE_DIRS, from its Dockerfile) is app-owned and
+# takes a new file; /app itself and the code stay read-only.
+probe_dirs='
+  test -n "${APP_WRITABLE_DIRS:-}" || { echo "APP_WRITABLE_DIRS is not set in the image" >&2; exit 1; }
+  for d in $APP_WRITABLE_DIRS; do
+    test "$(stat -L -c %u "$d")" = '"$APP_UID"' || { echo "$d is owned by uid $(stat -L -c %u "$d")" >&2; exit 1; }
+    f="$d/.smoke-write.$$"
+    { touch "$f" && rm "$f"; } || { echo "$d is not writable as uid $(id -u)" >&2; exit 1; }
+    echo "writable as $(id -u): $d"
+  done
+  ! touch /app/.smoke-write 2>/dev/null || { echo "/app is writable as uid $(id -u)" >&2; exit 1; }
+  ! touch /app/backend/.smoke-write 2>/dev/null || { echo "/app/backend is writable as uid $(id -u)" >&2; exit 1; }
+'
 # Root start only: the wrapper's setpriv sets no_new_privs, so no setuid binary can raise privileges.
 probe_nnp='
   grep -q "^NoNewPrivs:[[:space:]]*1" /proc/self/status || { echo "no_new_privs is not set" >&2; exit 1; }
@@ -108,10 +123,12 @@ case "$kind" in
       -e DEALER_PORTAL_DB_PATH=/data/dealer_portal.db -e BACKGROUND_WARM=0 -e AGGREGATE_WARM_CAP_S=5
     )
 
-    step "root start, root-owned volume: user, volume, uploads and logs"
-    run_wrapped -v "$vol:/data" -- "$probe_user $probe_nnp $probe_volume
-      touch /app/uploads/.w /app/comment_uploads/.w /app/logs/.w /opt/pgeocode/.w
-      ! touch /app/backend/.w 2>/dev/null" || fail "root start probe"
+    step "root start, root-owned volume: user, volume and every writable dir"
+    run_wrapped -v "$vol:/data" -- "$probe_user $probe_nnp $probe_volume $probe_dirs
+      touch /opt/pgeocode/.w" || fail "root start probe"
+
+    step "--user $APP_UID, no volume: every writable dir"
+    run_wrapped --user "$APP_UID" -- "$probe_user $probe_dirs touch /opt/pgeocode/.w" || fail "--user dirs probe"
 
     step "root start: gunicorn answers /health and runs as $APP_UID"
     docker run -d --name "$cname" -v "$vol:/data" "${web_env[@]}" "$image" >/dev/null
@@ -146,7 +163,7 @@ print('processes:', len(uids), 'all uid $APP_UID')" || fail "a process runs as a
     docker rm -f "$cname" >/dev/null
 
     step "a start command (web-cards style) also runs as $APP_UID"
-    docker run --rm --network none "$image" "$probe_user" || fail "start command probe"
+    docker run --rm --network none "$image" "$probe_user $probe_dirs" || fail "start command probe"
 
     step "baked embedding model loads offline as $APP_UID"
     docker run --rm --network none "$image" python -c "
@@ -181,22 +198,21 @@ assert scan_lock.acquire_scan_lock(), \"could not take the scan lock\"
 import os; assert os.path.exists(\"/data/workspace/scanner.lock\")
 scan_lock.release_scan_lock()
 print(\"scan lock ok\")"
-      touch /app/debug/.w /app/logs/.w
-      ! touch /app/backend/.w 2>/dev/null
+      touch /app/workspace/.smoke-write && rm /app/workspace/.smoke-write
     '
-    step "root start, root-owned volume: import sweep, workspace link, scan lock"
+    step "root start, root-owned volume: import sweep, workspace link, scan lock, writable dirs"
     docker run --rm --network none -v "$vol:/data" -e KMAC_VAULT_AUTO=0 "$image" \
-      sh -c "$probe_user $probe_nnp $probe_volume $scanner_probe" || fail "root start probe"
+      sh -c "$probe_user $probe_nnp $probe_volume $probe_dirs $scanner_probe" || fail "root start probe"
 
     step "root start: the default command runs (idle without SCAN_FLEET) as $APP_UID"
     out="$(docker run --rm --network none -v "$vol:/data" -e KMAC_VAULT_AUTO=0 -e SCAN_FLEET=0 "$image" 2>&1)" \
       || { echo "$out" | tail -30; fail "default command exited non-zero"; }
     echo "$out" | tail -5
 
-    step "--user $APP_UID, no volume: import sweep, workspace link, scan lock"
+    step "--user $APP_UID, no volume: import sweep, workspace link, scan lock, writable dirs"
     docker run --rm --network none --user "$APP_UID" -e KMAC_VAULT_AUTO=0 "$image" \
       sh -c "mkdir -p /app/workspace/dealer_logs/old && touch /app/workspace/dealer_logs/old/summary.md
-             $probe_user $scanner_probe" || fail "--user probe"
+             $probe_user $probe_dirs $scanner_probe" || fail "--user probe"
     ;;
 
   discovery)
@@ -255,10 +271,6 @@ asyncio.run(main())
 PY
       "
     }
-    dirs_probe='
-      touch /app/workspace/.w /app/debug/.w /app/logs/.w
-      ! touch /app/backend/.w 2>/dev/null
-    '
     # Docker's default seccomp profile refuses the unprivileged user namespace Chromium's sandbox
     # needs, so the sandboxed launches run with seccomp=unconfined (what a host that allows user
     # namespaces looks like). Under the default profile the launch must fail loudly, never fall back.
@@ -268,11 +280,11 @@ PY
     userns=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined)
 
     step "root start, root-owned volume, host allows user namespaces: sandboxed Chromium as $APP_UID"
-    run_wrapped -v "$vol:/data" "${userns[@]}" -- "$probe_user $probe_nnp $probe_volume $dirs_probe $(browser_probe sandbox)" \
+    run_wrapped -v "$vol:/data" "${userns[@]}" -- "$probe_user $probe_nnp $probe_volume $probe_dirs $(browser_probe sandbox)" \
       || fail "root start sandbox probe"
 
     step "--user $APP_UID, host allows user namespaces: sandboxed Chromium"
-    run_wrapped --user "$APP_UID" "${userns[@]}" -- "$probe_user $dirs_probe $(browser_probe sandbox)" \
+    run_wrapped --user "$APP_UID" "${userns[@]}" -- "$probe_user $probe_dirs $(browser_probe sandbox)" \
       || fail "--user sandbox probe"
 
     step "Docker's default seccomp profile: the sandboxed launch is refused loudly"

@@ -2,8 +2,8 @@
 # Privilege drop shared by Dockerfile.web, Dockerfile.scanner and Dockerfile.discovery.
 #
 # Every image has a fixed user `app` (uid/gid 10001). The code under /app is owned by root and
-# read-only to it; the image creates the few directories the app writes (uploads, logs, caches,
-# the scanner workspace) owned by app at build time.
+# read-only to it; each Dockerfile lists the directories the app writes in APP_WRITABLE_DIRS and
+# creates them owned by app at build time.
 #
 # Railway starts containers as root and mounts the service volume at /data owned by root, with
 # whatever an earlier root-run deploy left in it (users.db and its WAL files on web, the

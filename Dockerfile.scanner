@@ -43,8 +43,11 @@ COPY . .
 # (dealer logs, recipe cache, pipeline run dirs, scanner.lock): /app/workspace is a symlink onto the
 # volume, /data/workspace. Built in here so `docker run --user 10001` works without a root start; a root
 # start (Railway) gets the wrapper to chown the volume and repoint the link at $SCAN_DATA_DIR/workspace
-# (APP_LINK_WORKSPACE=1). debug/ and logs/ take the occasional debug capture.
-RUN install -d -o app -g app /data /data/workspace /app/debug /app/logs \
+# (APP_LINK_WORKSPACE=1). debug/ and logs/ take the occasional debug capture. APP_WRITABLE_DIRS lists
+# every directory app writes; scripts/ci/docker_smoke.sh writes a file in each (and through the link) as
+# app, and backend/tests/test_dockerfiles.py checks the code's default write paths against it.
+ENV APP_WRITABLE_DIRS="/data /data/workspace /app/debug /app/logs"
+RUN install -d -o app -g app $APP_WRITABLE_DIRS \
     && ln -s /data/workspace /app/workspace \
     && chmod +x /app/scripts/railway_scan_fleet.sh /app/scripts/docker-entrypoint-app-user.sh
 

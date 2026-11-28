@@ -77,9 +77,24 @@ COPY . .
 # then precompressed .gz/.br siblings for /static (served by backend/web/static.py::_static_view).
 RUN python scripts/build_static_compressed.py --quiet
 
-# The code stays root-owned (read-only to app). app writes only /data (the volume: user SQLite files),
-# the upload dirs (DEALER_UPLOAD_ROOT and COMMENT_UPLOAD_DIR default to these) and logs/.
-RUN install -d -o app -g app /data /app/uploads /app/comment_uploads /app/logs \
+# The code stays root-owned (read-only to app). APP_WRITABLE_DIRS is every directory app writes in this
+# image; each is created app-owned here, scripts/ci/docker_smoke.sh writes a file in each as app, and
+# backend/tests/test_dockerfiles.py checks the code's default write paths against the list.
+#   /data                     the volume: the SQLite files that USERS_DB_PATH, DEV_USERS_DB_PATH and
+#                             DEALER_PORTAL_DB_PATH name on Railway
+#   /app/uploads              dealer photo uploads (DEALER_UPLOAD_ROOT defaults to uploads/dealer)
+#   /app/comment_uploads      comment images (COMMENT_UPLOAD_DIR default)
+#   /app/logs                 opt-in file logs (for example MFA_ACTION_LOG_PATH=logs/mfa_actions.jsonl)
+#   /app/car_window_stickers  stored window-sticker PDFs and their preview PNGs
+#                             (backend/enrichment/window_sticker_service.py)
+#   /app/workspace            admin incomplete-listing exports (workspace/incomplete_exports) and the /dev
+#                             console's dealer pipeline runs (workspace/pipeline/dev, dealer_logs, recipes,
+#                             scanlogs, scanner.lock)
+#   /app/debug                failure captures of a scan the /dev console starts
+# /opt/pgeocode (above) is app-owned too. Apart from /data these are in the container layer, not on
+# the volume, as they were when the image ran as root.
+ENV APP_WRITABLE_DIRS="/data /app/uploads /app/comment_uploads /app/logs /app/car_window_stickers /app/workspace /app/debug"
+RUN install -d -o app -g app $APP_WRITABLE_DIRS \
     && chmod +x /app/scripts/docker-entrypoint-app-user.sh /app/scripts/docker-entrypoint-web.sh
 
 EXPOSE 8000

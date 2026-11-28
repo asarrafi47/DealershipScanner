@@ -44,10 +44,14 @@ RUN playwright install chromium && playwright install-deps chromium
 
 COPY . .
 
-# The code stays root-owned (read-only to app); app writes workspace/ (recipes, discovery logs), debug/
-# and logs/. Chromium runs with its sandbox on (backend/scanner/browser_gate.py), which needs a non-root
-# user; DISCOVERY_CHROMIUM_NO_SANDBOX=1 is the operator opt-out for a host where it cannot start.
-RUN install -d -o app -g app /data /app/workspace /app/debug /app/logs \
+# The code stays root-owned (read-only to app). APP_WRITABLE_DIRS lists every directory app writes:
+# /data, workspace/ (recipes, dealer and discovery logs, workspace/debug captures, platform and rooftop
+# candidate files), debug/ and logs/. scripts/ci/docker_smoke.sh writes a file in each as app, and
+# backend/tests/test_dockerfiles.py checks the code's default write paths against the list.
+# Chromium runs with its sandbox on (backend/scanner/browser_gate.py), which needs a non-root user;
+# DISCOVERY_CHROMIUM_NO_SANDBOX=1 is the operator opt-out for a host where it cannot start.
+ENV APP_WRITABLE_DIRS="/data /app/workspace /app/debug /app/logs"
+RUN install -d -o app -g app $APP_WRITABLE_DIRS \
     && chmod +x /app/scripts/docker-entrypoint-jobs-worker.sh /app/scripts/docker-entrypoint-app-user.sh
 
 ENV SCANNER_WORKER_JOB_TYPES=onboard
