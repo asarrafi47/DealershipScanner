@@ -76,29 +76,67 @@ _SIGN_IN_TRIES = 6
 _SIGN_IN_PAUSE_S = 0.5
 _sleep = time.sleep  # tests replace it so the retry path does not wait
 
-# Review R7: every start and resend answer is padded to this floor, so its timing does not tell a number
-# with an account (no line-type lookup) from one without. Above the slowest normal path (Turnstile, then
-# Lookup, then the Verify start); a Turnstile or vendor timeout may still run past it.
+# Review R7: start and resend answers that reach the account lookup are padded to this floor, so their
+# timing does not tell a number with an account (no line-type lookup) from one without. Above the slowest
+# normal path (Turnstile, then Lookup, then the Verify start); a Turnstile or vendor timeout may still run
+# past it. Answers decided before that point (address limit, consent, Turnstile, an unparsable or refused
+# number, no open challenge, too soon) say nothing about accounts and return at once.
 START_MIN_SECONDS = 2.5
 _monotonic = time.monotonic  # tests replace both so the floor costs no real time
 _pad_sleep = time.sleep
 
+# Padded answers hold a server thread for the floor, so only this many may wait at once per process
+# (``AUTH_PHONE_PAD_MAX_CONCURRENT``, default 2). Past it a start or resend is turned away before any
+# work with the same "try again" answer the address limit gives, whatever the number.
+_PAD_DEFAULT_MAX_CONCURRENT = 2
+_pad_lock = threading.Lock()
+_pad_state = {"size": 0, "sem": None}
 
-def _padded(fn):
-    """Run ``fn`` and wait until :data:`START_MIN_SECONDS` have passed since it started (review R7)."""
-    import functools
+_UNPADDED_REASONS = frozenset(
+    {ps.R_DISABLED, ps.R_CONSENT, ps.R_TURNSTILE, ps.R_INVALID, ps.R_COUNTRY, ps.R_NOT_ALLOWED,
+     ps.R_NO_CHALLENGE, ps.R_TOO_SOON}
+)
 
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        started = _monotonic()
+
+def _pad_max_concurrent() -> int:
+    return phone_config._int("AUTH_PHONE_PAD_MAX_CONCURRENT", _PAD_DEFAULT_MAX_CONCURRENT, minimum=1)
+
+
+def _pad_semaphore() -> threading.BoundedSemaphore:
+    size = _pad_max_concurrent()
+    with _pad_lock:
+        if _pad_state["sem"] is None or _pad_state["size"] != size:
+            _pad_state["sem"] = threading.BoundedSemaphore(size)
+            _pad_state["size"] = size
+        return _pad_state["sem"]
+
+
+class _Floor:
+    """One padded answer: holds a slot, and on ``finish`` waits out the floor unless ``skip`` was called."""
+
+    def __init__(self, sem: threading.BoundedSemaphore) -> None:
+        self._sem = sem
+        self._started = _monotonic()
+        self._skip = False
+
+    def skip(self) -> None:
+        self._skip = True
+
+    def finish(self) -> None:
         try:
-            return fn(*args, **kwargs)
+            if not self._skip:
+                left = START_MIN_SECONDS - (_monotonic() - self._started)
+                if left > 0:
+                    _pad_sleep(left)
         finally:
-            left = START_MIN_SECONDS - (_monotonic() - started)
-            if left > 0:
-                _pad_sleep(left)
+            self._sem.release()
 
-    return wrapper
+
+def _take_floor() -> _Floor | None:
+    sem = _pad_semaphore()
+    if not sem.acquire(blocking=False):
+        return None
+    return _Floor(sem)
 
 
 # Reasons after which the open challenge is over (the person must ask for a new code).
@@ -272,10 +310,19 @@ class _Result:
 # ---------------------------------------------------------------- operations shared by HTML and JSON
 
 
-@_padded
 def _do_start(phone: str, consent_ok: bool, token: str) -> _Result:
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN, phone_page=True)
+    floor = _take_floor()
+    if floor is None:
+        return _Result(False, ps.TRY_AGAIN, phone_page=True)
+    try:
+        return _start_inner(phone, consent_ok, token, floor)
+    finally:
+        floor.finish()
+
+
+def _start_inner(phone: str, consent_ok: bool, token: str, floor: _Floor) -> _Result:
     nonce = _browser_nonce()
     out, err = _guard(
         lambda: get_service().start(
@@ -291,19 +338,30 @@ def _do_start(phone: str, consent_ok: bool, token: str) -> _Result:
     # No challenge exists after a refused start, so every failure shows the number page again.
     if err:
         return _Result(False, err, phone_page=True)
+    if not out.ok and out.reason in _UNPADDED_REASONS:
+        floor.skip()
     if not out.ok or not out.public_id:
         return _Result(False, out.sentence or ps.UNAVAILABLE, phone_page=True)
     _remember_challenge(out, nonce)
     return _Result(True, out.sentence)
 
 
-@_padded
 def _do_resend(token: str) -> _Result:
     cid, nonce = _challenge_ids()
     if not cid:
         return _Result(False, ps.START_AGAIN, phone_page=True, drop=True)
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN)
+    floor = _take_floor()
+    if floor is None:
+        return _Result(False, ps.TRY_AGAIN)
+    try:
+        return _resend_inner(cid, nonce, token, floor)
+    finally:
+        floor.finish()
+
+
+def _resend_inner(cid: str, nonce: str | None, token: str, floor: _Floor) -> _Result:
     out, err = _guard(
         lambda: get_service().resend(
             cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash()
@@ -315,6 +373,8 @@ def _do_resend(token: str) -> _Result:
         session[_K_MSG] = out.sentence
         session[_K_SENT_AT] = time.time()
         return _Result(True, out.sentence)
+    if out.reason in _UNPADDED_REASONS:
+        floor.skip()
     ended = out.reason == ps.R_NO_CHALLENGE
     return _Result(False, out.sentence, phone_page=ended, drop=ended)
 

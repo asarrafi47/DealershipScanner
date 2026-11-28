@@ -235,6 +235,8 @@ def api_dev_dealers_get():
 @require_dev_access(api=True)
 def api_dev_infer_dealer():
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     raw_url = (data.get("url") or data.get("site_url") or "").strip()
     if not raw_url:
         return jsonify({"ok": False, "error": "Missing url"}), 400
@@ -274,6 +276,8 @@ def api_dev_infer_dealer():
 @require_dev_access(api=True)
 def api_dev_dealers_put():
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     rows = data.get("dealers")
     if rows is None:
         return jsonify({"ok": False, "error": "Missing dealers array"}), 400

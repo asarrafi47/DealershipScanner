@@ -9,15 +9,20 @@ Two implementations share one interface: ``MemStore`` (tests, offline tools) and
 Rules enforced here, not in the callers:
   * ``path_ok``: only the roots in ``ROOTS``, safe components, no ``..``, at most 200 characters.
   * ``MAX_FILE_BYTES`` per file by root, ``MAX_TOTAL_BYTES`` for the whole table (a put that would pass it is refused).
-  * ``writer`` is ``railway`` or ``cloud``; ``cloud`` writes go through ``submit_check`` first.
+  * ``writer`` is ``railway`` or ``cloud``; ``cloud`` writes go through ``submit_check`` first and then ``submit``,
+    which applies the cloud quota (``LOOP_CLOUD_MAX_TOTAL_BYTES``, default 32 MiB, and
+    ``LOOP_CLOUD_MAX_FILES_PER_ROOT``, default 2000) so Railway's own writes keep their headroom, and which decides
+    "new file only" and the unprocessed-request limit in the same lock or transaction as the write.
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 import tarfile
+import threading
 from dataclasses import dataclass
 
 from backend.scanner.loop import requests as req
@@ -32,6 +37,14 @@ MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_EXPORT_BYTES = 48 * 1024 * 1024
 RETAIN_FLEET_RUNS = 30
 SESSION_LOG_FILES = ("summary.md", "location.md")
+# Roots a cloud session may only create, never overwrite.
+WRITE_ONCE_ROOTS = ("requests/", "proposals/")
+DEFAULT_CLOUD_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+DEFAULT_CLOUD_MAX_FILES_PER_ROOT = 2000
+ERR_EXISTS = "exists"
+ERR_TOO_MANY_REQUESTS = "too many unprocessed requests"
+ERR_FULL = "store is full"
+ERR_CLOUD_FULL = "session quota is full"
 _COMPONENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -110,12 +123,62 @@ def submit_check(path: str, data: bytes, exists: bool) -> None:
         raise StoreError("schema: " + str(exc)) from None
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        v = int(raw) if raw else default
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
+def cloud_max_total_bytes() -> int:
+    return _env_int("LOOP_CLOUD_MAX_TOTAL_BYTES", DEFAULT_CLOUD_MAX_TOTAL_BYTES)
+
+
+def cloud_max_files_per_root() -> int:
+    return _env_int("LOOP_CLOUD_MAX_FILES_PER_ROOT", DEFAULT_CLOUD_MAX_FILES_PER_ROOT)
+
+
+def root_of(path: str) -> str:
+    for root in ROOTS:
+        if path.startswith(root):
+            return root
+    return ""
+
+
+def is_pending_request(path: str, has) -> bool:
+    """A ``requests/<name>.json`` with no ``.status.json`` beside it; ``has(path)`` tells whether a path exists."""
+    return (path.startswith("requests/") and path.endswith(".json") and not path.endswith(".status.json")
+            and not has(path[:-5] + ".status.json"))
+
+
+def _check_quota(*, total, cloud_total, cloud_root_files, old_size, old_is_cloud, new_size, writer, is_new,
+                 max_total, cloud_max_total, cloud_max_files) -> None:
+    if total - old_size + new_size > max_total:
+        raise StoreError(ERR_FULL)
+    if writer != "cloud":
+        return
+    if cloud_total - (old_size if old_is_cloud else 0) + new_size > cloud_max_total:
+        raise StoreError(ERR_CLOUD_FULL)
+    if is_new and cloud_root_files >= cloud_max_files:
+        raise StoreError(ERR_CLOUD_FULL)
+
+
 class MemStore:
     """In-memory store with the same rules as ``PgStore``."""
 
-    def __init__(self, max_total: int = MAX_TOTAL_BYTES):
+    def __init__(self, max_total: int = MAX_TOTAL_BYTES, cloud_max_total: int | None = None,
+                 cloud_max_files: int | None = None):
         self.files: dict = {}
         self.max_total = max_total
+        self.cloud_max_total = cloud_max_total
+        self.cloud_max_files = cloud_max_files
+        self._lock = threading.RLock()
+
+    def _cloud_limits(self) -> tuple[int, int]:
+        return (self.cloud_max_total if self.cloud_max_total is not None else cloud_max_total_bytes(),
+                self.cloud_max_files if self.cloud_max_files is not None else cloud_max_files_per_root())
 
     def get(self, path):
         row = self.files.get(path)
@@ -132,35 +195,73 @@ class MemStore:
 
     def put(self, path, data, writer="railway") -> bool:
         """Store ``data``; ``False`` when identical content is already there."""
+        return self._write(path, data, writer, create_only=False, count_pending=False)
+
+    def submit(self, path, data) -> bool:
+        """A cloud session's write (after ``submit_check``): new-file-only roots, the unprocessed-request limit and
+        the quotas are decided under the same lock as the write."""
+        return self._write(path, data, "cloud", create_only=path.startswith(WRITE_ONCE_ROOTS),
+                           count_pending=path.startswith("requests/"))
+
+    def _write(self, path, data, writer, *, create_only, count_pending) -> bool:
         check_put(path, data)
         data = bytes(data)
-        old = self.files.get(path)
-        if old and old[0] == data:
-            return False
-        if self.total_bytes() - (len(old[0]) if old else 0) + len(data) > self.max_total:
-            raise StoreError("store is full")
-        self.files[path] = (data, writer)
-        return True
+        with self._lock:
+            old = self.files.get(path)
+            if old and create_only:
+                raise StoreError(ERR_EXISTS)
+            if old and old[0] == data:
+                return False
+            if count_pending and old is None:
+                pending = sum(1 for p in self.files if is_pending_request(p, self.files.__contains__))
+                if pending >= req.MAX_UNPROCESSED:
+                    raise StoreError(ERR_TOO_MANY_REQUESTS)
+            cloud_max_total, cloud_max_files = self._cloud_limits()
+            root = root_of(path)
+            _check_quota(
+                total=self.total_bytes(),
+                cloud_total=sum(len(b) for b, w in self.files.values() if w == "cloud"),
+                cloud_root_files=sum(1 for p, (_b, w) in self.files.items() if w == "cloud" and p.startswith(root)),
+                old_size=len(old[0]) if old else 0, old_is_cloud=bool(old and old[1] == "cloud"),
+                new_size=len(data), writer=writer, is_new=old is None, max_total=self.max_total,
+                cloud_max_total=cloud_max_total, cloud_max_files=cloud_max_files)
+            self.files[path] = (data, writer)
+            return True
 
     def delete_prefix(self, prefix) -> int:
         if not prefix_ok(prefix):
             raise StoreError("prefix not allowed")
-        gone = [p for p in self.files if p.startswith(prefix)]
-        for p in gone:
-            del self.files[p]
+        with self._lock:
+            gone = [p for p in self.files if p.startswith(prefix)]
+            for p in gone:
+                del self.files[p]
         return len(gone)
+
+
+# Arbitrary constant key for the loop_files write lock (pg_advisory_xact_lock, released at commit or rollback).
+_WRITE_LOCK_KEY = 0x6C6F6F70  # "loop"
+_PENDING_REQUESTS_SQL = (
+    "SELECT COUNT(*) FROM public.loop_files r WHERE starts_with(r.path, 'requests/') AND r.path LIKE '%.json' "
+    "AND r.path NOT LIKE '%.status.json' AND NOT EXISTS (SELECT 1 FROM public.loop_files s "
+    "WHERE s.path = left(r.path, -5) || '.status.json')"
+)
 
 
 class PgStore:
     """Postgres store over ``loop_files``. ``connect`` returns a new psycopg connection (autocommit not required)."""
 
-    def __init__(self, connect=None, max_total: int = MAX_TOTAL_BYTES):
+    def __init__(self, connect=None, max_total: int = MAX_TOTAL_BYTES, cloud_max_total: int | None = None,
+                 cloud_max_files: int | None = None):
         if connect is None:
             from backend.db.connect import connect as _connect
 
             connect = _connect
         self._connect = connect
         self.max_total = max_total
+        self.cloud_max_total = cloud_max_total
+        self.cloud_max_files = cloud_max_files
+
+    _cloud_limits = MemStore._cloud_limits
 
     def _run(self, sql, args=(), fetch="none"):
         conn = self._connect()
@@ -196,19 +297,64 @@ class PgStore:
         return int(row[0])
 
     def put(self, path, data, writer="railway") -> bool:
+        return self._write(path, data, writer, create_only=False, count_pending=False)
+
+    def submit(self, path, data) -> bool:
+        """See ``MemStore.submit``: one transaction, serialized by a transaction-scoped advisory lock."""
+        return self._write(path, data, "cloud", create_only=path.startswith(WRITE_ONCE_ROOTS),
+                           count_pending=path.startswith("requests/"))
+
+    def _write(self, path, data, writer, *, create_only, count_pending) -> bool:
         check_put(path, data)
         data = bytes(data)
         digest = sha(data)
-        row, _ = self._run("SELECT sha256, size FROM public.loop_files WHERE path = %s", (path,), "one")
-        if row and row[0] == digest:
-            return False
-        if self.total_bytes() - (row[1] if row else 0) + len(data) > self.max_total:
-            raise StoreError("store is full")
-        self._run(
-            "INSERT INTO public.loop_files (path, body, sha256, size, writer) VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (path) DO UPDATE SET body = EXCLUDED.body, sha256 = EXCLUDED.sha256, size = EXCLUDED.size, "
-            "writer = EXCLUDED.writer, updated_at = now()", (path, data, digest, len(data), writer))
-        return True
+        cloud_max_total, cloud_max_files = self._cloud_limits()
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                # Every write takes the same lock, so the size totals and counts below cannot move under it.
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (_WRITE_LOCK_KEY,))
+                cur.execute("SELECT sha256, size, writer FROM public.loop_files WHERE path = %s", (path,))
+                row = cur.fetchone()
+                if row and create_only:
+                    raise StoreError(ERR_EXISTS)
+                if row and row[0] == digest:
+                    conn.commit()
+                    return False
+                if count_pending and row is None:
+                    cur.execute(_PENDING_REQUESTS_SQL)
+                    if int(cur.fetchone()[0]) >= req.MAX_UNPROCESSED:
+                        raise StoreError(ERR_TOO_MANY_REQUESTS)
+                root = root_of(path)
+                cur.execute(
+                    "SELECT COALESCE(SUM(size), 0), COALESCE(SUM(size) FILTER (WHERE writer = 'cloud'), 0), "
+                    "COUNT(*) FILTER (WHERE writer = 'cloud' AND starts_with(path, %s)) FROM public.loop_files",
+                    (root,))
+                total, cloud_total, cloud_root_files = cur.fetchone()
+                _check_quota(
+                    total=int(total), cloud_total=int(cloud_total), cloud_root_files=int(cloud_root_files),
+                    old_size=int(row[1]) if row else 0, old_is_cloud=bool(row and row[2] == "cloud"),
+                    new_size=len(data), writer=writer, is_new=row is None, max_total=self.max_total,
+                    cloud_max_total=cloud_max_total, cloud_max_files=cloud_max_files)
+                if create_only:
+                    cur.execute(
+                        "INSERT INTO public.loop_files (path, body, sha256, size, writer) VALUES (%s, %s, %s, %s, %s) "
+                        "ON CONFLICT (path) DO NOTHING RETURNING path", (path, data, digest, len(data), writer))
+                    if cur.fetchone() is None:
+                        raise StoreError(ERR_EXISTS)
+                else:
+                    cur.execute(
+                        "INSERT INTO public.loop_files (path, body, sha256, size, writer) VALUES (%s, %s, %s, %s, %s) "
+                        "ON CONFLICT (path) DO UPDATE SET body = EXCLUDED.body, sha256 = EXCLUDED.sha256, "
+                        "size = EXCLUDED.size, writer = EXCLUDED.writer, updated_at = now()",
+                        (path, data, digest, len(data), writer))
+            conn.commit()
+            return True
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def delete_prefix(self, prefix) -> int:
         if not prefix_ok(prefix):

@@ -823,6 +823,8 @@ def api_incomplete_cars_log_issue():
     from backend.dealer.admin.incomplete_listings_api import export_incomplete_issue
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     issue = str(payload.get("issue") or "").strip()
     return export_incomplete_issue(issue)
 
@@ -1187,6 +1189,8 @@ def api_car_spec_backfill(car_id: int):
     from backend.enrichment.spec_backfill import run_spec_backfill_for_car
 
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     dry = bool(data.get("dry_run"))
     use_vdp = bool(data.get("use_vdp", True))
     use_search = bool(data.get("use_search", True))
@@ -1226,6 +1230,8 @@ def api_dev_enrich_all():
     JSON body (optional): ``{"limit": 10, "vision_only": false, "workers": 4}``
     """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     limit = data.get("limit")
     if limit is not None:
         try:

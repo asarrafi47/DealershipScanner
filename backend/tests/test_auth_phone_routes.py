@@ -1592,6 +1592,90 @@ def test_a_slow_start_is_not_padded_further(on, stub, monkeypatch):
     assert clock.waits == []
 
 
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        ps.StartOutcome(False, ps.R_TURNSTILE, ps.NOT_A_PERSON),
+        ps.StartOutcome(False, ps.R_INVALID, ps.COULD_NOT_SEND),
+        ps.StartOutcome(False, ps.R_COUNTRY, ps.COULD_NOT_SEND),
+        ps.StartOutcome(False, ps.R_NOT_ALLOWED, ps.COULD_NOT_SEND),
+    ],
+)
+def test_refusals_decided_before_the_account_lookup_answer_without_the_floor(on, stub, monkeypatch, outcome):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    stub.start_outcome = outcome
+    with on.test_client() as c:
+        post_form(c, "/login/phone", START_FORM)
+        post_json(c, "/api/auth/phone/start", START_JSON)
+        post_json(c, "/api/auth/phone/start", {**START_JSON, "consent": False})
+    assert clock.waits == []
+
+
+def test_an_address_limited_start_answers_without_the_floor(on, stub, monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    monkeypatch.setattr(routes, "_ip_throttled", lambda: True)
+    with on.test_client() as c:
+        rv = post_json(c, "/api/auth/phone/start", START_JSON)
+        open_challenge(c)
+        rv2 = post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert rv.status_code == 429 and rv2.status_code == 429
+    assert clock.waits == [] and "start" not in stub.names() and "resend" not in stub.names()
+
+
+def test_a_too_soon_resend_answers_without_the_floor(on, stub, monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    stub.resend_outcome = ps.StartOutcome(False, ps.R_TOO_SOON, ps.RESEND_TOO_SOON)
+    with on.test_client() as c:
+        open_challenge(c)
+        post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert clock.waits == []
+    stub.resend_outcome = ps.StartOutcome(False, ps.R_LIMIT, ps.COULD_NOT_SEND)
+    with on.test_client() as c:
+        open_challenge(c)
+        post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert clock.waits and sum(clock.waits) == pytest.approx(routes.START_MIN_SECONDS)
+
+
+def test_padded_answers_are_bounded_and_the_overflow_is_turned_away_unseen(on, stub, monkeypatch):
+    # Every slot is taken by other padded answers: this start does no work and gets the generic
+    # "try again" answer, the same for any number, without waiting.
+    monkeypatch.setenv("AUTH_PHONE_PAD_MAX_CONCURRENT", "2")
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    held = [routes._take_floor(), routes._take_floor()]
+    assert all(f is not None for f in held)
+    try:
+        with on.test_client() as c:
+            rv = post_json(c, "/api/auth/phone/start", START_JSON)
+            assert rv.status_code == 429 and rv.get_json()["error"] == "try_again"
+            open_challenge(c)
+            assert post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"}).status_code == 429
+        assert "start" not in stub.names() and "resend" not in stub.names()
+        assert clock.waits == []
+    finally:
+        for f in held:
+            f.skip()
+            f.finish()
+    # Slots are given back, including after a padded answer
+    with on.test_client() as c:
+        assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
+        assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
+    assert routes._pad_semaphore().acquire(blocking=False)
+    routes._pad_semaphore().release()
+
+
+def test_pad_slot_default(monkeypatch):
+    monkeypatch.delenv("AUTH_PHONE_PAD_MAX_CONCURRENT", raising=False)
+    assert routes._pad_max_concurrent() == 2
+
+
 # ---------------------------------------------------------------- stage 1: the allow-list keeps /login
 
 

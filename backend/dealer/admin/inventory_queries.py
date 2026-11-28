@@ -190,30 +190,56 @@ def list_inventory_rows(
     col = sort_map.get((sort or "").strip().lower(), "scraped_at")
     dire = "DESC" if (direction or "").strip().lower() != "asc" else "ASC"
 
-    conn = get_conn()
-    cur = conn.cursor()
-    count_sql = f"SELECT COUNT(*) FROM cars WHERE {where_sql}"
-    cur.execute(count_sql, params)
-    total = int(_fetch_scalar(cur.fetchone()))
-
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    pp = max(5, min(100, int(per_page)))
-    pg = max(1, int(page))
+    pp = clamp_per_page(per_page)
+    pg = clamp_page(page)
     offset = (pg - 1) * pp
 
-    cur.execute(
-        f"""
-        SELECT * FROM cars
-        WHERE {where_sql}
-        ORDER BY {col} {dire}, id DESC
-        LIMIT ? OFFSET ?
-        """,
-        [*params, pp, offset],
-    )
-    rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        count_sql = f"SELECT COUNT(*) FROM cars WHERE {where_sql}"
+        cur.execute(count_sql, params)
+        total = int(_fetch_scalar(cur.fetchone()))
+
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT * FROM cars
+            WHERE {where_sql}
+            ORDER BY {col} {dire}, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, pp, offset],
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
     return rows, total
+
+
+PER_PAGE_MIN = 5
+PER_PAGE_MAX = 100
+PER_PAGE_DEFAULT = 40
+# Deep offsets are refused rather than scanned: far beyond any real inventory size.
+PAGE_MAX = 10_000
+
+
+def _to_int(raw: Any, default: int) -> int:
+    try:
+        return int(str(raw).strip()) if raw not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def clamp_per_page(raw: Any) -> int:
+    """Rows per page from a query value: non-numeric -> 40, then clamped to 5..100."""
+    return max(PER_PAGE_MIN, min(PER_PAGE_MAX, _to_int(raw, PER_PAGE_DEFAULT)))
+
+
+def clamp_page(raw: Any) -> int:
+    """1-based page number from a query value: non-numeric -> 1, then clamped to 1..10000."""
+    return max(1, min(PAGE_MAX, _to_int(raw, 1)))
 
 
 def car_visible_to_profile(profile: dict[str, Any], car_id: int) -> bool:

@@ -35,7 +35,10 @@ REAL_SEND_OUTCOMES = ("pending", "sent")
 # definite vendor refusal is recorded at 0 and uses none of the day's sends.
 COSTED_SEND_OUTCOMES = ("provider_error",)
 # Rows a number is charged for: real texts and vendor refusals of a real attempt. Turnstile,
-# limit and cap refusals are left out, so a stranger cannot use up someone else's number.
+# limit and cap refusals are left out. The per-number limits count only rows from the asking
+# source (its device, or its address group), so sends asked for elsewhere do not use up this
+# requester's allowance; ``phone_all_sources_per_day`` bounds the texts to one number from every
+# source together.
 PHONE_COUNTED_OUTCOMES = ("pending", "sent", "provider_error", "blocked_voip")
 # Rows a source (address, device, address group) is charged for: everything it asked for except
 # the outcomes that cost nothing and are not the person's fault (card S6 (e)).
@@ -75,6 +78,7 @@ class Limits:
     daily_spend_cap_cents: int = 300
     phone_per_15min: int = 2
     phone_per_day: int = 3
+    phone_all_sources_per_day: int = 6
     ip_per_hour: int = 3
     ip_per_day: int = 5
     device_per_day: int = 3
@@ -115,6 +119,7 @@ def load_limits() -> Limits:
         daily_spend_cap_cents=int(g("sms.daily_spend_cap_cents")),
         phone_per_15min=int(g("sms.phone_per_15min")),
         phone_per_day=int(g("sms.phone_per_day")),
+        phone_all_sources_per_day=int(g("sms.phone_all_sources_per_day")),
         ip_per_hour=int(g("sms.ip_per_hour")),
         ip_per_day=int(g("sms.ip_per_day")),
         device_per_day=int(g("sms.device_per_day")),
@@ -171,8 +176,21 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
     last_24h = now - timedelta(hours=24)
 
     # --- the person's own limits (rolling windows) ---------------------------------------------
-    def phone(since: datetime) -> int:
+    def phone_all(since: datetime) -> int:
         return window.count(since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash)
+
+    def phone(since: datetime) -> int:
+        """Rows for this number from the asking source: the same device or the same address group."""
+        by_group = window.count(
+            since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash,
+            ip_prefix_hash=ask.ip_prefix_hash,
+        )
+        if ask.device_hash is None:
+            return by_group
+        by_device = window.count(
+            since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash, device_hash=ask.device_hash
+        )
+        return max(by_group, by_device)
 
     def source(since: datetime, **f: Any) -> int:
         return window.count(since=since, exclude_outcomes=SOURCE_EXCLUDED_OUTCOMES, **f)
@@ -180,6 +198,8 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
     if phone(now - timedelta(minutes=15)) >= limits.phone_per_15min:
         return BLOCKED_LIMIT
     if phone(last_24h) >= limits.phone_per_day:
+        return BLOCKED_LIMIT
+    if phone_all(last_24h) >= limits.phone_all_sources_per_day:
         return BLOCKED_LIMIT
     if source(now - timedelta(hours=1), ip_hash=ask.ip_hash) >= limits.ip_per_hour:
         return BLOCKED_LIMIT

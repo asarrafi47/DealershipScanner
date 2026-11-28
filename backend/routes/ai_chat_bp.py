@@ -161,6 +161,8 @@ def api_ai_chat():
         return jsonify({"ok": False, "error": "rate_limited"}), 429
 
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     message = (body.get("message") or "").strip()
     if not message:
         return jsonify({"ok": False, "error": "message_required"}), 400

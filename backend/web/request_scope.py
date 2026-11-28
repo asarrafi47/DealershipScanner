@@ -4,8 +4,8 @@
 before/after hook) in a middleware that, for each request:
 
 1. enters the inventory request scope (``inventory_pg.begin_request_scope``): sequential
-   ``get_conn()`` calls on this thread share one Postgres connection, and the opt-in
-   ``WEB_PG_STATEMENT_TIMEOUT_MS`` applies (see the block comment in ``inventory_pg``);
+   ``get_conn()`` calls on this thread share one Postgres connection, and the web
+   ``WEB_PG_STATEMENT_TIMEOUT_MS`` and ``WEB_PG_IDLE_TX_TIMEOUT_MS`` apply (see the block comment in ``inventory_pg``);
 2. starts the duration accumulator (``backend.utils.request_timing``) and, when the
    response starts, adds ``Server-Timing`` to HTML and JSON responses: ``app`` (wall time to
    the first byte), ``db`` (inventory statements), ``db_connect`` (Postgres connects),

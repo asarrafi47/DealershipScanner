@@ -327,14 +327,39 @@ def test_service_config_from_env_keeps_a_malformed_allow_list_closed(monkeypatch
 
 
 def test_phone_limit_trips_at_exactly_two_in_fifteen_minutes(env):
+    # The same device from three addresses: the per-number limit follows the device.
     s, prov, clock = make()
     assert start(s, 17, nonce="n1", ip="10.1.0.1").ok
     clock.tick(seconds=1)
-    assert start(s, 17, nonce="n2", ip="10.2.0.1", device="b").ok
+    assert start(s, 17, nonce="n2", ip="10.2.0.1").ok
     clock.tick(seconds=1)
-    third = start(s, 17, nonce="n3", ip="10.3.0.1", device="c")
+    third = start(s, 17, nonce="n3", ip="10.3.0.1")
     assert third.reason == svc_mod.R_LIMIT and len(prov.outbox) == 2
     assert rows()[-1][0] == "blocked_limit"
+
+
+def test_sends_from_another_source_do_not_use_up_the_holders_allowance(env):
+    # Someone else's device and address ask for three codes to the number; the holder, on its own
+    # device and address, still gets a code.
+    s, prov, clock = make(limits=replace(lim.Limits(), new_pool_prefix_per_day=100))
+    for k in range(3):
+        assert start(s, 18, nonce="s%d" % k, ip="198.51.100.20", device="other").ok
+        clock.tick(minutes=16)
+    assert start(s, 18, nonce="s9", ip="198.51.100.20", device="other").reason == svc_mod.R_LIMIT
+    clock.tick(minutes=5)
+    holder = start(s, 18, nonce="h1", ip="203.0.113.10", device="holder")
+    assert holder.ok and len(prov.outbox) == 4
+
+
+def test_a_number_gets_at_most_six_texts_a_day_from_every_source_together(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), ip_per_hour=100, ip_per_day=100, prefix_per_day=100,
+                                         device_per_day=100, new_pool_prefix_per_day=100))
+    got = []
+    for k in range(8):
+        got.append(start(s, 19, nonce="r%d" % k, ip="10.%d.7.1" % (100 + k), device="d%d" % k).ok)
+        clock.tick(minutes=16)
+    assert got == [True] * 6 + [False, False]
+    assert len(prov.outbox) == 6
 
 
 def test_one_address_group_cannot_pass_six_sends(env):
@@ -491,9 +516,9 @@ def test_a_start_that_may_have_sent_is_a_provider_error_at_full_cost_and_counts_
     s, prov, clock = make()
     prov.fail_next_start("unavailable", times=2, maybe_sent=True)
     assert start(s, 80, nonce="a", ip="10.80.0.1").sentence == svc_mod.UNAVAILABLE
-    assert start(s, 80, nonce="b", ip="10.81.0.1", device="x").sentence == svc_mod.UNAVAILABLE
+    assert start(s, 80, nonce="b", ip="10.81.0.1").sentence == svc_mod.UNAVAILABLE
     assert [(r[0], r[2]) for r in rows()] == [("provider_error", 6), ("provider_error", 6)]
-    third = start(s, 80, nonce="c", ip="10.82.0.1", device="y")
+    third = start(s, 80, nonce="c", ip="10.82.0.1")
     assert third.reason == svc_mod.R_LIMIT and prov.outbox == []
 
 

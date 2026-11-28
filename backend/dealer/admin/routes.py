@@ -160,8 +160,8 @@ def admin_home():
 def admin_inventory():
     p = _session_profile()
     assert p
-    page = int(request.args.get("page") or 1)
-    per_page = int(request.args.get("per_page") or 40)
+    page = invq.clamp_page(request.args.get("page"))
+    per_page = invq.clamp_per_page(request.args.get("per_page"))
     sort = (request.args.get("sort") or "scraped_at").strip()
     direction = (request.args.get("dir") or "desc").strip()
     q = (request.args.get("q") or "").strip()
@@ -283,7 +283,7 @@ def admin_inventory_review(car_id: int):
 def admin_inventory_export():
     p = _session_profile()
     assert p
-    rows = invq.export_inventory_rows(p, limit=int(request.args.get("limit") or 5000))
+    rows = invq.export_inventory_rows(p, limit=invq._to_int(request.args.get("limit"), 5000))
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(

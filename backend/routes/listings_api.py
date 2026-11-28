@@ -47,6 +47,7 @@ from backend.db.inventory_db import (
     unhide_dealer,
     unsave_car,
 )
+from backend.db.repositories.saved_searches_repo import SavedSearchLimitReached
 from backend.routes._shared import _client_ip
 from backend.utils.ip_rate_limit import allow_request
 from backend.utils.query_parser import parse_natural_query
@@ -805,6 +806,8 @@ def api_search_smart():
         return jsonify({"ok": False, "error": "payload_too_large"}), 413
 
     data = request.get_json() or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     q = (data.get("query") or data.get("q") or "").strip()[:_SMART_QUERY_MAX_LEN]
     filters = parse_natural_query(q)
     from backend.utils.hybrid_search import hybrid_smart_search
@@ -970,11 +973,22 @@ def api_saved_searches_create():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "invalid_body"}), 400
     filters = _clean_saved_search_filters((body or {}).get("filters"))
     if filters is None:
         return jsonify({"ok": False, "error": "filters_required"}), 400
     try:
         search_id = create_saved_search(int(uid), filters)
+    except SavedSearchLimitReached as exc:
+        return jsonify(
+            {
+                "ok": False,
+                "error": "limit_reached",
+                "limit": exc.limit,
+                "message": f"You can keep up to {exc.limit} saved searches. Delete one to save another.",
+            }
+        ), 409
     except ValueError:
         return jsonify({"ok": False, "error": "filters_too_large"}), 400
     return jsonify({"ok": True, "id": search_id, "filters": filters})
@@ -1057,6 +1071,8 @@ def api_hidden_dealers_add():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     dealer_id = _clean_dealer_id_param(body.get("dealer_id"))
     if not dealer_id:
         return jsonify({"ok": False, "error": "dealer_id_required"}), 400

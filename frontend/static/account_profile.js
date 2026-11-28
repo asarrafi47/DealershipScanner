@@ -260,6 +260,8 @@
                             showError("Saving searches is part of " + (body.upgrade_plan_name || "Premium") + ". See plans at " + body.upgrade_url);
                         } else if (body.error === "login_required") {
                             window.location.href = "/login";
+                        } else if (body.error === "limit_reached" && body.message) {
+                            showError(body.message);
                         } else {
                             showError("Could not save that search. Try again.");
                         }
