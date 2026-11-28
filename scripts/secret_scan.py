@@ -77,6 +77,18 @@ findings are never allowlisted. The allowlist is read from the commit being
 judged (NEW for --range, the index for --staged, REV for --all), so the hook and
 CI judge exactly what is pushed.
 
+A branch must not be able to wave its own secret through, so with ``--range``
+an entry counts only when it is already published: present in the allowlist at
+one of the range's boundary commits (where it starts: OLD, or where a new
+branch leaves the remote-tracking refs) or at a ``--trusted-ref`` (the hook
+passes the remote's main). An entry the range adds is listed and refused (exit
+1, and it lets nothing through) unless a commit message in the range carries
+``Secret-Scan-Allowlist: <hex>`` with at least the first 12 hex digits of its
+digest, or, outside CI only, ``SECRET_SCAN_ACCEPT_NEW_ALLOWLIST=1`` is set for
+that one push. Acknowledged entries are still printed. When none of those
+commits has an allowlist file yet (the release that adds the scanner), the
+entries are taken as they are, with a WARN line.
+
 Output is masked: the first 6 and last 3 characters of a 20+ character value,
 less for shorter ones, never a database password, an env value or a whole
 email address. ``--print-allowlist`` prints digests, which for a weak password
@@ -790,6 +802,56 @@ def load_allowlist(explicit: Optional[str], spec: Optional[str]) -> Set[Tuple[st
     return parse_allowlist(data.decode("utf-8", "replace"), spec)
 
 
+# --- allowlist entries a range adds -------------------------------------------------------
+
+ACK_TRAILER = "Secret-Scan-Allowlist"
+ACCEPT_ENV = "SECRET_SCAN_ACCEPT_NEW_ALLOWLIST"
+_ACK_LINE = re.compile(r"^" + ACK_TRAILER + r":[ \t]*([0-9a-f]{12,64})[ \t]*$", re.MULTILINE)
+
+
+def range_boundary(old: str, new_sha: str) -> List[str]:
+    """The commits the range starts from: already published, so their allowlist is already reviewed."""
+    if not old or is_zero(old):
+        out = git("rev-list", "--boundary", new_sha, "--not", "--remotes")
+    else:
+        out = git("rev-list", "--boundary", f"{resolve_commit(old)}..{new_sha}")
+    return [line[1:] for line in out.decode().split() if line.startswith("-")]
+
+
+def acknowledged(commits: Sequence[str]) -> Set[str]:
+    """Digest prefixes named by ``Secret-Scan-Allowlist: <hex>`` lines in the range's commit messages."""
+    if not commits:
+        return set()
+    out = git("log", "--no-walk=unsorted", "--stdin", "--format=%B%x00",
+              input_bytes=("\n".join(commits) + "\n").encode())
+    return set(_ACK_LINE.findall(out.decode("utf-8", "replace")))
+
+
+def known_allowlist(revs: Sequence[str]) -> Optional[Set[Tuple[str, str, str]]]:
+    """Union of the allowlists at ``revs``; None when none of them has an allowlist file."""
+    known = None  # type: Optional[Set[Tuple[str, str, str]]]
+    for rev in revs:
+        spec = f"{rev}:{ALLOWLIST_PATH}"
+        data = read_blob_at(spec)
+        if data is None:
+            continue
+        known = (known or set()) | parse_allowlist(data.decode("utf-8", "replace"), spec)
+    return known
+
+
+def split_added(allow: Set[Tuple[str, str, str]], known: Set[Tuple[str, str, str]], acks: Set[str]
+                ) -> Tuple[List[Tuple[str, str, str]], List[Tuple[str, str, str]]]:
+    """(acknowledged, unacknowledged) entries of ``allow`` that ``known`` lacks."""
+    added = sorted(allow - known, key=lambda e: (e[2], e[0], e[1]))
+    hexes = {e: e[1].split(":", 1)[1] for e in added}
+    ok = [e for e in added if any(hexes[e].startswith(a) for a in acks)]
+    return ok, [e for e in added if e not in ok]
+
+
+def _entry(e: Tuple[str, str, str]) -> str:
+    return f"  {e[0]}  {e[1][:19]}...  {mask_emails(e[2])}"
+
+
 # --- driver -----------------------------------------------------------------------------------
 
 
@@ -865,6 +927,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     mode.add_argument("--all", dest="whole", action="store_true", help="every file in the tree at --rev")
     parser.add_argument("--rev", default="HEAD", help="tree for --all (default HEAD)")
     parser.add_argument("--allowlist", help=f"allowlist file on disk (default: {ALLOWLIST_PATH} in the judged commit)")
+    parser.add_argument("--trusted-ref", action="append", default=[], metavar="REF",
+                        help="--range: allowlist entries also known from REF's allowlist (the hook passes main)")
     parser.add_argument("--env-file", action="append", default=[], help="KEY=VALUE file whose secret values block")
     parser.add_argument("--local-env", action="store_true",
                         help="also block the secret values of this clone's own .env files")
@@ -883,6 +947,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.local_env:
             env_files += local_env_files()
         env_values = load_env_values(env_files)
+        if args.trusted_ref and args.rng is None:
+            raise ScanError("--trusted-ref goes with --range")
+        added_ok = []  # type: List[Tuple[str, str, str]]
+        added_new = []  # type: List[Tuple[str, str, str]]
         if args.rng is not None:
             if ".." not in args.rng or "..." in args.rng:
                 raise ScanError(f"--range wants OLD..NEW, got {args.rng!r}")
@@ -890,7 +958,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             new = new.strip() or "HEAD"
             commits, label = range_commits(old.strip(), new)
             entries = range_entries(commits)
-            allow = load_allowlist(args.allowlist, f"{resolve_commit(new)}:{ALLOWLIST_PATH}")
+            new_sha = resolve_commit(new)
+            allow = load_allowlist(args.allowlist, f"{new_sha}:{ALLOWLIST_PATH}")
+            if commits:
+                known_revs = range_boundary(old.strip(), new_sha) + [resolve_commit(r) for r in args.trusted_ref]
+                known = known_allowlist(known_revs)
+                if known is None:
+                    if allow:
+                        print(f"secret_scan: WARN: no allowlist at the range's start or a trusted ref; the entries "
+                              f"in {ALLOWLIST_PATH} are taken as they are.", file=sys.stderr)
+                else:
+                    acks = acknowledged(commits)
+                    accept_all = os.environ.get(ACCEPT_ENV) == "1" and not in_ci()
+                    added_ok, added_new = split_added(allow, known, acks)
+                    if accept_all:
+                        added_ok, added_new = added_ok + added_new, []
+                    allow = (allow & known) | set(added_ok)
             scope = f"range {label}: {len(commits)} commit{'s' if len(commits) != 1 else ''}"
             again = f"--range {args.rng}"
         elif args.staged:
@@ -913,7 +996,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                f"{stats['allowlisted']} allowlisted")
     if env_files:
         summary += f", {len(env_values)} env value{'s' if len(env_values) != 1 else ''} checked"
-    if not findings:
+    err = sys.stderr
+    if added_ok:
+        print(f"secret_scan: NOTE: this range adds {len(added_ok)} acknowledged allowlist "
+              f"entr{'y' if len(added_ok) == 1 else 'ies'} (review each one):", file=err)
+        for e in added_ok:
+            print(_entry(e), file=err)
+    if added_new:
+        print(f"secret_scan: BLOCKED: this range adds {len(added_new)} allowlist "
+              f"entr{'y' if len(added_new) == 1 else 'ies'} that the published allowlist does not have:", file=err)
+        for e in added_new:
+            print(_entry(e), file=err)
+        print(
+            "  An entry lets its value through, so a new one needs an explicit acknowledgement. If it is a\n"
+            f"  reviewed benign fixture, add a line '{ACK_TRAILER}: <the 12 hex after sha256:>' per entry\n"
+            "  to a commit message in the range (CI honours only this), or, for a local push only, set\n"
+            f"  {ACCEPT_ENV}=1. Until then these entries are ignored.",
+            file=err,
+        )
+    if not findings and not added_new:
         print(f"secret_scan: OK: {summary}; nothing to block.")
         return EXIT_OK
 
@@ -927,7 +1028,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{f.rule}  {f.digest}  {f.path}")
         return EXIT_BLOCKED
 
-    err = sys.stderr
+    if not findings:
+        print(f"secret_scan: {summary}; no finding, but the allowlist entries above are refused.", file=err)
+        return EXIT_BLOCKED
     print(f"secret_scan: BLOCKED: {len(findings)} finding{'s' if len(findings) != 1 else ''} in {summary}.", file=err)
     for f in findings[:MAX_PRINTED]:
         print(_format(f), file=err)

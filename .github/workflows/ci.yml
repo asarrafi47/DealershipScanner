@@ -259,7 +259,10 @@ jobs:
   # for every pushed ref, on what this event publishes. It refuses provider keys,
   # private keys, JWTs, password hashes, password-bearing DB URLs, secret
   # assignments and sensitive paths (SQLite files, workspace/, HAR, env files),
-  # minus the fixtures in scripts/secret_scan_allowlist.txt. It runs on every
+  # minus the fixtures in scripts/secret_scan_allowlist.txt. An allowlist entry
+  # the range itself adds is refused unless a commit message in the range
+  # acknowledges it (Secret-Scan-Allowlist: <digest hex>; docs/RELEASING.md,
+  # "Secret scan"), so a branch cannot wave its own secret through. It runs on every
   # event (no `if:`), so a `git push --no-verify` past the hook still goes red
   # here. Not a required check yet: the owner adds `secret-scan` to the main
   # ruleset when ready.

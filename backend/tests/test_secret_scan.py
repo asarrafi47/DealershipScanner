@@ -836,6 +836,142 @@ def test_job_on_dispatch_scans_the_whole_tree(tmp_path, git_env, scan_job, ci_or
     assert "tree HEAD" in proc.stdout
 
 
+# --- allowlist entries a range adds ------------------------------------------------------
+
+ALLOWLIST_REL = "scripts/secret_scan_allowlist.txt"
+
+
+def _published_allowlist(repo: Repo) -> str:
+    """Give main an allowlist with one benign entry, so later ranges have a published allowlist."""
+    value = secret_value("published")
+    line = allow_line("generic_secret_assignment", value, "tests/old_fixture.py")
+    repo.commit("published fixture", {"tests/old_fixture.py": f'PASSWORD = "{value}"\n', ALLOWLIST_REL: line})
+    return line
+
+
+def _self_allowlisted_leak(repo: Repo, seed: str, message: str = "leak with its own allowlist line"):
+    value = secret_value(seed)
+    line = allow_line("generic_secret_assignment", value, "conf.py")
+    current = (repo.path / ALLOWLIST_REL).read_text(encoding="utf-8")
+    repo.commit(message, {"conf.py": f'API_TOKEN = "{value}"\n', ALLOWLIST_REL: current + line})
+    return value, line.split()[1].split(":")[1]
+
+
+def test_a_range_cannot_allowlist_its_own_secret(repo):
+    _published_allowlist(repo)
+    base = repo.sha()
+    value, digest = _self_allowlisted_leak(repo, "selfallow")
+    proc = repo.scan("--range", f"{base}..HEAD")
+    out = out_of(proc)
+    assert proc.returncode == 1, out
+    assert "adds 1 allowlist entry that the published allowlist does not have" in out
+    assert f"sha256:{digest[:12]}...  conf.py" in out
+    assert "conf.py:1  generic_secret_assignment" in out  # the entry let nothing through
+    assert value not in out and digest not in out
+    # Entries already published at the range's start still count.
+    assert "old_fixture" not in out
+
+
+def test_an_acknowledged_entry_passes_and_is_still_listed(repo):
+    _published_allowlist(repo)
+    base = repo.sha()
+    _, digest = _self_allowlisted_leak(repo, "acked", f"fixture\n\nSecret-Scan-Allowlist: {digest_hint()}")
+    assert repo.scan("--range", f"{base}..HEAD").returncode == 1  # a wrong acknowledgement
+    repo.commit(f"ack\n\nSecret-Scan-Allowlist: {digest[:12]}", {})
+    proc = repo.scan("--range", f"{base}..HEAD")
+    assert proc.returncode == 0, out_of(proc)
+    assert "NOTE: this range adds 1 acknowledged allowlist entry" in proc.stderr
+    assert f"sha256:{digest[:12]}..." in proc.stderr
+    # Once published, the entry is known at the start of later ranges.
+    mid = repo.sha()
+    repo.commit("more", {"x.py": "x = 2\n"})
+    later = repo.scan("--range", f"{mid}..HEAD")
+    assert later.returncode == 0 and "NOTE" not in later.stderr
+
+
+def digest_hint() -> str:
+    return "0" * 12
+
+
+def test_the_local_opt_in_accepts_new_entries_outside_ci_only(repo, git_env):
+    _published_allowlist(repo)
+    base = repo.sha()
+    _self_allowlisted_leak(repo, "optin")
+    local = repo.scan("--range", f"{base}..HEAD", env={**git_env, "SECRET_SCAN_ACCEPT_NEW_ALLOWLIST": "1"})
+    assert local.returncode == 0, out_of(local)
+    assert "NOTE: this range adds 1 acknowledged allowlist entry" in local.stderr
+    ci = repo.scan("--range", f"{base}..HEAD",
+                   env={**git_env, "SECRET_SCAN_ACCEPT_NEW_ALLOWLIST": "1", "GITHUB_ACTIONS": "true"})
+    assert ci.returncode == 1 and "published allowlist does not have" in ci.stderr
+
+
+def test_without_any_published_allowlist_the_entries_are_taken_with_a_warning(repo):
+    base = repo.sha()
+    value = secret_value("bootstrap")
+    repo.commit("first allowlist", {"tests/t.py": f'PASSWORD = "{value}"\n',
+                                    ALLOWLIST_REL: allow_line("generic_secret_assignment", value, "tests/t.py")})
+    proc = repo.scan("--range", f"{base}..HEAD")
+    assert proc.returncode == 0, out_of(proc)
+    assert "WARN: no allowlist at the range's start or a trusted ref" in proc.stderr
+
+
+def test_trusted_ref_only_with_range(repo):
+    assert repo.scan("--all", "--trusted-ref", "HEAD").returncode == 2
+
+
+def test_hook_refuses_a_branch_that_allowlists_its_own_secret(pushed, git_env):
+    repo = pushed
+    _published_allowlist(repo)
+    repo.git("push", "-q", "--no-verify", "origin", "main")  # seeding the remote, not under test
+    repo.git("checkout", "-q", "-b", "feat")
+    value, digest = _self_allowlisted_leak(repo, "hookself")
+    repo.commit("bump", {"VERSION": "1.0.1\n"})
+    refused = repo.push("feat")  # a new branch: OLD is zeros, so the trusted main is the reference
+    out = out_of(refused)
+    assert refused.returncode != 0, out
+    assert "published allowlist does not have" in out and "secret scan above" in out
+    assert value not in out
+    opted = repo.run("git", "push", "origin", "feat", check=False,
+                     env={**git_env, "SECRET_SCAN_ACCEPT_NEW_ALLOWLIST": "1"})
+    assert opted.returncode == 0, out_of(opted)
+    assert "acknowledged allowlist entry" in out_of(opted)
+
+
+def test_hook_passes_entries_already_on_main(pushed):
+    repo = pushed
+    _published_allowlist(repo)
+    repo.git("push", "-q", "--no-verify", "origin", "main")  # seeding the remote, not under test
+    repo.git("checkout", "-q", "-b", "feat")
+    repo.commit("work", {"y.py": "y = 1\n", "VERSION": "1.0.1\n"})
+    ok = repo.push("feat")
+    assert ok.returncode == 0, out_of(ok)
+
+
+def test_job_on_a_pull_request_refuses_a_self_allowlisted_secret_unless_acknowledged(
+        tmp_path, git_env, scan_job, ci_origin):
+    remote, work = ci_origin
+    _published_allowlist(work)
+    work.git("push", "-q", "origin", "main")
+    base = work.sha()
+    work.git("checkout", "-q", "-b", "pr")
+    value, digest = _self_allowlisted_leak(work, "cipr")
+    work.git("push", "-q", "origin", "pr")
+    ci = _ci_clone(tmp_path, git_env, remote, work.sha(), "ci")
+    ci_env = {**git_env, "GITHUB_ACTIONS": "true", "SECRET_SCAN_ACCEPT_NEW_ALLOWLIST": "1"}
+    proc = _replay(scan_job, ci, ci_env, EVENT_NAME="pull_request", PR_BASE_SHA=base, PR_HEAD_SHA=work.sha(),
+                   GITHUB_SHA=work.sha())
+    assert proc.returncode == 1, out_of(proc)
+    assert "published allowlist does not have" in out_of(proc) and value not in out_of(proc)
+
+    work.commit(f"reviewed fixture\n\nSecret-Scan-Allowlist: {digest[:12]}", {})
+    work.git("push", "-q", "origin", "pr")
+    ci2 = _ci_clone(tmp_path, git_env, remote, work.sha(), "ci2")
+    proc = _replay(scan_job, ci2, ci_env, EVENT_NAME="pull_request", PR_BASE_SHA=base, PR_HEAD_SHA=work.sha(),
+                   GITHUB_SHA=work.sha())
+    assert proc.returncode == 0, out_of(proc)
+    assert "acknowledged allowlist entry" in out_of(proc)
+
+
 # --- this repository -----------------------------------------------------------------------
 
 

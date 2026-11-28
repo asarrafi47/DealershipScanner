@@ -304,6 +304,22 @@ The allowlist is read from the commit being judged, so a push cannot be waved th
 an uncommitted edit. Output is masked (first 6 and last 3 characters of a long value,
 `<N characters>` for an env value, never a database password or a whole email address).
 
+**A branch cannot allowlist its own secret.** With `--range`, an allowlist entry counts only
+when it is already published: in the allowlist at the commits the range starts from (the
+remote's old tip, the PR base, or where a new branch leaves the remote-tracking refs) or, in
+the hook, on the remote's `main` (`--trusted-ref`). An entry the range adds is printed and
+refused, and lets nothing through, until it is acknowledged:
+
+- in a commit message of the range, one line per entry with at least the first 12 hex digits
+  of its digest: `Secret-Scan-Allowlist: 3f9c0a1b2d4e`. This is the only acknowledgement CI
+  honours, so a reviewer sees it in the PR's commits, and the scan output lists every
+  acknowledged entry again;
+- or, for one local push only, `SECRET_SCAN_ACCEPT_NEW_ALLOWLIST=1 git push ...` (ignored
+  under CI, so the CI run still needs the commit-message line).
+
+Until some published commit has an allowlist file (the release that adds the scanner), the
+judged allowlist is taken as it is, with a WARN line.
+
 ```bash
 python3 scripts/secret_scan.py --staged                     # what the next commit adds
 python3 scripts/secret_scan.py --range origin/main..HEAD    # what a release publishes
@@ -319,7 +335,8 @@ When it blocks:
 - **A run artifact or a local database**: `git rm --cached <path>` (the file stays on
   disk; `workspace/` and `*.db` are ignored), then rewrite the unpushed commits.
 - **A benign fixture**: run the command the refusal prints with `--print-allowlist`,
-  review every line, and commit the lines you keep to the allowlist with the change.
+  review every line, and commit the lines you keep to the allowlist with the change, with a
+  `Secret-Scan-Allowlist: <12 hex>` line per new entry in the commit message.
 
 **Bypass.** `git push --no-verify` is the only way past the hook, and it skips every
 pre-push check (bump rule, release guard, secret scan). CI's `secret-scan` job still
