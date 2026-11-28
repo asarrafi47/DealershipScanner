@@ -6,7 +6,7 @@ IPv6 addresses are unwrapped first and judged by the IPv4 address they carry, so
 ``::ffff:100.64.0.1`` is refused exactly like ``100.64.0.1``. The test is
 ``not is_global`` rather than a list of ``is_private``-style flags because
 ``is_private`` is False for CGNAT (100.64.0.0/10), the range Tailscale gives
-every tailnet node, which the old flag list let through.
+every tailnet node, and that range must be refused too.
 
 A host is judged in the form a client connects to (``normalize_host``), not as
 spelled: browsers (WHATWG host parser) and ``requests`` percent-decode the host,
