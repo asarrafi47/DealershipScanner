@@ -154,6 +154,15 @@ EXPORT_EXCLUDED_COLUMNS = frozenset({
 })
 
 
+class UserPurgeError(RuntimeError):
+    """A store holding the account's rows could not be cleaned. The account row is kept, so the
+    deletion can be run again (every purge step is idempotent)."""
+
+    def __init__(self, store: str):
+        super().__init__(f"user data purge failed in store {store}")
+        self.store = store
+
+
 def tables_for(store: str) -> list[UserTable]:
     return [t for t in USER_DATA_TABLES if t.store == store]
 
@@ -373,8 +382,10 @@ def purge_portal_store(uid: int) -> int:
 
 
 def purge_postgres_store(uid: int, *, conn: Any = None) -> dict[str, int]:
-    """Delete or detach the account's rows in the Postgres-only tables. Best effort: an error is
-    logged by class name and reported in the result, never raised (the account row is gone).
+    """Delete or detach the account's rows in the Postgres-only tables, in one transaction. An
+    error is logged by class name and reported as ``postgres.error`` in the result, never raised;
+    :func:`purge_user_data_outside_users_store` turns it into :class:`UserPurgeError` so the
+    account row stays. Idempotent: running it again after a failure finishes the job.
 
     The session mark is written, not deleted: it holds only a timestamp, and it is what keeps a
     cookie issued to this id from ever working again, even if the id were issued a second time.
@@ -483,22 +494,30 @@ def remove_dealer_uploads(uid: int) -> None:
 
 
 def purge_user_data_outside_users_store(uid: int) -> tuple[dict[str, int], list[str]]:
-    """Step 1 of a deletion (before the users row goes): inventory and portal stores, then the
-    sign-out mark for the id. Raises when the inventory store fails (the account then stays)."""
+    """Step 1 of a deletion (before the users row goes): inventory and portal stores, the
+    sign-out mark for the id, then the Postgres-only tables (phone sign-in, chat usage, ...).
+
+    Raises when the inventory store fails, and :class:`UserPurgeError` when the Postgres-only
+    tables could not be cleaned: the caller then keeps the account row and reports the failure,
+    and a later run of the same deletion finishes it (every step here is idempotent).
+    """
     counts, photo_keys = purge_inventory_store(uid)
     counts["portal.dealer_vehicles"] = purge_portal_store(uid)
     # Written before the users row goes, so no moment exists where the row is gone and a cookie
     # issued to the id could still be honoured for an account given that id later.
     _revoke_sessions(uid)
+    pg = purge_postgres_store(uid)
+    if pg.get("postgres.error"):
+        raise UserPurgeError(STORE_POSTGRES)
+    counts.update(pg)
     return counts, photo_keys
 
 
-def finish_user_purge(uid: int, photo_keys: Iterable[str]) -> dict[str, int]:
-    """Step 3 (after the users row is gone): Postgres-only tables and the photo files."""
-    out = purge_postgres_store(uid)
+def finish_user_purge(uid: int, photo_keys: Iterable[str]) -> None:
+    """Step 3 (after the users row is gone): the comment photo files and dealer portal uploads.
+    Best effort; nothing in a database is left for this step."""
     remove_photo_files(photo_keys)
     remove_dealer_uploads(uid)
-    return out
 
 
 # ---------------------------------------------------------------- export

@@ -455,21 +455,35 @@ def delete_user_by_email(email: str) -> bool:
     e = (email or "").strip().lower()
     if not e or "@" not in e:
         return False
-    return _delete_user(email=e)
+    return _delete_user(email=e) == DELETE_OK
+
+
+# Outcomes of _delete_user.
+DELETE_OK = "deleted"
+DELETE_NOT_FOUND = "not_found"
+# A store holding the account's rows could not be cleaned: the account row is kept, so running
+# the same deletion again finishes it.
+DELETE_PURGE_FAILED = "purge_failed"
+DELETE_FAILED = "failed"
 
 
 def delete_user_row_and_data(user_id: int) -> bool:
     """Remove the app user with this id and every row linked to it (see delete_user_by_email)."""
+    return delete_user_account(user_id) == DELETE_OK
+
+
+def delete_user_account(user_id: int) -> str:
+    """Like :func:`delete_user_row_and_data`, returning one of the ``DELETE_*`` outcomes."""
     try:
         uid = int(user_id)
     except (TypeError, ValueError):
-        return False
+        return DELETE_NOT_FOUND
     if uid <= 0:
-        return False
+        return DELETE_NOT_FOUND
     return _delete_user(user_id=uid)
 
 
-def _delete_user(*, email: str | None = None, user_id: int | None = None) -> bool:
+def _delete_user(*, email: str | None = None, user_id: int | None = None) -> str:
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(users)")
@@ -482,22 +496,26 @@ def _delete_user(*, email: str | None = None, user_id: int | None = None) -> boo
     row = cursor.fetchone()
     if not row:
         conn.close()
-        return False
+        return DELETE_NOT_FOUND
     uid = int(row[0])
     org_id = int(row[1]) if len(row) > 1 and row[1] is not None else None
     from backend.db import user_data_lifecycle as lifecycle
 
     # Every row keyed by the account id goes with it (backend/db/user_data_lifecycle.py). The
-    # inventory and portal rows go first: if that store cannot be reached the account stays, and
-    # the deletion can be run again.
+    # inventory, portal and Postgres-only rows go first: if any of those stores fails, the account
+    # row stays and the deletion is reported as not done, so it can be run again (each step is
+    # idempotent).
     try:
         _, photo_keys = lifecycle.purge_user_data_outside_users_store(uid)
     except BaseException as exc:  # noqa: BLE001 - a missing inventory DSN is a SystemExit
         if isinstance(exc, (KeyboardInterrupt, GeneratorExit)):
             raise
-        logging.getLogger(__name__).warning("event=user_delete_purge_failed err=%s", type(exc).__name__)
+        store = getattr(exc, "store", "inventory")
+        logging.getLogger(__name__).warning(
+            "event=user_delete_purge_failed store=%s err=%s", store, type(exc).__name__
+        )
         conn.close()
-        return False
+        return DELETE_PURGE_FAILED
     for attempt in range(8):
         try:
             try:
@@ -508,7 +526,7 @@ def _delete_user(*, email: str | None = None, user_id: int | None = None) -> boo
             cursor.execute("DELETE FROM users WHERE id = ?", (uid,))
             if cursor.rowcount < 1:
                 conn.close()
-                return False
+                return DELETE_NOT_FOUND
             conn.commit()
             conn.close()
             break
@@ -518,14 +536,14 @@ def _delete_user(*, email: str | None = None, user_id: int | None = None) -> boo
                     conn.close()
                 except sqlite3.Error:
                     pass
-                return False
+                return DELETE_FAILED
             time.sleep(0.15 * (attempt + 1))
     else:
         try:
             conn.close()
         except sqlite3.Error:
             pass
-        return False
+        return DELETE_FAILED
     lifecycle.finish_user_purge(uid, photo_keys)
     if org_id and org_id > 0:
         conn2 = get_conn()
@@ -539,4 +557,4 @@ def _delete_user(*, email: str | None = None, user_id: int | None = None) -> boo
                 pass
         conn2.commit()
         conn2.close()
-    return True
+    return DELETE_OK

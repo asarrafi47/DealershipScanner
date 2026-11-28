@@ -351,17 +351,24 @@ def account_delete():
             "Cancel your plan (or your organisation's plan, if you are its last member) from the "
             "Billing page first, then delete your account."
         )
+    status = 400
     if err is None:
         from backend.db.users_db import delete_user_by_id
 
         ok, why = delete_user_by_id(uid)
         if not ok:
+            # The account row is kept whenever a store could not be cleaned, so the user stays
+            # signed in and the same request can be sent again.
             _logger.warning("event=self_delete_failed")
-            err = "We could not delete your account just now. Please try again in a minute."
+            err = (
+                "We could not delete your account just now, so your account and sign-in are "
+                "unchanged. Please try again in a minute."
+            )
+            status = 503
     if err is not None:
         return render_template(
             "account_profile.html", **_account_profile_context(uid, delete_error=err)
-        ), 400
+        ), status
     session.clear()
     resp = redirect(url_for("login_page", account_deleted=1))
     resp.headers["Clear-Site-Data"] = CLEAR_SITE_DATA

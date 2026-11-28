@@ -648,6 +648,123 @@ def test_self_service_delete_allows_a_cancelled_org(app_factory, monkeypatch, tm
     assert r.status_code == 302 and get_user_profile(uid) is None
 
 
+def _fail_postgres_purge(monkeypatch):
+    """The Postgres-only tables cannot be cleaned (the store does not answer)."""
+    calls: list[int] = []
+
+    def failing(uid, **_k):
+        calls.append(int(uid))
+        return {"postgres.error": 1}
+
+    monkeypatch.setattr(lifecycle, "purge_postgres_store", failing)
+    return calls
+
+
+def test_self_service_delete_keeps_the_account_when_the_postgres_purge_fails(app_factory, monkeypatch, tmp_path):
+    main = _make_app(app_factory, monkeypatch, tmp_path)
+    from backend.db.users_db import get_user_profile, save_user
+
+    uid = int(save_user("shopper1", "shopper1@example.invalid", PASSWORD, role="general_user"))
+    _populate(uid, tmp_path)
+    real_purge = lifecycle.purge_postgres_store
+    calls = _fail_postgres_purge(monkeypatch)
+    client = _signed_in(main, uid)
+    form = {"csrf_token": CSRF, "confirm_delete": "DELETE", "current_password": PASSWORD}
+    r = client.post("/account/delete", data=form)
+    assert calls == [uid]
+    assert r.status_code == 503
+    body = r.get_data(as_text=True)
+    assert "could not delete your account" in body and "unchanged" in body
+    assert "Clear-Site-Data" not in r.headers
+    with client.session_transaction() as sess:
+        assert sess.get("user_id") == uid  # still signed in, so the same request can be sent again
+    assert get_user_profile(uid)
+
+    # Once the store answers again, the same request finishes the deletion.
+    monkeypatch.setattr(lifecycle, "purge_postgres_store", real_purge)
+    r = client.post("/account/delete", data=form)
+    assert r.status_code == 302 and "/login" in r.headers["Location"]
+    assert get_user_profile(uid) is None
+    assert _all_counts(uid, tmp_path)["inventory"] == {}
+
+
+def _admin_client(main):
+    from flask import session
+
+    from backend.db.users_db import save_user
+
+    save_user("hubadmin", "hubadmin@example.invalid", PASSWORD, role="admin")
+    client = main.app.test_client()
+    with client:
+        client.get("/login")
+        csrf = session.get("_csrf_token")
+        client.post("/login", data={"csrf_token": csrf, "login": "hubadmin@example.invalid",
+                                    "password": PASSWORD})
+    with client.session_transaction() as sess:
+        assert sess.get("user_id")  # signed in as the site admin
+        sess["_csrf_token"] = CSRF
+    return client, CSRF
+
+
+def _flashes(client) -> list[tuple[str, str]]:
+    with client.session_transaction() as sess:
+        return list(sess.pop("_flashes", []))
+
+
+@pytest.mark.parametrize("path", ["/admin/users", "/admin/users/{uid}/edit"])
+def test_admin_delete_keeps_the_account_when_the_postgres_purge_fails(app_factory, monkeypatch, tmp_path, path):
+    main = _make_app(app_factory, monkeypatch, tmp_path)
+    from backend.db.users_db import get_user_profile, save_user
+    from backend.db.users_db.admin import PURGE_FAILED_MESSAGE
+
+    uid = int(save_user("shopper1", "shopper1@example.invalid", PASSWORD, role="general_user"))
+    client, csrf = _admin_client(main)
+    _flashes(client)
+    real_purge = lifecycle.purge_postgres_store
+    calls = _fail_postgres_purge(monkeypatch)
+    form = {"csrf_token": csrf, "action": "delete", "user_id": str(uid)}
+    r = client.post(path.format(uid=uid), data=form)
+    assert r.status_code in (302, 303)
+    assert calls == [uid]
+    flashed = _flashes(client)
+    assert ("error", PURGE_FAILED_MESSAGE) in flashed, flashed
+    assert not any("Deleted user" in msg for _cat, msg in flashed)
+    assert get_user_profile(uid)
+
+    monkeypatch.setattr(lifecycle, "purge_postgres_store", real_purge)
+    r = client.post(path.format(uid=uid), data=form)
+    assert r.status_code in (302, 303)
+    assert ("success", f"Deleted user #{uid}.") in _flashes(client)
+    assert get_user_profile(uid) is None
+
+
+def test_delete_by_id_reports_a_failed_postgres_purge_and_keeps_the_row(app_factory, monkeypatch, tmp_path):
+    _make_app(app_factory, monkeypatch, tmp_path)
+    from backend.db.users_db import delete_user_by_email, delete_user_by_id, get_user_profile, save_user
+    from backend.db.users_db.admin import PURGE_FAILED_MESSAGE
+
+    uid = int(save_user("shopper1", "shopper1@example.invalid", PASSWORD, role="general_user"))
+    _fail_postgres_purge(monkeypatch)
+    assert delete_user_by_id(uid) == (False, PURGE_FAILED_MESSAGE)
+    assert delete_user_by_email("shopper1@example.invalid") is False
+    assert get_user_profile(uid)
+
+
+def test_the_postgres_purge_runs_before_the_users_row_goes(monkeypatch):
+    order: list[str] = []
+    monkeypatch.setattr(lifecycle, "purge_inventory_store", lambda uid: (order.append("inventory") or ({}, [])))
+    monkeypatch.setattr(lifecycle, "purge_portal_store", lambda uid: order.append("portal") or 0)
+    monkeypatch.setattr(lifecycle, "_revoke_sessions", lambda uid: order.append("sessions"))
+    monkeypatch.setattr(lifecycle, "purge_postgres_store", lambda uid: order.append("postgres") or {"postgres.error": 1})
+    with pytest.raises(lifecycle.UserPurgeError) as exc:
+        lifecycle.purge_user_data_outside_users_store(7)
+    assert exc.value.store == lifecycle.STORE_POSTGRES
+    assert order == ["inventory", "portal", "sessions", "postgres"]
+    # The step after the users row holds no database work any more.
+    monkeypatch.setattr(lifecycle, "purge_postgres_store", lambda uid: pytest.fail("not after the row"))
+    lifecycle.finish_user_purge(7, [])
+
+
 def test_delete_by_id_never_deletes_another_account_with_a_case_twin_email(app_factory, monkeypatch, tmp_path):
     """Deletion is by id: the account named is the one that goes."""
     _make_app(app_factory, monkeypatch, tmp_path)

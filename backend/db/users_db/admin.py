@@ -1,7 +1,14 @@
 from backend.utils.phone_placeholder import is_placeholder_email
 
 from ._common import _users_select_columns, get_conn
-from .accounts import delete_user_row_and_data, save_user, user_exists_by_username
+from .accounts import (
+    DELETE_NOT_FOUND,
+    DELETE_OK,
+    DELETE_PURGE_FAILED,
+    delete_user_account,
+    save_user,
+    user_exists_by_username,
+)
 from .auth import clear_user_password_reset_token, reset_user_password
 from .schema import sync_env_admin_user_row
 
@@ -522,9 +529,21 @@ def delete_user_by_id(user_id: int, *, allow_env_admin: bool = False) -> tuple[b
     conn.close()
     if not row:
         return False, "User not found."
-    if delete_user_row_and_data(uid):
+    outcome = delete_user_account(uid)
+    if outcome == DELETE_OK:
         return True, None
+    if outcome == DELETE_NOT_FOUND:
+        return False, "User not found."
+    if outcome == DELETE_PURGE_FAILED:
+        return False, PURGE_FAILED_MESSAGE
     return False, "Could not delete user."
+
+
+# Answered when part of the account's data could not be removed (a store did not answer).
+PURGE_FAILED_MESSAGE = (
+    "The account was not deleted: some of its data could not be removed just now, so the "
+    "account was kept. Try the deletion again in a minute."
+)
 
 
 def set_user_is_active(user_id: int, *, active: bool, actor_user_id: int | None = None) -> bool:

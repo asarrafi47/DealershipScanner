@@ -228,6 +228,40 @@ def test_deleting_a_fully_populated_account_leaves_no_row_keyed_by_its_id(pg_app
     assert epoch is not None and epoch[1] == "delete" and epoch[0] >= t0 - timedelta(seconds=5)
 
 
+def test_a_failed_postgres_purge_keeps_the_account_and_a_retry_finishes(pg_app, pg_db, monkeypatch, tmp_path):
+    """The Postgres-only tables fail half way (after other stores were cleaned): the account row
+    and its phone number stay, the deletion is reported as not done, and running it again
+    removes everything."""
+    monkeypatch.setattr(offline, "_insert_car", _pg_insert_car(pg_db))
+    monkeypatch.setattr(offline, "_insert_dealership", _pg_insert_dealership(pg_db))
+    from backend.db.users_db import delete_user_by_id, get_user_profile, save_user
+    from backend.db.users_db.admin import PURGE_FAILED_MESSAGE
+
+    uid = int(save_user("shopper1", "shopper1@example.invalid", PASSWORD, role="general_user"))
+    offline._populate(uid, tmp_path)
+    _populate_postgres_only(pg_db, uid)
+
+    real_has_table = lifecycle._pg_has_table
+
+    def flaky(cur_exec, table):
+        if table == "app_settings":
+            raise RuntimeError("connection lost")
+        return real_has_table(cur_exec, table)
+
+    monkeypatch.setattr(lifecycle, "_pg_has_table", flaky)
+    assert delete_user_by_id(uid) == (False, PURGE_FAILED_MESSAGE)
+    assert get_user_profile(uid)
+    left = _left_in_postgres(pg_db, uid)
+    # The Postgres-only transaction was rolled back as a whole: the number is still there.
+    assert left.get("auth_phone_identities.user_id") == 1 and left.get("users.id") == 1
+    assert "saved_cars.user_id" not in left  # the inventory step had already run
+
+    monkeypatch.setattr(lifecycle, "_pg_has_table", real_has_table)
+    assert delete_user_by_id(uid) == (True, None)
+    assert get_user_profile(uid) is None
+    assert _left_in_postgres(pg_db, uid) == {}
+
+
 def test_an_old_cookie_never_signs_in_to_a_new_account_with_the_same_id(pg_app, pg_db):
     from backend.db.users_db import delete_user_by_id, get_user_profile, save_user
     from backend.db.users_sqlite import get_users_conn
