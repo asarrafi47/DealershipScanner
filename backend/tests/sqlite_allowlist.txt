@@ -821,6 +821,8 @@ migrations/V013__users.sql  datetime_now  1
 requirements-web.txt  sqlite_ref  1
 run_city_discovery.py  db_path_literal  1
 scripts/bootstrap_site_admin.py  qmark_placeholder  6
+scripts/ci/docker_smoke.sh  db_path_literal  2
+scripts/ci/docker_smoke.sh  env_db_path  2
 scripts/cleanroom/preflight.sh  db_path_literal  2
 scripts/create_demo_free_user.py  import_sqlite3  1
 scripts/create_demo_free_user.py  pragma  1

@@ -56,7 +56,7 @@ step() { echo "== smoke $kind: $*"; }
 docker volume create "$vol" >/dev/null
 docker run --rm --network none --user 0 --entrypoint sh -v "$vol:/data" "$image" -c '
   set -e
-  echo seed > /data/seed.db
+  echo seed > /data/seed-from-an-old-deploy
   mkdir -p /data/workspace/dealer_logs/old && echo old > /data/workspace/dealer_logs/old/summary.md
   chown -R 0:0 /data && chmod 755 /data
 ' || fail "could not seed the volume"
@@ -70,9 +70,9 @@ probe_user='
   t="$(mktemp)" && rm "$t"
 '
 probe_volume='
-  echo more >> /data/seed.db
+  echo more >> /data/seed-from-an-old-deploy
   echo new > /data/smoke-new
-  test "$(stat -c %u /data/seed.db)" = '"$APP_UID"'
+  test "$(stat -c %u /data/seed-from-an-old-deploy)" = '"$APP_UID"'
 '
 
 # run_wrapped <user-args...> -- <shell probe>: the probe runs through the image's privilege-drop wrapper.
