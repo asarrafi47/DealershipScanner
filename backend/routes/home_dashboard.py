@@ -281,8 +281,8 @@ def _recommendations_for_user_uncached(
     if not viewed_ids and not compared_ids:
         return (0 if not serialize else []), default_heading
 
-    viewed_cars = get_cars_by_ids(viewed_ids) if viewed_ids else []
-    compared_cars = get_cars_by_ids(compared_ids) if compared_ids else []
+    viewed_cars = get_cars_by_ids(viewed_ids, public=True) if viewed_ids else []
+    compared_cars = get_cars_by_ids(compared_ids, public=True) if compared_ids else []
     if not viewed_cars and not compared_cars:
         return (0 if not serialize else []), default_heading
 
@@ -392,7 +392,7 @@ def _recently_compared_for_user(user_id: int, limit: int = 12) -> list[dict]:
     compared_ids = get_recent_compared_car_ids(user_id, limit=limit)
     if not compared_ids:
         return []
-    raw = get_cars_by_ids(compared_ids)
+    raw = get_cars_by_ids(compared_ids, public=True)
     by_id = {int(c["id"]): c for c in raw if c.get("id") is not None}
     ordered = [by_id[cid] for cid in compared_ids if cid in by_id]
     return serialize_cars_for_listings_grid(ordered)
@@ -403,7 +403,7 @@ def _recently_viewed_for_user(user_id: int, limit: int = 12) -> list[dict]:
     viewed_ids = get_recent_viewed_car_ids(user_id, limit=limit)
     if not viewed_ids:
         return []
-    raw = get_cars_by_ids(viewed_ids)
+    raw = get_cars_by_ids(viewed_ids, public=True)
     by_id = {int(c["id"]): c for c in raw if c.get("id") is not None}
     ordered = [by_id[cid] for cid in viewed_ids if cid in by_id]
     return serialize_cars_for_listings_grid(ordered)
@@ -417,7 +417,7 @@ def _browse_trends_for_user(user_id: int, limit: int = 6) -> list[tuple[str, int
     if not viewed_ids:
         return []
     counts: Counter[str] = Counter()
-    for c in get_cars_by_ids(viewed_ids):
+    for c in get_cars_by_ids(viewed_ids, public=True):
         make = (c.get("make") or "").strip()
         if make:
             counts[make] += 1
@@ -440,7 +440,7 @@ def _home_lists_for_user(uid: int) -> dict:
     for cid in [*saved_ids, *viewed_ids, *compared_ids]:
         if cid not in wanted:
             wanted.append(cid)
-    rows = serialize_cars_for_listings_grid(get_cars_by_ids(wanted))
+    rows = serialize_cars_for_listings_grid(get_cars_by_ids(wanted, public=True))
     by_id = {int(r["id"]): r for r in rows if r.get("id") is not None}
 
     def pick(ids: list[int]) -> list[dict]:

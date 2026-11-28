@@ -236,6 +236,34 @@ def _user_has_env_admin_privilege_by_id(user_id: int) -> bool:
     return account_has_env_admin_privilege(str(row[0] or ""), str(row[1] or ""))
 
 
+OWNER_ADMIN_PROTECTED_MSG = (
+    "This is an env-configured owner admin account: only that account can change its "
+    "password, email or username, or suspend it."
+)
+
+
+def owner_admin_protection_error(target_user_id: int, actor_user_id: int | None) -> str | None:
+    """Owner admin protection: an error when *target* is an env-configured admin acted on by someone else.
+
+    Env-configured admins (``APP_ADMIN_EMAILS`` and the other ``APP_ADMIN_*`` identities)
+    are the break-glass accounts; password resets, suspension and email/username changes
+    on them are allowed only to that same account. ``actor_user_id=None`` (no acting
+    user) is treated as someone else.
+    """
+    try:
+        tid = int(target_user_id)
+    except (TypeError, ValueError):
+        return None
+    if not _user_has_env_admin_privilege_by_id(tid):
+        return None
+    try:
+        if actor_user_id is not None and int(actor_user_id) == tid:
+            return None
+    except (TypeError, ValueError):
+        pass
+    return OWNER_ADMIN_PROTECTED_MSG
+
+
 def admin_create_user(
     *,
     username: str,
@@ -385,6 +413,11 @@ def admin_update_user(
         return "User not found."
     username_changed = uname.lower() != str(current[0] or "").strip().lower()
     email_changed = em.lower() != str(current[1] or "").strip().lower()
+    if (username_changed or email_changed) and env_priv:
+        owner_err = owner_admin_protection_error(uid, actor_user_id)
+        if owner_err:
+            conn.close()
+            return owner_err
     if email_changed and is_placeholder_email(em):
         conn.close()
         return "Enter a valid email address."  # the .invalid domain is reserved for phone accounts
@@ -452,9 +485,14 @@ def admin_reset_user_password(
     new_password: str,
     *,
     min_password_len: int = 8,
+    actor_user_id: int | None = None,
 ) -> str | None:
+    """Admin password reset. Refused for an env-configured owner admin unless *actor_user_id* is that account."""
     from backend.utils.registration_validation import MAX_PASSWORD_LEN
 
+    owner_err = owner_admin_protection_error(user_id, actor_user_id)
+    if owner_err:
+        return owner_err
     new_pw = (new_password or "").strip()
     if len(new_pw) < min_password_len:
         return f"Password must be at least {min_password_len} characters."
@@ -492,12 +530,16 @@ def delete_user_by_id(user_id: int, *, allow_env_admin: bool = False) -> tuple[b
     return False, "Could not delete user."
 
 
-def set_user_is_active(user_id: int, *, active: bool) -> bool:
+def set_user_is_active(user_id: int, *, active: bool, actor_user_id: int | None = None) -> bool:
+    """Suspend or reactivate. Suspending an env-configured owner admin is refused unless
+    *actor_user_id* is that account (owner admin protection)."""
     try:
         uid = int(user_id)
     except (TypeError, ValueError):
         return False
     if uid <= 0:
+        return False
+    if not active and owner_admin_protection_error(uid, actor_user_id):
         return False
     conn = get_conn()
     cursor = conn.cursor()

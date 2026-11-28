@@ -904,7 +904,7 @@ def api_saved_cars():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     saved_ids = get_saved_car_ids(int(uid))
-    raw_saved = get_cars_by_ids(saved_ids)
+    raw_saved = get_cars_by_ids(saved_ids, public=True)
     cars = serialize_cars_for_listings_grid(raw_saved)
     return jsonify({"ok": True, "cars": cars})
 

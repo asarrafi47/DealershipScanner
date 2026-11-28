@@ -165,6 +165,13 @@ def test_recipe_fields_are_checked_one_by_one():
     assert rq.parse_proposal(_raw(_proposal(recipes=[ok])), "abc-com")
 
 
+@pytest.mark.parametrize("name", ["Host", "host", "Connection", "Transfer-Encoding", "Upgrade", "TE",
+                                  "Proxy-Authorization", "Content-Length", "Keep-Alive"])
+def test_recipe_auth_headers_may_not_set_host_or_hop_by_hop_names(name):
+    with pytest.raises(rq.ParseError):
+        rq.parse_proposal(_raw(_proposal(recipes=[_recipe(auth_headers={name: "v"})])), "abc-com")
+
+
 def test_pagination_values_match_the_scanner_constants():
     values = {v for k, v in vars(recipes).items() if k.startswith("PAGINATION_")}
     assert set(rq.PAGINATIONS) == values

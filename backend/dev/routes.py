@@ -10,6 +10,7 @@ import json
 import logging
 import os
 
+from backend.utils.redirect_target import request_next_path
 from backend.config import Config
 import posixpath
 import re
@@ -232,14 +233,9 @@ def _finalize_dev_session(*, user_id: int, username: str) -> bool:
 
 def _safe_dev_next_url(next_url: str, *, default_endpoint: str = "dev.dev_dashboard") -> str:
     """Post-login redirect: same-origin ``/dev`` paths only (SEC-021)."""
-    default = url_for(default_endpoint)
-    raw = (next_url or "").strip()
-    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
-        return default
-    path = posixpath.normpath(urlparse(raw).path or "/")
-    if path != "/dev" and not path.startswith("/dev/"):
-        return default
-    return raw
+    from backend.utils.redirect_target import safe_local_redirect_path
+
+    return safe_local_redirect_path(next_url, prefix="/dev") or url_for(default_endpoint)
 
 
 def _dev_client_ip_allowed(req) -> bool:
@@ -312,7 +308,7 @@ def _dev_require_admin() -> Any:
         return None
     if request.path.startswith("/dev/api"):
         return jsonify({"ok": False, "error": "unauthorized", "login_url": "/dev/login"}), 401
-    return redirect(url_for("dev.admin_login", next=request.full_path))
+    return redirect(url_for("dev.admin_login", next=request_next_path(request.path, request.query_string)))
 
 
 def _json_body_no_token(data: dict[str, Any] | None) -> dict[str, Any]:
