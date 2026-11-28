@@ -493,7 +493,7 @@ def test_a_number_whose_account_vanished_signs_in_as_a_new_account(phone_app, pg
     old_id = _me(first).get_json()["user"]["id"]
     conn = get_users_conn()
     try:
-        conn.execute("DELETE FROM users WHERE id = ?", (old_id,))  # the users row goes, the identity stays
+        conn.execute(f"DELETE FROM users WHERE id = {int(old_id)}")  # the users row goes, the identity stays
         conn.commit()
     finally:
         conn.close()
