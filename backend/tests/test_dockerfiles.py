@@ -181,6 +181,7 @@ def _code_write_paths() -> dict[str, list[tuple[str, Path]]]:
             'os.environ.get("SCAN_OUT_ROOT") or (ROOT / "workspace" / "pipeline")')),
         ("workspace debug captures", scanner_constants.WORKSPACE_DEBUG_DIR),
         ("debug captures", scanner_constants.DEBUG_DIR),
+        ("scan logs", scanner_constants.SCAN_LOG_DIR),
         ("unclassified platforms", platform_registry.UNCLASSIFIED_LOG),
         ("rooftop candidates", candidates.DEFAULT_PATH),
     ]
