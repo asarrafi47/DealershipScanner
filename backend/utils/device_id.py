@@ -5,9 +5,13 @@ days. It is set only on phone and chat routes (not on every page). Clearing cook
 new device, which is why IP, phone and the site-wide cap exist too. Hashes are
 HMAC-SHA256 with ``PHONE_HASH_PEPPER``; the pepper's value is never logged.
 
-``sc_dev`` is a rate-limit key ONLY: it never skips a code, never marks a browser trusted and
-never enters a session or authorization decision. Missing or tampered means "new device" and
-the phone, address and site caps still apply.
+``sc_dev`` is a rate-limit key and never skips a code: every sign-in still needs an approved
+code, and the value never enters a session or authorization decision. Missing or tampered means
+"new device" and the phone, address and site caps still apply. Its hash is also bound into the
+recognised-device tags of ``sc_kd`` (``backend/auth/phone/known_device.py``): a browser whose
+``sc_kd`` carries a valid tag for the number and for this ``sc_dev`` is kept outside the number's
+all-sources daily ceiling and the number-wide wrong-code lock. Its own per-number limits and its
+per-browser lock still apply. ``sc_dev`` alone, without such a tag, changes no limit.
 
 The pepper, the dev pepper, the minimum length, ``PepperMissing`` and every hash live in
 ``backend/auth/phone/numbers.py`` (card S1); this module only delegates to them.
