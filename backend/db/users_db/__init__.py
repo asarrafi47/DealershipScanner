@@ -57,6 +57,7 @@ from .admin import (
     delete_user_by_id,
     get_user_admin_record,
     list_users_for_admin,
+    owner_admin_protection_error,
     set_user_is_active,
 )
 from .auth import (
@@ -171,5 +172,6 @@ __all__ = [
     "admin_update_user",
     "admin_reset_user_password",
     "delete_user_by_id",
+    "owner_admin_protection_error",
     "set_user_is_active",
 ]

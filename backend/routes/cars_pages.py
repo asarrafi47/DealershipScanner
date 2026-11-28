@@ -138,7 +138,7 @@ def compare_page():
             _invalidate_reco_cache(int(session["user_id"]))
         except (TypeError, ValueError):
             pass
-    raw_cars = get_cars_by_ids(ids)
+    raw_cars = get_cars_by_ids(ids, public=True)
     ctx = build_compare_context(raw_cars)
     show_compare_chat = bool(
         ctx["cars"]
@@ -690,7 +690,7 @@ def api_compare_chat():
     if len(message) > Config.CHAT_MAX_MESSAGE_CHARS:
         return jsonify({"ok": False, "error": "message_too_long"}), 400
 
-    raw_cars = get_cars_by_ids(id_list)
+    raw_cars = get_cars_by_ids(id_list, public=True)
     if not raw_cars:
         return jsonify({"ok": False, "error": "not_found"}), 404
 

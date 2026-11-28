@@ -21,6 +21,7 @@ from flask import (
     url_for,
 )
 
+from backend.utils.redirect_target import request_next_path
 from backend.dev.dealers import DEALERS_PATH, load_dealers, save_dealers, validate_dealers, PROVIDERS
 from backend.dev.pipeline_jobs import REPO_ROOT, pipeline_command, pipeline_out_dir, read_triage_row
 
@@ -114,13 +115,9 @@ _DISABLED_API = (
 
 def _safe_manifest_next_url(next_url: str, *, default: str) -> str:
     """Post-login redirect: same-origin /dev/manifest paths only (SEC-021 style)."""
-    raw = (next_url or "").strip()
-    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
-        return default
-    path = posixpath.normpath(urlparse(raw).path or "/")
-    if path != "/dev/manifest" and not path.startswith("/dev/manifest/"):
-        return default
-    return raw
+    from backend.utils.redirect_target import safe_local_redirect_path
+
+    return safe_local_redirect_path(next_url, prefix="/dev/manifest") or default
 
 
 def _dev_console_secret_required_block(*, api: bool):
@@ -153,7 +150,7 @@ def require_dev_access(*, api: bool = False):
             if _secret_configured() and not _session_ok():
                 if api:
                     return jsonify({"ok": False, "error": "Unauthorized"}), 401
-                return redirect(url_for("dev_console.dev_login", next=request.path))
+                return redirect(url_for("dev_console.dev_login", next=request_next_path(request.path)))
             return view(*args, **kwargs)
 
         return wrapped

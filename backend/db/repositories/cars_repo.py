@@ -131,6 +131,12 @@ def _parse_car_history_highlights(car_dict):
 
 
 def get_car_by_id(car_id, *, include_inactive: bool = True):
+    """One car row by id.
+
+    ``include_inactive=False`` is the public view every public route uses: a delisted
+    row (``listing_active = 0``) and an admin-flagged row (``marked_for_review = 1``,
+    the review flag) are both treated as not there. Admin screens pass True.
+    """
     try:
         with db_conn(row_factory=sqlite3.Row) as conn:
             cursor = conn.cursor()
@@ -138,7 +144,8 @@ def get_car_by_id(car_id, *, include_inactive: bool = True):
                 cursor.execute("SELECT * FROM cars WHERE id = ?", (car_id,))
             else:
                 cursor.execute(
-                    "SELECT * FROM cars WHERE id = ? AND (COALESCE(listing_active, 1) = 1)",
+                    "SELECT * FROM cars WHERE id = ? AND (COALESCE(listing_active, 1) = 1)"
+                    " AND COALESCE(marked_for_review, 0) = 0",
                     (car_id,),
                 )
             row = cursor.fetchone()
@@ -156,10 +163,12 @@ def get_car_by_id(car_id, *, include_inactive: bool = True):
     return car
 
 
-def get_cars_by_ids(car_ids: list[int], *, active_only: bool = False) -> list[dict]:
+def get_cars_by_ids(car_ids: list[int], *, active_only: bool = False, public: bool = False) -> list[dict]:
     """Fetch full car rows by primary key; order matches ``car_ids`` (skips missing).
 
-    ``active_only`` also skips delisted rows (``listing_active = 0``); admin counts use it."""
+    ``active_only`` also skips delisted rows (``listing_active = 0``); admin counts use it.
+    ``public`` skips admin-flagged rows (``marked_for_review = 1``, the review flag):
+    every public list (compare, saved cars, recently viewed) passes it."""
     if not car_ids:
         return []
     ordered_unique: list[int] = []
@@ -179,6 +188,8 @@ def get_cars_by_ids(car_ids: list[int], *, active_only: bool = False) -> list[di
         cursor = conn.cursor()
         ph = _placeholders(ordered_unique)
         active_sql = " AND COALESCE(listing_active, 1) = 1" if active_only else ""
+        if public:
+            active_sql += " AND COALESCE(marked_for_review, 0) = 0"
         cursor.execute(f"SELECT * FROM cars WHERE id IN ({ph}){active_sql}", ordered_unique)
         by_id = {dict(row)["id"]: dict(row) for row in cursor.fetchall()}
     out: list[dict] = []
