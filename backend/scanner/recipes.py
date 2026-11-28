@@ -1398,6 +1398,18 @@ def _replay_request(
     return resp.status_code, parsed if isinstance(parsed, (dict, list)) else None
 
 
+def _replay_stop_is_truncation(status: int) -> bool:
+    """Whether a page that returned no payload ends the walk EARLY.
+
+    A rate limit (429), a timeout (408), a server error (5xx) or a failed
+    connection (0) says nothing about where the inventory ends: later pages
+    exist but were not read. Any other status (404 or 400 past the last page,
+    or an empty 200 body) is how several platforms end pagination, so it is
+    treated as the normal end of the lot. 401/403 are handled by the caller.
+    """
+    return status in (0, 408, 429) or status >= 500
+
+
 def _unique_vins(vehicles: list[dict]) -> set[str]:
     return {v.get("vin", "").strip().upper() for v in vehicles if (v.get("vin") or "").strip()}
 
@@ -1540,6 +1552,7 @@ async def try_fetch_via_recipes(
     union: bool = False,
     coverage_out: dict[str, float] | None = None,
     registry_id: int | None = None,
+    replay_out: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, Any]], int] | None:
     """
     Replay this dealer's stored recipes over plain HTTP (pre-Playwright).
@@ -1564,6 +1577,12 @@ async def try_fetch_via_recipes(
     pages), so the first passing recipe alone can cover only part of the lot.
     Delta scans want the union; the pre-browser scan fast path keeps the
     cheaper first-hit behavior.
+
+    When ``replay_out`` is a dict and a replayed recipe stopped paginating on a
+    transient failure (see :func:`_replay_stop_is_truncation`) after it had
+    already collected VINs, ``replay_out["truncated"]`` is set to a short reason.
+    The VINs collected so far are still returned, but they are not the whole
+    lot, so the caller must not retire the cars this run did not see.
     """
     # This store's postal address, for the rooftop gate.
     #
@@ -1607,6 +1626,7 @@ async def try_fetch_via_recipes(
     union_vehicles: list[dict] = []
     auth_dead_status: int | None = None
     succeeded_any = False
+    union_truncated: str | None = None
 
     def _finish_status() -> None:
         # One hint write per replay: a dealer with any working recipe is not
@@ -1641,6 +1661,7 @@ async def try_fetch_via_recipes(
         vehicles: list[dict] = []
         pages = 1 if recipe.pagination == PAGINATION_NONE else _MAX_REPLAY_PAGES
         auth_dead = False
+        truncated: str | None = None
         for page_i in range(pages):
             body = _mutate_for_page(recipe, template, page_i) if template is not None else None
             page_url = _url_for_page(recipe, page_i)
@@ -1666,8 +1687,16 @@ async def try_fetch_via_recipes(
                         "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s)",
                         dealer_name, recipe.url[:80], status, page_i, len(vins),
                     )
+                    truncated = f"http_{status} after {page_i} page(s)"
                 break
             if parsed is None:
+                if vins and _replay_stop_is_truncation(status):
+                    truncated = f"http_{status} after {page_i} page(s)"
+                    logger.info(
+                        "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s) "
+                        "(partial replay: no car is retired this run)",
+                        dealer_name, recipe.url[:80], status, page_i, len(vins),
+                    )
                 break
             store_scoped = recipe_is_store_scoped(recipe, dealer_name)
             if store_scoped:
@@ -1718,6 +1747,10 @@ async def try_fetch_via_recipes(
                 break
         if auth_dead:
             continue
+        if truncated and union_truncated is None:
+            # In union mode a truncated recipe leaves its section short even when
+            # its own yield is too small to be kept.
+            union_truncated = truncated
         if len(vins) >= min_vehicles:
             succeeded_any = True
             recipe.last_ok_at = time.time()
@@ -1734,6 +1767,8 @@ async def try_fetch_via_recipes(
             if not union:
                 if coverage_out is not None:
                     coverage_out.update(recipe_field_coverage(vehicles))
+                if truncated and replay_out is not None:
+                    replay_out["truncated"] = truncated
                 await asyncio.to_thread(_finish_status)
                 return records, len(vins)
             union_records.extend(records)
@@ -1743,6 +1778,8 @@ async def try_fetch_via_recipes(
     if union and len(union_vins) >= min_vehicles:
         if coverage_out is not None:
             coverage_out.update(recipe_field_coverage(union_vehicles))
+        if union_truncated and replay_out is not None:
+            replay_out["truncated"] = union_truncated
         logger.info(
             "Recipe fetch [%s]: %d unique VIN(s) combined across %d recipe replay(s)",
             dealer_name, len(union_vins), len(union_records),

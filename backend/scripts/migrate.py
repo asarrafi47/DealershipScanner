@@ -652,6 +652,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lock-wait", type=_pg_duration, default=DEFAULT_LOCK_WAIT, metavar="DURATION",
                         help="how long to wait for another migrate's advisory lock before exiting 1 "
                              f"(default {DEFAULT_LOCK_WAIT}; 0 = no limit)")
+    parser.add_argument("--exit-code-on-apply-failure", type=int, default=1, metavar="CODE",
+                        help="exit status when a pending file could not be applied: it failed "
+                             "and was rolled back, its table lock or the migration lock was not "
+                             "had in time, or schema_migrations could not be created (default "
+                             "1). The web entrypoint passes 3 so it can refuse to boot on a "
+                             "schema that did not converge while every other outcome stays a "
+                             "warning.")
     args = parser.parse_args(argv)
 
     load_project_dotenv()
@@ -776,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
                 ensure_migrations_table(conn, lock_wait=args.lock_wait)
             except Exception as exc:
                 log.error("could not create schema_migrations: %s", exc)
-                return 1
+                return args.exit_code_on_apply_failure
 
         outcomes: Counter[str] = Counter()
         for mig, decision in decisions:
@@ -797,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
                         "longer --lock-timeout.", args.lock_timeout,
                     )
                 log.error("rolled back; nothing at or above this version was applied")
-                return 1
+                return args.exit_code_on_apply_failure
             if outcome == "skipped":
                 log.info("  %s was recorded by a concurrent migrate meanwhile; skipped", _fmt(mig))
             outcomes[outcome] += 1

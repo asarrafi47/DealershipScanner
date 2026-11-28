@@ -38,9 +38,21 @@ fi
 # Converge the schema before serving: the versioned chain in migrations/ is the
 # authoritative schema source; runtime CREATE TABLE passes only re-assert it.
 # Idempotent (checksummed schema_migrations tracking). Opt out: MIGRATE_ON_BOOT=0.
+# Exit 3 means a pending file could not be applied (it was rolled back, or a lock it
+# needed was not had in time):
+# the code in this image expects a schema the database does not have, so the boot
+# stops here instead of serving with every dependent write failing. Any other failure
+# (no Postgres configured, database unreachable, a plan refused before any write)
+# keeps the previous behaviour: a warning, then boot on the existing schema.
 if [ "${MIGRATE_ON_BOOT:-1}" != "0" ]; then
-  python3 -m backend.scripts.migrate --apply \
-    || echo "WARN: migration apply FAILED — booting on the existing schema" >&2
+  migrate_rc=0
+  python3 -m backend.scripts.migrate --apply --exit-code-on-apply-failure 3 || migrate_rc=$?
+  if [ "$migrate_rc" -eq 3 ]; then
+    echo "ERROR: migration apply FAILED and was rolled back; refusing to boot on a schema behind this code. See the migrate log above; retry the deploy in a quiet window or apply the migration by hand (MIGRATE_ON_BOOT=0 skips this step)." >&2
+    exit 1
+  elif [ "$migrate_rc" -ne 0 ]; then
+    echo "WARN: migration apply FAILED — booting on the existing schema" >&2
+  fi
 fi
 
 # Reads ADMIN_PASSWORD and the users.db SQLCipher key: with the role login configured it

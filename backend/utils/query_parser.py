@@ -574,60 +574,124 @@ def _match_exterior_color(text: str, distinct_colors: list[str], *, interior_col
     return None
 
 
-def _extract_max_price(text: str) -> tuple[float | None, str]:
+# One money amount: "$40k", "40,000", "1.5m", "2 million". The number is never
+# cut short inside a digit group ("40,000" is never read as "40,"), and an amount
+# followed by a distance unit is a mileage, never a price.
+_AMOUNT = (
+    r"(?P<{n}d>\$\s*)?(?P<{n}>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)"
+    r"\s*(?P<{n}s>k|thousand|m(?=\b)|mil|million)?\b"
+)
+_DISTANCE_UNIT = r"(?!\s*(?:miles?|mi|kms?|kilomet(?:er|re)s?)\b)"
+_CAP_CUE = r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most|up\s+to)\s*"
+_FLOOR_CUE = r"\b(?:over|above|more\s+than|at\s+least|starting\s+at|min(?:imum)?|from)\s*"
+_PRICE_RANGE_RX = re.compile(
+    r"\b(?:between\s+|from\s+)?" + _AMOUNT.format(n="a")
+    + r"\s*(?:-|–|—|\bto\b|\band\b)\s*" + _AMOUNT.format(n="b") + _DISTANCE_UNIT
+)
+_PRICE_CAP_RX = re.compile(_CAP_CUE + _AMOUNT.format(n="a") + _DISTANCE_UNIT)
+_PRICE_FLOOR_RX = re.compile(_FLOOR_CUE + _AMOUNT.format(n="a") + _DISTANCE_UNIT)
+_DOLLAR_RX = re.compile(r"\$\s*(?P<a>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)\s*(?P<as>k|thousand|m(?=\b)|mil|million)?\b")
+_BARE_K_RX = re.compile(r"\b(?P<a>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)\s*k\b" + _DISTANCE_UNIT)
+_SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mil": 1e6, "million": 1e6}
+
+
+def _amount(m: re.Match[str], n: str) -> float:
+    num = float(m.group(n).replace(",", ""))
+    return num * _SCALE.get(m.group(n + "s") or "", 1.0)
+
+
+def _is_money(m: re.Match[str], n: str) -> bool:
+    return bool(m.group(n + "d") or m.group(n + "s"))
+
+
+def _looks_like_year(m: re.Match[str], n: str) -> bool:
+    raw = m.group(n)
+    return not _is_money(m, n) and raw.isdigit() and 1900 <= int(raw) <= 2100
+
+
+def _blank(text: str, m: re.Match[str]) -> str:
+    return text[: m.start()] + " " * (m.end() - m.start()) + text[m.end():]
+
+
+def _extract_price_bounds(text: str) -> tuple[float | None, float | None]:
+    """``(min_price, max_price)`` from free text.
+
+    * "under/below/less than/max/at most/up to X" and a bare "$X" or "Nk" cap the price.
+    * "over/above/more than/at least/starting at/min/from X" set a floor.
+    * "A-B", "A to B", "between A and B" set both (one side must read as money:
+      a "$" or a k/m suffix, so "2020-2023" stays a year range). "20-30k" is 20k-30k.
+    * "k"/"thousand" and "m"/"million" scale the number.
+    * An amount followed by miles/mi/km is a mileage, never a price.
+    Several caps keep the lowest and several floors the highest, as before.
+    """
     low = text.lower()
-    max_price: float | None = None
+    lo: float | None = None
+    hi: float | None = None
 
-    def consider(val: float) -> None:
-        nonlocal max_price
-        if max_price is None or val < max_price:
-            max_price = val
+    def cap(val: float) -> None:
+        nonlocal hi
+        if hi is None or val < hi:
+            hi = val
 
-    for m in re.finditer(
-        r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most)\s*"
-        r"(?:\$?\s*)?([\d,]+(?:\.\d+)?)\s*(k|thousand)?\b(?!\s*miles?\b)",
-        low,
-    ):
-        raw, suffix = m.group(1), m.group(2) or ""
-        num = float(raw.replace(",", ""))
-        if suffix in ("k", "thousand"):
-            num *= 1000
-        consider(num)
-    for m in re.finditer(r"\$\s*([\d,]+(?:\.\d+)?)\s*(k|thousand)?\b", low):
-        raw, suffix = m.group(1), m.group(2) or ""
-        num = float(raw.replace(",", ""))
-        if suffix in ("k", "thousand"):
-            num *= 1000
-        consider(num)
-    for m in re.finditer(r"\b([\d,]+(?:\.\d+)?)\s*k\b(?!\s*miles)", low):
-        num = float(m.group(1).replace(",", "")) * 1000
-        consider(num)
-    return max_price, text
+    def floor(val: float) -> None:
+        nonlocal lo
+        if lo is None or val > lo:
+            lo = val
+
+    for m in list(_PRICE_RANGE_RX.finditer(low)):
+        if not (_is_money(m, "a") or _is_money(m, "b")):
+            continue
+        a, b = _amount(m, "a"), _amount(m, "b")
+        if not m.group("as") and m.group("bs") and float(m.group("a").replace(",", "")) <= float(
+            m.group("b").replace(",", "")
+        ):
+            a = float(m.group("a").replace(",", "")) * _SCALE[m.group("bs")]
+        a, b = min(a, b), max(a, b)
+        floor(a)
+        cap(b)
+        low = _blank(low, m)
+    for m in list(_PRICE_FLOOR_RX.finditer(low)):
+        if _looks_like_year(m, "a") or (m.group(0).lstrip().startswith("from") and not _is_money(m, "a")):
+            continue
+        floor(_amount(m, "a"))
+        low = _blank(low, m)
+    for m in list(_PRICE_CAP_RX.finditer(low)):
+        cap(_amount(m, "a"))
+        low = _blank(low, m)
+    for m in list(_DOLLAR_RX.finditer(low)):
+        cap(_amount(m, "a"))
+        low = _blank(low, m)
+    for m in _BARE_K_RX.finditer(low):
+        cap(float(m.group("a").replace(",", "")) * 1000)
+    return lo, hi
+
+
+def _extract_max_price(text: str) -> tuple[float | None, str]:
+    """Price cap only (see :func:`_extract_price_bounds` for the floor)."""
+    return _extract_price_bounds(text)[1], text
+
+
+_KM_PER_MILE = 1.609344
 
 
 def _extract_mileage_cap(text: str) -> int | None:
     low = text.lower()
     m = re.search(
-        r"\b(?:under|below|less\s+than|max)\s*([\d,]+)\s*k\s*miles?\b",
+        r"\b(?:under|below|less\s+than|max|up\s+to|at\s+most)\s*"
+        r"(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)\s*(k|thousand)?\s*(miles?|mi|kms?|kilomet(?:er|re)s?)\b",
         low,
     )
-    if m:
-        raw = m.group(1).replace(",", "")
-        try:
-            return int(float(raw)) * 1000
-        except ValueError:
-            return None
-    m2 = re.search(
-        r"\b(?:under|below|less\s+than|max)\s*([\d,]+)\s*miles?\b",
-        low,
-    )
-    if not m2:
+    if not m:
         return None
-    raw = m2.group(1).replace(",", "")
     try:
-        return int(float(raw))
+        num = float(m.group(1).replace(",", ""))
     except ValueError:
         return None
+    if m.group(2):
+        num *= 1000
+    if m.group(3).startswith("k"):
+        num /= _KM_PER_MILE
+    return int(round(num))
 
 
 def _make_appears_in_text(make: str, raw_query: str) -> bool:
@@ -1301,9 +1365,11 @@ def parse_natural_query(query_text: str) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
 
-    max_price, _ = _extract_max_price(raw)
+    min_price, max_price = _extract_price_bounds(raw)
     if max_price is not None:
         out["max_price"] = int(round(max_price))
+    if min_price is not None:
+        out["min_price"] = int(round(min_price))
 
     miles = _extract_mileage_cap(raw)
     if miles is not None:

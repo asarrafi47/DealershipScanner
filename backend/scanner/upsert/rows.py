@@ -18,18 +18,33 @@ from backend.utils.price_floor import classify_price
 PLACEHOLDER_IMAGE_URL = "/static/placeholder.svg"
 
 
-def dedupe_sorted_by_vin(vehicles: list[dict]) -> tuple[dict[str, dict], list[dict]]:
-    """One row per stripped VIN (the last occurrence wins), in sorted-VIN order.
+def storage_vin(raw: Any) -> str:
+    """The VIN as ``cars.vin`` stores it: stripped and upper-case.
 
-    Rows with a blank VIN are dropped. Sorted by VIN so every concurrent writer
-    (fleet shards) takes row and index locks in the same order; Chapman Ford's
-    upsert died with DeadlockDetected on 2026-09-28 when two shards inserted
-    overlapping rows in feed order.
+    VINs are case-insensitive (ISO 3779 uses upper-case letters only), and the
+    upsert is ON CONFLICT(vin), so a feed that sends one in lower case must land
+    on the same row as the upper-case form instead of creating a second one.
+    """
+    return str(raw or "").strip().upper()
+
+
+def dedupe_sorted_by_vin(vehicles: list[dict]) -> tuple[dict[str, dict], list[dict]]:
+    """One row per storage VIN (the last occurrence wins), in sorted-VIN order.
+
+    Rows with a blank VIN are dropped. A row whose VIN is not already in storage
+    form (padded or lower-case) is replaced by a shallow copy carrying the
+    normalized VIN, so every later read and write keys on the same string; rows
+    already in that form pass through unchanged. Sorted by VIN so every
+    concurrent writer (fleet shards) takes row and index locks in the same
+    order; Chapman Ford's upsert died with DeadlockDetected on 2026-09-28 when
+    two shards inserted overlapping rows in feed order.
     """
     by_vin: dict[str, dict] = {}
     for v in vehicles:
-        vin = (v.get("vin") or "").strip()
+        vin = storage_vin(v.get("vin"))
         if vin:
+            if v.get("vin") != vin:
+                v = {**v, "vin": vin}
             by_vin[vin] = v
     return by_vin, [by_vin[k] for k in sorted(by_vin)]
 

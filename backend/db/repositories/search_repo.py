@@ -89,6 +89,7 @@ def search_cars(makes=None, models=None, trims=None, fuel_types=None,
                 include_incomplete: bool | None = None,
                 include_flagged: bool = False,
                 exclude_dealer_ids=None,
+                min_price=None,
                 limit: int | None = SEARCH_CARS_DEFAULT_LIMIT):
     """
     ``exclude_dealer_ids``: optional iterable of ``cars.dealer_id`` keys (case-insensitive) whose
@@ -113,7 +114,7 @@ def search_cars(makes=None, models=None, trims=None, fuel_types=None,
     ``engine_description``. Smart search uses this when the user names multiple features.
 
     ``max_price`` / ``max_mileage`` when set to ``0`` are applied; they are not treated as
-    "unset." ``dealership_registry_id`` must be a positive int; invalid values are ignored.
+    "unset." ``min_price`` is a price floor (parsed free text: "over $40k", "20k-30k"). ``dealership_registry_id`` must be a positive int; invalid values are ignored.
 
     ``interior_color_bucket_filters``: optional list of bucket ids (e.g. ``black``, ``tan``);
     a row matches if its ``interior_color_buckets`` JSON array intersects the selection (OR).
