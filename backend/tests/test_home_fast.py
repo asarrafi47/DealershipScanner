@@ -171,7 +171,7 @@ def test_lists_are_cached_and_a_save_shows_at_once(home, monkeypatch):
     monkeypatch.setattr(hd, "_recommendations_for_user_uncached", lambda *a, **k: ([], dict(HEADING)))
     reads = []
     real = hd.get_cars_by_ids
-    monkeypatch.setattr(hd, "get_cars_by_ids", lambda ids: (reads.append(1), real(ids))[1])
+    monkeypatch.setattr(hd, "get_cars_by_ids", lambda ids, **kw: (reads.append(1), real(ids, **kw))[1])
     c.get("/home")
     c.get("/home")
     assert len(reads) == 1  # the second visit read nothing
@@ -190,7 +190,7 @@ def test_home_lists_use_one_inventory_read_and_one_history_open(home, monkeypatc
     hist, reads, attrib = [], [], []
     rh, rc, rs = hd.get_recent_history_ids, hd.get_cars_by_ids, hd.serialize_cars_for_listings_grid
     monkeypatch.setattr(hd, "get_recent_history_ids", lambda *a, **k: (hist.append(1), rh(*a, **k))[1])
-    monkeypatch.setattr(hd, "get_cars_by_ids", lambda ids: (reads.append(1), rc(ids))[1])
+    monkeypatch.setattr(hd, "get_cars_by_ids", lambda ids, **kw: (reads.append(1), rc(ids, **kw))[1])
     monkeypatch.setattr(hd, "serialize_cars_for_listings_grid", lambda cs: (attrib.append(1), rs(cs))[1])
     c.get("/home")
     assert (len(hist), len(reads), len(attrib)) == (1, 1, 1)

@@ -63,7 +63,7 @@ def _client_ip() -> str:
 
 # Filter keys that signal the user is searching inventory (not asking a question).
 _SEARCH_SIGNAL_KEYS = frozenset({
-    "make", "model", "max_price", "max_mileage", "body_style", "drivetrain",
+    "make", "model", "max_price", "min_price", "max_mileage", "body_style", "drivetrain",
     "fuel_type", "min_year", "max_year", "exterior_color", "cylinders", "transmission",
 })
 _QUESTION_STARTS = ("how ", "what ", "why ", "is ", "are ", "does ", "do ", "can ",
@@ -75,7 +75,7 @@ def _looks_like_search(filters: dict, message: str) -> bool:
     if not any(k in filters for k in _SEARCH_SIGNAL_KEYS):
         return False
     m = message.strip().lower()
-    if any(k in filters for k in ("max_price", "max_mileage")) or m.startswith(
+    if any(k in filters for k in ("max_price", "min_price", "max_mileage")) or m.startswith(
         ("show", "find", "list", "search", "looking for", "i want", "i need")
     ):
         return True
@@ -106,6 +106,11 @@ def _summarize_filters(filters: dict) -> str:
         parts.append(str(filters["fuel_type"]))
     if filters.get("exterior_color"):
         parts.append(str(_first(filters["exterior_color"])))
+    if filters.get("min_price"):
+        try:
+            parts.append(f"over ${int(float(filters['min_price'])):,}")
+        except (TypeError, ValueError):
+            pass
     if filters.get("max_price"):
         try:
             parts.append(f"under ${int(float(filters['max_price'])):,}")

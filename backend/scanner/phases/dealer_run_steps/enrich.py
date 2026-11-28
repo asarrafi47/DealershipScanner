@@ -170,7 +170,9 @@ async def prefetch_details(run: DealerRun) -> None:
             for v in run.all_vehicles
         ]
         _refused = await asyncio.to_thread(_db.vins_refused_by_owner_guard, _claim)
-        _fetchable = [v for v in run.all_vehicles if str(v.get("vin") or "").strip() not in _refused]
+        from backend.scanner.upsert.rows import storage_vin
+
+        _fetchable = [v for v in run.all_vehicles if storage_vin(v.get("vin")) not in _refused]
         if _refused:
             result["vdp_prefetch_ownership_skipped"] = len(_refused)
             logger.info("VDP prefetch [%s]: %d guard-refused VIN(s) skipped", name, len(_refused))

@@ -301,8 +301,18 @@ def add_year_range(w: SqlWhere, min_year, max_year) -> None:
         w.add(" AND year <= ?", [int(max_year)])
 
 
-def add_price_mileage_caps(w: SqlWhere, max_price, max_mileage) -> None:
-    """Caps keep unpriced / zero rows; ``0`` is a real cap, unparseable values are ignored."""
+def add_price_mileage_caps(w: SqlWhere, max_price, max_mileage, min_price=None) -> None:
+    """Caps keep unpriced / zero rows; ``0`` is a real cap, unparseable values are ignored.
+
+    ``min_price`` (a price floor) follows the same rule: unpriced and zero rows stay.
+    """
+    if min_price is not None:
+        try:
+            lo = float(min_price)
+        except (TypeError, ValueError):
+            pass
+        else:
+            w.add(" AND (price IS NULL OR price >= ? OR price = 0)", [lo])
     if max_price is not None:
         try:
             mp = float(max_price)
@@ -352,7 +362,7 @@ def build_where(q: SearchQuery) -> SqlWhere:
     add_equipment(w, q)
     add_trim_needles(w, q.trim_contains, q.trim_contains_list)
     add_year_range(w, q.min_year, q.max_year)
-    add_price_mileage_caps(w, q.max_price, q.max_mileage)
+    add_price_mileage_caps(w, q.max_price, q.max_mileage, q.min_price)
     add_condition(w, q.cpo_only, q.inventory_condition)
     add_excluded_dealers(w, q.exclude_dealer_ids)
     return w

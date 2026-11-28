@@ -1239,6 +1239,40 @@ def _url_for_page(recipe: EndpointRecipe, page_index: int) -> str:
 _TLS_FINGERPRINT_STATUSES = net_client.TLS_FINGERPRINT_STATUSES
 
 
+# Redirect hops a replay follows. Every hop passes the outbound address check.
+_REPLAY_MAX_REDIRECTS = 10
+
+
+def replay_header_name_allowed(name: str) -> bool:
+    """False for Host and the hop-by-hop header names a recipe must not set."""
+    from backend.utils.outbound_url import FORBIDDEN_REQUEST_HEADERS
+
+    return (name or "").strip().lower() not in FORBIDDEN_REQUEST_HEADERS
+
+
+def _replay_auth_headers(recipe: EndpointRecipe) -> dict[str, str]:
+    return {k: v for k, v in (recipe.auth_headers or {}).items() if replay_header_name_allowed(k)}
+
+
+class _GuardedCurl:
+    """``curl_cffi.requests`` seen through the outbound address check (``guarded_curl_request``)."""
+
+    def __init__(self, lib: Any, strip: tuple[str, ...]):
+        self._lib = lib
+        self._strip = strip
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        return self.request("GET", url, **kwargs)
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        from backend.utils import outbound_url
+
+        return outbound_url.guarded_curl_request(
+            self._lib, method, url, max_redirects=_REPLAY_MAX_REDIRECTS,
+            strip_headers_cross_host=self._strip, **kwargs,
+        )
+
+
 def _replay_proxy_kwargs() -> dict[str, Any]:
     """``{"proxies": ...}`` when SCANNER_HTTP_PROXY (or HTTPS_PROXY/HTTP_PROXY) is set, else
     nothing. Replay is the main feed path, so it routes the same way as every other scanner
@@ -1271,8 +1305,9 @@ def _replay_impersonated(
     def _failed(profile: str, exc: Exception) -> None:
         logger.debug("impersonated replay %s failed: %s", profile, str(exc)[:120])
 
+    guarded = _GuardedCurl(cffi_requests, tuple(_replay_auth_headers(recipe)))
     got = net_client.rotate_impersonation(
-        cffi_requests, req_url, method=recipe.method, via_get=recipe.method == "GET",
+        guarded, req_url, method=recipe.method, via_get=recipe.method == "GET",
         profiles=net_client.IMPERSONATE_PROFILES,
         accept=lambda r: r.status_code == 200, on_error=_failed,
         timeout=_REPLAY_TIMEOUT_S, **send_kwargs,
@@ -1309,23 +1344,27 @@ def _replay_request(
         "Accept": "application/json, text/plain, */*",
         "Origin": base_url.rstrip("/"),
         "Referer": base_url.rstrip("/") + "/",
-        **recipe.auth_headers,
+        **_replay_auth_headers(recipe),
     }
     if recipe.method != "GET":
         headers["Content-Type"] = "application/json"
     payload = json.dumps(body) if body is not None else None
 
+    # Every hop (first request and each redirect) passes the outbound address check
+    # and connects to the vetted address; recipe headers stay on the recipe's host.
+    from backend.utils import outbound_url
+
+    send_kwargs: dict[str, Any] = {"headers": headers, "timeout": _REPLAY_TIMEOUT_S, **_replay_proxy_kwargs()}
+    if recipe.method != "GET":
+        send_kwargs["data"] = payload
     try:
-        if recipe.method == "GET":
-            resp = net_client.send(
-                requests, "GET", req_url, via_get=True, headers=headers, timeout=_REPLAY_TIMEOUT_S,
-                **_replay_proxy_kwargs(),
-            )
-        else:
-            resp = net_client.send(
-                requests, recipe.method, req_url, via_get=False, headers=headers,
-                data=payload, timeout=_REPLAY_TIMEOUT_S, **_replay_proxy_kwargs(),
-            )
+        resp = outbound_url.guarded_request(
+            recipe.method, req_url, max_redirects=_REPLAY_MAX_REDIRECTS,
+            strip_headers_cross_host=tuple(_replay_auth_headers(recipe)), **send_kwargs,
+        )
+    except outbound_url.OutboundBlocked as e:
+        logger.warning("Recipe replay refused by the outbound address check (%s): %s", req_url[:80], e)
+        return 0, None
     except requests.RequestException as e:
         logger.debug("Recipe replay request failed (%s): %s", recipe.url[:80], str(e)[:150])
         return _replay_impersonated(recipe, req_url, headers, payload)
@@ -1357,6 +1396,23 @@ def _replay_request(
     except ValueError:
         return resp.status_code, None
     return resp.status_code, parsed if isinstance(parsed, (dict, list)) else None
+
+
+def _replay_stop_is_truncation(status: int) -> bool:
+    """Whether a page that returned no payload ends the walk EARLY.
+
+    A rate limit (429), a timeout (408), a server error (5xx) or a failed
+    connection (0) says nothing about where the inventory ends: later pages
+    exist but were not read. Any other status (404 or 400 past the last page,
+    or an empty 200 body) is how several platforms end pagination, so it is
+    treated as the normal end of the lot. 401/403 are handled by the caller.
+    """
+    return status in (0, 408, 429) or status >= 500
+
+
+def _last_page_was_short(first_rows: int | None, last_rows: int) -> bool:
+    """The latest page held fewer rows than the first one: it was the last page."""
+    return first_rows is not None and last_rows < first_rows
 
 
 def _unique_vins(vehicles: list[dict]) -> set[str]:
@@ -1501,6 +1557,7 @@ async def try_fetch_via_recipes(
     union: bool = False,
     coverage_out: dict[str, float] | None = None,
     registry_id: int | None = None,
+    replay_out: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, Any]], int] | None:
     """
     Replay this dealer's stored recipes over plain HTTP (pre-Playwright).
@@ -1525,6 +1582,12 @@ async def try_fetch_via_recipes(
     pages), so the first passing recipe alone can cover only part of the lot.
     Delta scans want the union; the pre-browser scan fast path keeps the
     cheaper first-hit behavior.
+
+    When ``replay_out`` is a dict and a replayed recipe stopped paginating on a
+    transient failure (see :func:`_replay_stop_is_truncation`) after it had
+    already collected VINs, ``replay_out["truncated"]`` is set to a short reason.
+    The VINs collected so far are still returned, but they are not the whole
+    lot, so the caller must not retire the cars this run did not see.
     """
     # This store's postal address, for the rooftop gate.
     #
@@ -1568,6 +1631,7 @@ async def try_fetch_via_recipes(
     union_vehicles: list[dict] = []
     auth_dead_status: int | None = None
     succeeded_any = False
+    union_truncated: str | None = None
 
     def _finish_status() -> None:
         # One hint write per replay: a dealer with any working recipe is not
@@ -1602,6 +1666,11 @@ async def try_fetch_via_recipes(
         vehicles: list[dict] = []
         pages = 1 if recipe.pagination == PAGINATION_NONE else _MAX_REPLAY_PAGES
         auth_dead = False
+        truncated: str | None = None
+        # Rows in the first and the latest payload (before the rooftop gate): a short
+        # latest page was the end of the lot, so an error after it is not a truncation.
+        first_rows: int | None = None
+        last_rows = 0
         for page_i in range(pages):
             body = _mutate_for_page(recipe, template, page_i) if template is not None else None
             page_url = _url_for_page(recipe, page_i)
@@ -1627,8 +1696,17 @@ async def try_fetch_via_recipes(
                         "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s)",
                         dealer_name, recipe.url[:80], status, page_i, len(vins),
                     )
+                    if not _last_page_was_short(first_rows, last_rows):
+                        truncated = f"http_{status} after {page_i} page(s)"
                 break
             if parsed is None:
+                if vins and _replay_stop_is_truncation(status) and not _last_page_was_short(first_rows, last_rows):
+                    truncated = f"http_{status} after {page_i} page(s)"
+                    logger.info(
+                        "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s) "
+                        "(partial replay: no car is retired this run)",
+                        dealer_name, recipe.url[:80], status, page_i, len(vins),
+                    )
                 break
             store_scoped = recipe_is_store_scoped(recipe, dealer_name)
             if store_scoped:
@@ -1656,6 +1734,9 @@ async def try_fetch_via_recipes(
                 recipe.provider_hint or provider, parsed, attr_ctx, _refused,
                 trust_feed_scope=store_scoped,
             )
+            last_rows = len(page_vehicles) + len(_refused)
+            if first_rows is None:
+                first_rows = last_rows
             new = _unique_vins(page_vehicles) - vins
             records.append((recipe.url, parsed))
             if page_i == 0 and recipe.pagination == PAGINATION_DEALER_COM:
@@ -1679,6 +1760,10 @@ async def try_fetch_via_recipes(
                 break
         if auth_dead:
             continue
+        if truncated and union_truncated is None:
+            # In union mode a truncated recipe leaves its section short even when
+            # its own yield is too small to be kept.
+            union_truncated = truncated
         if len(vins) >= min_vehicles:
             succeeded_any = True
             recipe.last_ok_at = time.time()
@@ -1695,6 +1780,8 @@ async def try_fetch_via_recipes(
             if not union:
                 if coverage_out is not None:
                     coverage_out.update(recipe_field_coverage(vehicles))
+                if truncated and replay_out is not None:
+                    replay_out["truncated"] = truncated
                 await asyncio.to_thread(_finish_status)
                 return records, len(vins)
             union_records.extend(records)
@@ -1704,6 +1791,8 @@ async def try_fetch_via_recipes(
     if union and len(union_vins) >= min_vehicles:
         if coverage_out is not None:
             coverage_out.update(recipe_field_coverage(union_vehicles))
+        if union_truncated and replay_out is not None:
+            replay_out["truncated"] = union_truncated
         logger.info(
             "Recipe fetch [%s]: %d unique VIN(s) combined across %d recipe replay(s)",
             dealer_name, len(union_vins), len(union_records),

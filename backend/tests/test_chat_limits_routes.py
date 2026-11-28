@@ -78,7 +78,7 @@ def fakes(monkeypatch):
         return "A tidy car."
 
     monkeypatch.setattr(_cars_pages_routes, "get_car_by_id", lambda cid, **_k: dict(CAR, id=cid) if cid < 900 else None)
-    monkeypatch.setattr(_cars_pages_routes, "get_cars_by_ids", lambda ids: [dict(CAR, id=i) for i in ids])
+    monkeypatch.setattr(_cars_pages_routes, "get_cars_by_ids", lambda ids, **kw: [dict(CAR, id=i) for i in ids])
     monkeypatch.setattr(_cars_pages_routes, "run_car_page_chat", car_chat)
     monkeypatch.setattr(_cars_pages_routes, "run_compare_chat", compare_chat)
     monkeypatch.setattr("backend.intelligence.ai.agent.run_car_page_chat", car_chat)

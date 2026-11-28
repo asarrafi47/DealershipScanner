@@ -21,6 +21,8 @@ from backend.utils.listing_completeness import INCOMPLETE_FIELD_LABELS, summariz
 _log = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+# Under workspace/, which the web image creates app-owned (backend/tests/test_dockerfiles.py).
+INCOMPLETE_EXPORT_DIR = PROJECT_ROOT / "workspace" / "incomplete_exports"
 INCOMPLETE_ISSUE_CODES_ALLOWED = frozenset(INCOMPLETE_FIELD_LABELS.keys())
 
 
@@ -142,7 +144,7 @@ def export_incomplete_issue(issue: str):
     ordered_rows = [by_id[i] for i in ordered_ids if i in by_id]
 
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", issue).strip("_")[:80] or "issue"
-    export_dir = PROJECT_ROOT / "workspace" / "incomplete_exports"
+    export_dir = INCOMPLETE_EXPORT_DIR
     export_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     fname = f"incomplete_{slug}_{stamp}.txt"

@@ -6,7 +6,7 @@ IPv6 addresses are unwrapped first and judged by the IPv4 address they carry, so
 ``::ffff:100.64.0.1`` is refused exactly like ``100.64.0.1``. The test is
 ``not is_global`` rather than a list of ``is_private``-style flags because
 ``is_private`` is False for CGNAT (100.64.0.0/10), the range Tailscale gives
-every tailnet node, which the old flag list let through.
+every tailnet node, and that range must be refused too.
 
 A host is judged in the form a client connects to (``normalize_host``), not as
 spelled: browsers (WHATWG host parser) and ``requests`` percent-decode the host,
@@ -246,3 +246,273 @@ def validate_dev_scanner_url(url: str) -> str | None:
     if parsed.username or parsed.password:
         return "url_credentials"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Guarded outbound requests: one address check per hop, connection pinned to it
+# ---------------------------------------------------------------------------
+#
+# ``guarded_request`` is the shared outbound address check for fetches whose URL
+# comes from data (recipe replays, listing images). Each hop - the first request
+# and every redirect - is vetted by ``vet_destination``: http(s) only, no userinfo,
+# the host resolved ONCE with getaddrinfo and refused when any answer is non-global
+# (``ip_is_non_global``). The connection then goes to that vetted address (the
+# pool is keyed by the IP; the Host header, TLS SNI and certificate check keep the
+# original name), and the name is resolved once per hop.
+#
+# Proxies: when a proxy applies to a hop (explicit ``proxies=`` or the
+# environment, as ``requests`` already honours), the hop is vetted from this
+# host's resolver before it is sent and the proxy opens the connection. The
+# scanner's existing proxy routing is unchanged.
+
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+# Header names data-supplied request headers (recipe auth_headers) may not set: Host
+# picks the virtual host, and the hop-by-hop names belong to one connection
+# (RFC 9110 section 7.6.1).
+FORBIDDEN_REQUEST_HEADERS = frozenset({
+    "host", "connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate",
+    "te", "trailer", "transfer-encoding", "upgrade", "content-length",
+})
+# Never forwarded to a host other than the one the caller addressed.
+_CROSS_HOST_STRIP = ("Authorization", "Cookie", "Proxy-Authorization")
+
+
+class OutboundBlocked(ValueError):
+    """A hop of a guarded request was refused by the outbound address check."""
+
+
+def vet_destination(url: str) -> tuple[str, str]:
+    """Check one hop. Returns ``(host, ip)``: the normalized host and the vetted address.
+
+    Raises ``OutboundBlocked`` for a non-http(s) scheme, userinfo, a literally blocked
+    host, a name that does not resolve, or any resolved address that is non-global.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url or "")
+        _ = parts.port  # a malformed port raises here
+    except ValueError as exc:
+        raise OutboundBlocked("unparseable URL") from exc
+    if parts.scheme not in ("http", "https"):
+        raise OutboundBlocked("scheme not allowed")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise OutboundBlocked("credentials in URL")
+    raw_host = parts.hostname or ""
+    if not raw_host or destination_host_blocked(raw_host):
+        raise OutboundBlocked("destination host refused")
+    host = normalize_host(raw_host)
+    literal = _parse_normalized_ip(host)
+    if literal is not None:
+        return host, str(literal)
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError) as exc:
+        raise OutboundBlocked("destination does not resolve") from exc
+    first: str | None = None
+    for fam, _, _, _, sockaddr in infos:
+        if fam not in (socket.AF_INET, socket.AF_INET6):
+            continue
+        try:
+            ip = ipaddress.ip_address(str(sockaddr[0]).split("%", 1)[0])
+        except ValueError as exc:
+            raise OutboundBlocked("unparseable resolved address") from exc
+        if ip_is_non_global(ip):
+            raise OutboundBlocked("destination resolves to a non-global address")
+        # The connection goes to this one address (no fallback across answers, as a
+        # plain client would do), so an IPv4 answer is preferred: every egress here
+        # has IPv4, not every one has IPv6.
+        if first is None or (ip.version == 4 and ":" in first):
+            first = str(ip)
+    if first is None:
+        raise OutboundBlocked("destination has no address")
+    return host, first
+
+
+def _host_header(parts) -> str:
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    if port is not None and port != {"http": 80, "https": 443}.get(parts.scheme):
+        host = f"{host}:{port}"
+    return host
+
+
+def _make_guarded_adapter():
+    from requests.adapters import HTTPAdapter
+    from requests.utils import select_proxy
+
+    class _PinnedAdapter(HTTPAdapter):
+        """Vets every request it sends and connects to the vetted address (see module notes)."""
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._pins: dict[str, str] = {}
+
+        def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
+            from urllib.parse import urlsplit
+
+            host, ip = vet_destination(request.url)
+            # Set on every hop, proxied or not: a redirect copies the previous hop's
+            # headers, so a Host left from an earlier hop must not reach the next host.
+            request.headers["Host"] = _host_header(urlsplit(request.url))
+            if not select_proxy(request.url, proxies or {}):
+                self._pins[host] = ip
+            return super().send(request, stream=stream, timeout=timeout, verify=verify, cert=cert, proxies=proxies)
+
+        def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
+            if select_proxy(request.url, proxies or {}):
+                return super().get_connection_with_tls_context(request, verify, proxies=proxies, cert=cert)
+            host_params, pool_kwargs = self.build_connection_pool_key_attributes(request, verify, cert)
+            name = normalize_host(host_params["host"])
+            ip = self._pins.get(name)
+            if ip is None:  # send() always pins first; never connect to an unvetted name
+                raise OutboundBlocked("destination was not vetted")
+            if host_params["scheme"] == "https":
+                pool_kwargs = {**pool_kwargs, "server_hostname": name, "assert_hostname": name}
+            host_params = {**host_params, "host": ip}
+            return self.poolmanager.connection_from_host(**host_params, pool_kwargs=pool_kwargs)
+
+    return _PinnedAdapter
+
+
+def _make_guarded_session(strip_headers: tuple[str, ...], max_redirects: int):
+    import requests
+
+    class _GuardedSession(requests.Session):
+        def rebuild_auth(self, prepared_request, response):
+            super().rebuild_auth(prepared_request, response)
+            if self.should_strip_auth(response.request.url, prepared_request.url):
+                for name in strip_headers:
+                    prepared_request.headers.pop(name, None)
+
+    s = _GuardedSession()
+    s.max_redirects = max(0, int(max_redirects))
+    adapter = _make_guarded_adapter()()
+    s.mount("http://", adapter)
+    s.mount("https://", adapter)
+    return s
+
+
+def guarded_request(
+    method: str,
+    url: str,
+    *,
+    max_redirects: int = 5,
+    strip_headers_cross_host: tuple[str, ...] | list[str] = (),
+    **kwargs,
+):
+    """``requests.request`` behind the outbound address check, every hop vetted and pinned.
+
+    Redirects are followed by ``requests``' own logic (same method rewrites, cookie
+    handling and ``Authorization`` stripping), at most *max_redirects* of them
+    (``requests.TooManyRedirects`` past that). Every hop goes through
+    ``vet_destination``; a refused hop raises ``OutboundBlocked``, which is not a
+    ``requests.RequestException``. On a hop to a different host, ``Authorization``,
+    ``Cookie``, ``Proxy-Authorization`` and the names in *strip_headers_cross_host*
+    are dropped. Other *kwargs* (headers, data, timeout, proxies, stream,
+    allow_redirects, ...) pass to ``Session.request`` unchanged.
+    """
+    strip = tuple(dict.fromkeys((*_CROSS_HOST_STRIP, *strip_headers_cross_host)))
+    session = _make_guarded_session(strip, max_redirects)
+    try:
+        resp = session.request(method, url, **kwargs)
+    except BaseException:
+        session.close()
+        raise
+    if not kwargs.get("stream"):
+        session.close()
+    return resp
+
+
+def _curl_resolve_names(host: str, raw_hostname: str | None) -> list[str]:
+    """Names a resolve override is set for: the vetted host and the host as the URL spells
+    it (libcurl matches the spelled form, e.g. with a trailing dot), IDNA-encoded the way
+    libcurl looks a non-ASCII name up."""
+    out: list[str] = []
+    for name in (host, (raw_hostname or "").lower()):
+        if not name:
+            continue
+        if not name.isascii():
+            try:
+                name = name.encode("idna").decode("ascii")
+            except UnicodeError:
+                continue
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def guarded_curl_request(
+    lib,
+    method: str,
+    url: str,
+    *,
+    max_redirects: int = 5,
+    strip_headers_cross_host: tuple[str, ...] | list[str] = (),
+    **kwargs,
+):
+    """One request through ``curl_cffi.requests``-like *lib*, redirects followed by hand.
+
+    Each hop is vetted with ``vet_destination`` and sent with ``allow_redirects=False``;
+    without a proxy the hop is pinned to the vetted address with libcurl's resolve
+    override (``CURLOPT_RESOLVE``) when *lib* accepts ``curl_options``. Method rewrites
+    follow ``requests`` (303 to GET; 301/302 turn POST into GET; the body is dropped
+    with the method change). On a hop to another host the same headers as
+    ``guarded_request`` are dropped. More than *max_redirects* hops raises
+    ``OutboundBlocked``.
+    """
+    import inspect
+    from urllib.parse import urljoin, urlsplit
+
+    strip = {n.lower() for n in (*_CROSS_HOST_STRIP, *strip_headers_cross_host)}
+    headers = dict(kwargs.pop("headers", None) or {})
+    kwargs.pop("allow_redirects", None)
+    proxied = bool(kwargs.get("proxies") or kwargs.get("proxy"))
+    try:
+        accepts_curl_options = "curl_options" in inspect.signature(lib.request).parameters
+    except (TypeError, ValueError, AttributeError):
+        accepts_curl_options = False
+    origin_host = normalize_host(urlsplit(url).hostname or "")
+    cur, meth = url, (method or "GET").upper()
+    jar: dict[str, dict] = {}
+    for _ in range(max(0, int(max_redirects)) + 1):
+        host, ip = vet_destination(cur)
+        hop_kwargs = dict(kwargs)
+        if not proxied and accepts_curl_options and _parse_normalized_ip(host) is None:
+            # An IP literal needs no pin (libcurl connects to it as written).
+            parts = urlsplit(cur)
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+            from curl_cffi import CurlOpt
+
+            addr = f"[{ip}]" if ":" in ip else ip
+            opts = dict(hop_kwargs.get("curl_options") or {})
+            opts[CurlOpt.RESOLVE] = [f"{name}:{port}:{addr}" for name in _curl_resolve_names(host, parts.hostname)]
+            hop_kwargs["curl_options"] = opts
+        if host != origin_host:
+            headers = {k: v for k, v in headers.items() if k.lower() not in strip}
+        if jar.get(host):
+            hop_kwargs["cookies"] = {**dict(hop_kwargs.get("cookies") or {}), **jar[host]}
+        resp = lib.request(meth, cur, headers=headers, allow_redirects=False, **hop_kwargs)
+        loc = (getattr(resp, "headers", None) or {}).get("location") if resp.status_code in _REDIRECT_STATUSES else None
+        if not loc:
+            return resp
+        nxt = urljoin(cur, loc)
+        try:  # cookies a hop sets go back to that host only (libcurl's own redirect did the same)
+            got = dict(getattr(resp, "cookies", None) or {})
+        except (TypeError, ValueError):
+            got = {}
+        if got:
+            jar.setdefault(host, {}).update(got)
+        if (resp.status_code == 303 and meth != "HEAD") or (resp.status_code in (301, 302) and meth == "POST"):
+            meth = "GET"
+            kwargs.pop("data", None)
+            kwargs.pop("json", None)
+            headers = {k: v for k, v in headers.items() if k.lower() not in ("content-type", "content-length")}
+        try:
+            resp.close()
+        except Exception:  # noqa: BLE001 - a fake or already-closed response
+            pass
+        cur = nxt
+    raise OutboundBlocked("too many redirects")
