@@ -579,13 +579,13 @@ def _match_exterior_color(text: str, distinct_colors: list[str], *, interior_col
 # followed by a distance unit is a mileage, never a price.
 _AMOUNT = (
     r"(?P<{n}d>\$\s*)?(?P<{n}>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)"
-    r"\s*(?P<{n}s>k|thousand|m(?=\b)|mil|million)?\b"
+    r"\s*(?P<{n}s>k|thousand|m(?=\b)|mil|million)?\b(?P<{n}u>\s*(?:dollars?|usd)\b)?"
 )
 _DISTANCE_UNIT = r"(?!\s*(?:miles?|mi|kms?|kilomet(?:er|re)s?)\b)"
-_CAP_CUE = r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most|up\s+to)\s*"
+_CAP_CUE = r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most)\s*"
 _FLOOR_CUE = r"\b(?:over|above|more\s+than|at\s+least|starting\s+at|min(?:imum)?|from)\s*"
 _PRICE_RANGE_RX = re.compile(
-    r"\b(?:between\s+|from\s+)?" + _AMOUNT.format(n="a")
+    r"(?<![\w$.,])(?:(?:between|from)\s+)?" + _AMOUNT.format(n="a")
     + r"\s*(?:-|–|—|\bto\b|\band\b)\s*" + _AMOUNT.format(n="b") + _DISTANCE_UNIT
 )
 _PRICE_CAP_RX = re.compile(_CAP_CUE + _AMOUNT.format(n="a") + _DISTANCE_UNIT)
@@ -601,7 +601,8 @@ def _amount(m: re.Match[str], n: str) -> float:
 
 
 def _is_money(m: re.Match[str], n: str) -> bool:
-    return bool(m.group(n + "d") or m.group(n + "s"))
+    """A "$", a k/m/million suffix or a trailing "dollars": the amount is a price."""
+    return bool(m.group(n + "d") or m.group(n + "s") or m.group(n + "u"))
 
 
 def _looks_like_year(m: re.Match[str], n: str) -> bool:
@@ -617,9 +618,11 @@ def _extract_price_bounds(text: str) -> tuple[float | None, float | None]:
     """``(min_price, max_price)`` from free text.
 
     * "under/below/less than/max/at most/up to X" and a bare "$X" or "Nk" cap the price.
-    * "over/above/more than/at least/starting at/min/from X" set a floor.
-    * "A-B", "A to B", "between A and B" set both (one side must read as money:
-      a "$" or a k/m suffix, so "2020-2023" stays a year range). "20-30k" is 20k-30k.
+    * "over/above/more than/at least/starting at/min/from X" set a floor when X reads
+      as money ("$", a k/m/million suffix or "dollars"); "over 500 hp" sets nothing.
+    * "A-B", "A to B", "between A and B" set both when B reads as money and A does
+      too or is scaled by B's suffix ("20-30k" is 20k-30k); a year on either side is
+      never a price ("2020-2023", "under 30k and 2019").
     * "k"/"thousand" and "m"/"million" scale the number.
     * An amount followed by miles/mi/km is a mileage, never a price.
     Several caps keep the lowest and several floors the highest, as before.
@@ -639,19 +642,24 @@ def _extract_price_bounds(text: str) -> tuple[float | None, float | None]:
             lo = val
 
     for m in list(_PRICE_RANGE_RX.finditer(low)):
-        if not (_is_money(m, "a") or _is_money(m, "b")):
+        # The high side must read as money; the low side reads as money too, or is a
+        # bare number the high side's suffix scales ("20-30k"). A year on either side
+        # ("under 30k and 2019") is not a range.
+        if not _is_money(m, "b") or _looks_like_year(m, "a") or _looks_like_year(m, "b"):
             continue
         a, b = _amount(m, "a"), _amount(m, "b")
-        if not m.group("as") and m.group("bs") and float(m.group("a").replace(",", "")) <= float(
-            m.group("b").replace(",", "")
-        ):
-            a = float(m.group("a").replace(",", "")) * _SCALE[m.group("bs")]
+        if not _is_money(m, "a"):
+            raw_a = float(m.group("a").replace(",", ""))
+            if not m.group("bs") or raw_a > float(m.group("b").replace(",", "")):
+                continue
+            a = raw_a * _SCALE[m.group("bs")]
         a, b = min(a, b), max(a, b)
         floor(a)
         cap(b)
         low = _blank(low, m)
     for m in list(_PRICE_FLOOR_RX.finditer(low)):
-        if _looks_like_year(m, "a") or (m.group(0).lstrip().startswith("from") and not _is_money(m, "a")):
+        # Only a money amount is a floor: "over 500 hp", "at least 8 seats" are not prices.
+        if not _is_money(m, "a"):
             continue
         floor(_amount(m, "a"))
         low = _blank(low, m)

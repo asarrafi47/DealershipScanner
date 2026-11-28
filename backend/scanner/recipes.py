@@ -1410,6 +1410,11 @@ def _replay_stop_is_truncation(status: int) -> bool:
     return status in (0, 408, 429) or status >= 500
 
 
+def _last_page_was_short(first_rows: int | None, last_rows: int) -> bool:
+    """The latest page held fewer rows than the first one: it was the last page."""
+    return first_rows is not None and last_rows < first_rows
+
+
 def _unique_vins(vehicles: list[dict]) -> set[str]:
     return {v.get("vin", "").strip().upper() for v in vehicles if (v.get("vin") or "").strip()}
 
@@ -1662,6 +1667,10 @@ async def try_fetch_via_recipes(
         pages = 1 if recipe.pagination == PAGINATION_NONE else _MAX_REPLAY_PAGES
         auth_dead = False
         truncated: str | None = None
+        # Rows in the first and the latest payload (before the rooftop gate): a short
+        # latest page was the end of the lot, so an error after it is not a truncation.
+        first_rows: int | None = None
+        last_rows = 0
         for page_i in range(pages):
             body = _mutate_for_page(recipe, template, page_i) if template is not None else None
             page_url = _url_for_page(recipe, page_i)
@@ -1687,10 +1696,11 @@ async def try_fetch_via_recipes(
                         "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s)",
                         dealer_name, recipe.url[:80], status, page_i, len(vins),
                     )
-                    truncated = f"http_{status} after {page_i} page(s)"
+                    if not _last_page_was_short(first_rows, last_rows):
+                        truncated = f"http_{status} after {page_i} page(s)"
                 break
             if parsed is None:
-                if vins and _replay_stop_is_truncation(status):
+                if vins and _replay_stop_is_truncation(status) and not _last_page_was_short(first_rows, last_rows):
                     truncated = f"http_{status} after {page_i} page(s)"
                     logger.info(
                         "Recipe [%s] %s — HTTP %d after %d page(s); keeping %d VIN(s) "
@@ -1724,6 +1734,9 @@ async def try_fetch_via_recipes(
                 recipe.provider_hint or provider, parsed, attr_ctx, _refused,
                 trust_feed_scope=store_scoped,
             )
+            last_rows = len(page_vehicles) + len(_refused)
+            if first_rows is None:
+                first_rows = last_rows
             new = _unique_vins(page_vehicles) - vins
             records.append((recipe.url, parsed))
             if page_i == 0 and recipe.pagination == PAGINATION_DEALER_COM:

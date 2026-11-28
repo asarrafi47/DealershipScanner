@@ -140,6 +140,32 @@ def test_pagination_ending_on_a_client_error_is_the_normal_end(monkeypatch, stat
     assert hit[1] == TOTAL
 
 
+@pytest.mark.parametrize("status", [503, 429, 403])
+def test_error_after_a_short_last_page_is_the_normal_end(monkeypatch, status):
+    """Some platforms answer an error past their last page; a short page before it
+    shows the lot ended there, so the replay is complete."""
+    _recipe("partial-replay-d6", total=None)
+
+    def fake_request(recipe, body, base_url, url=None):
+        page = body["page"]
+        if page >= 4:
+            return status, None
+        n = PER_PAGE if page < 3 else 5
+        return 200, {"inventory": [_vehicle((page - 1) * PER_PAGE + i) for i in range(n)]}
+
+    monkeypatch.setattr(rec, "_replay_request", fake_request)
+    hit, out = _replay("partial-replay-d6", union=True)
+    assert out == {}
+    assert hit[1] == 2 * PER_PAGE + 5
+
+
+def test_error_after_full_pages_is_still_a_truncation(monkeypatch):
+    _recipe("partial-replay-d7", total=None)
+    _feed(monkeypatch, stop_page=3, stop_status=503, total_in_payload=False)
+    _hit, out = _replay("partial-replay-d7")
+    assert out["truncated"] == "http_503 after 2 page(s)"
+
+
 def test_failure_on_page_one_is_not_a_partial_success(monkeypatch):
     _recipe("partial-replay-d4")
     _feed(monkeypatch, stop_page=1, stop_status=429)
