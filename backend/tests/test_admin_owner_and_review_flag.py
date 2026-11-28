@@ -4,7 +4,6 @@ on the store-admin inventory page."""
 from __future__ import annotations
 
 import re
-import sqlite3
 
 import pytest
 
@@ -29,9 +28,8 @@ OWNER = "owner@example.com"
 
 
 @pytest.fixture()
-def users_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("USERS_DB_PATH", str(tmp_path / "users.db"))
-    monkeypatch.setenv("APP_ADMIN_EMAILS", OWNER)
+def users_db(app_factory):
+    app_factory(APP_ADMIN_EMAILS=OWNER)  # tmp users store under the shared test env
     init_users_db()
     owner = save_user("owner", OWNER, PW, role=ROLE_ADMIN)
     sync_env_admin_user_row(owner)
@@ -91,14 +89,13 @@ def test_ordinary_users_can_still_be_reset_and_suspended(users_db):
 # ---------------------------------------------------------------- HTTP harness
 
 
-def _app(app_factory, monkeypatch, tmp_path, **env):
-    from backend.db import inventory_db as inv_db
+@pytest.fixture()
+def inv(sqlite_inventory):
+    return sqlite_inventory
 
-    inv = tmp_path / "inv_test.db"
-    monkeypatch.setattr(inv_db, "DB_PATH", str(inv))
-    app = app_factory(INVENTORY_DB_PATH=str(inv), **env).app
-    inv_db.init_inventory_db()
-    return app, inv
+
+def _app(app_factory, monkeypatch, tmp_path, **env):
+    return app_factory(**env).app, None
 
 
 def _login(client, login, password=PW):
@@ -114,25 +111,22 @@ def _add_car(inv, **cols) -> int:
     data = {"vin": "1HGCM82633A004352", "year": 2020, "make": "Honda", "model": "Civic", "price": 18000,
             "dealer_id": "d1", "dealer_name": "Store", "listing_active": 1, "marked_for_review": 0}
     data.update(cols)
-    conn = sqlite3.connect(str(inv))
+    inv.add_cars([data])
+    conn = inv.get_conn()
     try:
-        cur = conn.execute(f"INSERT INTO cars ({','.join(data)}) VALUES ({','.join('?' for _ in data)})",
-                           tuple(data.values()))
-        conn.commit()
-        return int(cur.lastrowid)
+        row = conn.execute(f"SELECT id FROM cars WHERE vin = '{data['vin']}'").fetchone()
     finally:
         conn.close()
+    return int(row[0])
 
 
 def _flag(inv, car_id) -> int:
-    conn = sqlite3.connect(str(inv))
-    try:
-        return int(conn.execute("SELECT COALESCE(marked_for_review,0) FROM cars WHERE id=?", (car_id,)).fetchone()[0])
-    finally:
-        conn.close()
+    from backend.db.repositories.cars_repo import get_car_by_id
+
+    return int((get_car_by_id(car_id, include_inactive=True) or {}).get("marked_for_review") or 0)
 
 
-def test_users_hub_refuses_owner_reset_and_suspend(monkeypatch, tmp_path, app_factory):
+def test_users_hub_refuses_owner_reset_and_suspend(inv, monkeypatch, tmp_path, app_factory):
     app, _inv = _app(app_factory, monkeypatch, tmp_path, APP_ADMIN_EMAILS=OWNER)
     owner = save_user("owner", OWNER, PW, role=ROLE_ADMIN)
     sync_env_admin_user_row(owner)
@@ -153,10 +147,10 @@ def test_users_hub_refuses_owner_reset_and_suspend(monkeypatch, tmp_path, app_fa
 # ---------------------------------------------------------------- review flag
 
 
-def test_flagged_car_is_not_served_publicly(monkeypatch, tmp_path, app_factory):
+def test_flagged_car_is_not_served_publicly(inv, monkeypatch, tmp_path, app_factory):
     from backend.db.repositories.cars_repo import get_car_by_id, get_cars_by_ids
 
-    app, inv = _app(app_factory, monkeypatch, tmp_path)
+    app, _ = _app(app_factory, monkeypatch, tmp_path)
     flagged = _add_car(inv, marked_for_review=1)
     ok = _add_car(inv, vin="2HGCM82633A004353")
     assert get_car_by_id(flagged, include_inactive=False) is None
@@ -170,8 +164,8 @@ def test_flagged_car_is_not_served_publicly(monkeypatch, tmp_path, app_factory):
     assert client.get(f"/api/cars/{ok}").status_code == 200
 
 
-def test_dealer_scoped_user_cannot_clear_review_flag(monkeypatch, tmp_path, app_factory):
-    app, inv = _app(app_factory, monkeypatch, tmp_path)
+def test_dealer_scoped_user_cannot_clear_review_flag(inv, monkeypatch, tmp_path, app_factory):
+    app, _ = _app(app_factory, monkeypatch, tmp_path)
     car = _add_car(inv, marked_for_review=1)
     from backend.db.users_db import admin_create_user
 
@@ -187,8 +181,8 @@ def test_dealer_scoped_user_cannot_clear_review_flag(monkeypatch, tmp_path, app_
     assert _flag(inv, car) == 1
 
 
-def test_site_admin_can_change_review_flag(monkeypatch, tmp_path, app_factory):
-    app, inv = _app(app_factory, monkeypatch, tmp_path)
+def test_site_admin_can_change_review_flag(inv, monkeypatch, tmp_path, app_factory):
+    app, _ = _app(app_factory, monkeypatch, tmp_path)
     car = _add_car(inv, marked_for_review=1)
     save_user("boss", "boss@example.com", PW, role=ROLE_ADMIN)
     client = app.test_client()
@@ -203,8 +197,8 @@ def test_site_admin_can_change_review_flag(monkeypatch, tmp_path, app_factory):
 # ---------------------------------------------------------------- URL scheme allowlist
 
 
-def test_inventory_detail_links_only_http_urls(monkeypatch, tmp_path, app_factory):
-    app, inv = _app(app_factory, monkeypatch, tmp_path)
+def test_inventory_detail_links_only_http_urls(inv, monkeypatch, tmp_path, app_factory):
+    app, _ = _app(app_factory, monkeypatch, tmp_path)
     bad = _add_car(inv, carfax_url="data:text/plain,x",
                    gallery='["ftp://x.example.org/y", "https://img.example.org/a.jpg"]')
     good = _add_car(inv, vin="2HGCM82633A004353", carfax_url="https://www.carfax.com/vhr/example")
