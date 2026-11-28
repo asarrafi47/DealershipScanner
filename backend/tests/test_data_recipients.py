@@ -187,3 +187,43 @@ def test_footer_links_terms_and_privacy_on_every_page_that_has_it(client) -> Non
     html = client.get("/register").get_data(as_text=True)
     footer = re.search(r'<div class="app-version-footer">.*?</div>', html, re.S).group(0)
     assert 'href="/terms"' in footer and 'href="/privacy"' in footer
+
+
+_AGREE = "you agree to the"
+
+
+def _signup_notice(client, path: str) -> str:
+    html = client.get(path).get_data(as_text=True)
+    notice = re.search(r'<p class="auth-footer signup-legal-notice">(.*?)</p>', html, re.S)
+    assert notice, path
+    return notice.group(1)
+
+
+@pytest.fixture
+def oauth_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # /login shows the notice inside the Google/Apple block, which renders only when one is configured.
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-client-value")
+
+
+@pytest.mark.parametrize("path", ["/register", "/dealer/register", "/login"])
+def test_sign_up_notice_claims_no_agreement_while_the_pages_are_drafts(client, oauth_on, path: str) -> None:
+    from backend.auth.phone import legal
+
+    assert legal.legal_approved() is False
+    notice = _signup_notice(client, path)
+    assert _AGREE not in notice
+    assert "drafts pending approval" in notice
+    assert 'href="/terms"' in notice and 'href="/privacy"' in notice and "13 or older" in notice
+
+
+@pytest.mark.parametrize("path", ["/register", "/dealer/register", "/login"])
+def test_sign_up_notice_asks_for_agreement_once_approved(client, oauth_on, monkeypatch, path: str) -> None:
+    from backend.auth.phone import config as phone_config
+    from backend.auth.phone import legal
+
+    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
+    notice = _signup_notice(client, path)
+    assert _AGREE in notice and "drafts pending approval" not in notice
+    assert 'href="/terms"' in notice and 'href="/privacy"' in notice and "13 or older" in notice
