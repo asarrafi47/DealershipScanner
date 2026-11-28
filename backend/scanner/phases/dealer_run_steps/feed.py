@@ -29,16 +29,21 @@ async def fetch_recipe_feed(run: DealerRun) -> None:
         )
 
         _recipe_cov: dict[str, float] = {}
+        _replay: dict[str, Any] = {}
         # union=True: a dealer's recipes are per section (new / used / CPO).
         # First-hit replay returned Jordan Ford's used feed alone (160 VINs),
         # cleared 70% of a stale 176-row lot and skipped the browser without
         # ever pulling the 623-row new feed (pilot, 2026-09-22).
         _recipe_hit = await try_fetch_via_recipes(
             dealer_id, run.provider, run.url, name, union=True, coverage_out=_recipe_cov,
+            replay_out=_replay,
             **({"registry_id": _rid} if (_rid := run.dealer.get("dealership_registry_id")) else {}),
         )
         if _recipe_hit:
             recipe_records, _recipe_vins = _recipe_hit
+            if _replay.get("truncated"):
+                # Read by reconcile: a replay cut short must not retire unseen cars.
+                result["feed_truncated"] = _replay["truncated"]
             if _http_only():
                 # load_recipes reads the cache file and syncs with dealer_recipes.
                 await asyncio.to_thread(_apply_recipe_provider_hint, run)

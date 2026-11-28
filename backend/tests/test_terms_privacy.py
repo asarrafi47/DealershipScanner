@@ -53,6 +53,9 @@ def test_draft_sentence_until_approved(client, monkeypatch, path: str) -> None:
     # Plain sentence first in the main column: no box, banner or pill class.
     assert re.search(r'<main[^>]*>\s*<p id="legal-draft"><strong>DRAFT\.</strong>', html)
     monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    # Placeholders remain in the repository copy: the DRAFT sentence stays.
+    assert DRAFT in _html(client, path)
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
     assert DRAFT not in _html(client, path)
 
 
@@ -97,14 +100,21 @@ def test_privacy_content(client) -> None:
         "We treat it as personal data",
         "Only to send you sign-in codes",
         "We do not sell or share your phone number or opt-in data with third parties for marketing",
-        "Twilio", "line type", "Cloudflare", "Turnstile", "Railway", "Our email provider", "Our chat model provider",
+        "Twilio", "line type", "Cloudflare", "Turnstile", "Railway", "Resend", "Anthropic",
         "7 days after they end", "30 days", "24 hours after", "35 days", "until your account is deleted",
         "Account data is deleted within 30 days of a request",
         "Rate-limit counters keyed by a one-way hash are kept up to 35 days",
         "Backups are overwritten on the provider's schedule",
         "ZIP code area", "13 or older",
+        # What the code underneath does: logs carry a length and digest, the assistant transcript is
+        # in session storage and cleared at sign-out, history ages out, export and delete are self-service.
+        "a short keyed digest of it, never its text", "session storage", "Signing out clears the site's storage",
+        "deletes them automatically once they pass that age", "Delete my account", "Download my data",
+        "recognised for that number's sign-in limits", "a maintenance task the site runs about once an hour",
     ):
         assert piece in text, piece
+    assert "first 120 characters" not in text
+    assert "the sidebar assistant's recent conversation and last search, the ZIP" not in text
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -124,10 +134,13 @@ def _footer(client) -> str:
     return re.search(r'<div class="app-version-footer">.*?</div>', html, re.S).group(0)
 
 
-def test_footer_unchanged_while_flag_off(client) -> None:
+def test_footer_links_terms_and_privacy_while_flag_off(client) -> None:
     from backend.routes.site_misc import _app_version
 
-    assert _footer(client) == '<div class="app-version-footer">v%s</div>' % _app_version()
+    assert _footer(client) == (
+        '<div class="app-version-footer">v%s &middot; <a href="/terms">Terms</a> &middot; '
+        '<a href="/privacy">Privacy</a></div>' % _app_version()
+    )
 
 
 def test_footer_links_when_phone_login_enabled(client, monkeypatch) -> None:
@@ -138,4 +151,6 @@ def test_footer_links_when_phone_login_enabled(client, monkeypatch) -> None:
     for path in PAGES:
         assert 'href="%s"' % path in footer
     monkeypatch.setitem(app.jinja_env.globals, "phone_login_enabled", lambda: False)
-    assert "href=" not in _footer(client)
+    footer = _footer(client)
+    assert 'href="/sms-consent"' not in footer
+    assert 'href="/terms"' in footer and 'href="/privacy"' in footer

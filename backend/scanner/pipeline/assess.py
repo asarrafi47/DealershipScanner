@@ -128,6 +128,9 @@ def _assess(conn, dealer_id: str, since_iso: str, known_before: int, recipe_info
         "vin_owner_conflicts": int(s.get("vin_owner_conflicts") or 0),
         "vin_owner_conflict_owners": s.get("vin_owner_conflict_owners") or {},
     })
+    if s.get("feed_truncated"):
+        # The replay stopped paginating early; reconcile_dealer retires nothing.
+        out["feed_truncated"] = str(s["feed_truncated"])
     out["timing"] = record_timing(dealer_id, r)
     if r.get("error"):
         out["verdict"], out["reason"] = "error", str(r["error"])[:200]

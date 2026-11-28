@@ -93,6 +93,7 @@ SPECS: dict[str, Spec] = {
         # Per-subject send limits and pool shares (DESIGN.md section 5).
         Spec("sms.phone_per_15min", "SMS_PHONE_PER_15MIN", 2, max_value=1000),
         Spec("sms.phone_per_day", "SMS_PHONE_PER_DAY", 3, max_value=1000),
+        Spec("sms.phone_all_sources_per_day", "SMS_PHONE_ALL_SOURCES_PER_DAY", 6, max_value=1000),
         Spec("sms.ip_per_hour", "SMS_IP_PER_HOUR", 3, max_value=1000),
         Spec("sms.ip_per_day", "SMS_IP_PER_DAY", 5, max_value=1000),
         Spec("sms.device_per_day", "SMS_DEVICE_PER_DAY", 3, max_value=1000),

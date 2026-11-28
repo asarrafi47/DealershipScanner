@@ -309,6 +309,21 @@ def _is_price_question(message: str) -> bool:
     return any(t in low for t in _PRICE_QUESTION_TRIGGERS)
 
 
+def chat_text_ref(msg: str | None) -> str:
+    """A log-safe reference to a chat message: its length and an 8-character keyed digest.
+
+    The same text gives the same digest within one deployment (so repeated messages can be told
+    apart in the logs) without the text itself ever being written there.
+    """
+    import hashlib
+    import os
+
+    raw = (msg or "").encode("utf-8", "replace")
+    key = (os.environ.get("SECRET_KEY") or "chat-log").encode("utf-8")[:32]
+    digest = hashlib.blake2s(raw, key=key, digest_size=4).hexdigest()
+    return f"len={len(msg or '')} ref={digest}"
+
+
 def _claude_reply(system: str, msg: str, *, max_tokens: int) -> str:
     from backend.llm.client import complete
     from backend.utils.llm_client import anthropic_key
@@ -323,14 +338,15 @@ def _claude_reply(system: str, msg: str, *, max_tokens: int) -> str:
     text = resp.text
     if resp.refused:
         # Explicit, not silent: the caller still gets the (usually empty) text,
-        # exactly as before, but the refusal is logged with the question.
-        _logger.warning("claude chat refused (msg=%r)", msg[:120])
+        # exactly as before. The log carries the message length and a short keyed
+        # digest, never the text the shopper typed.
+        _logger.warning("claude chat refused (%s)", chat_text_ref(msg))
     if resp.truncated:
         # The answer was cut by the token budget, not finished. Chat bubbles are
         # plain text (see _plain_chat_reply), so a trailing ellipsis renders
         # fine and signals the cut; the log line makes truncations observable.
-        _logger.warning("claude chat reply truncated at max_tokens=%d (msg=%r)",
-                        max_tokens, msg[:120])
+        _logger.warning("claude chat reply truncated at max_tokens=%d (%s)",
+                        max_tokens, chat_text_ref(msg))
         text = text.rstrip() + " …"
     return text
 

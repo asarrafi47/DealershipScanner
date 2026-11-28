@@ -82,9 +82,12 @@ _PACKAGES_ENSURE_DEFAULT_COOLDOWN = 900.0
 _PACKAGES_ENSURE_DEFAULT_PANEL_TTL = 60.0
 # How soon a client should re-POST while a fetch is genuinely in flight.
 _PACKAGES_ENSURE_DEFAULT_POLL = 2.0
-# Bound the bookkeeping dicts; a fleet-sized cap with a coarse prune is enough
+# Bound the bookkeeping dicts; past the cap the oldest entries are dropped first
 # (correctness never depends on a hit — a miss just re-runs the pipeline).
 _PACKAGES_ENSURE_TRACK_MAX = 20_000
+# Background pipeline workers alive at once, process-wide
+# (``CAR_PACKAGES_ENSURE_MAX_WORKERS``). Past it a view answers from the stored panel.
+_PACKAGES_ENSURE_DEFAULT_MAX_WORKERS = 8
 
 _packages_ensure_inflight: dict[int, threading.Thread] = {}
 # Panel payload captured just before the in-flight worker for that car started.
@@ -106,6 +109,8 @@ ENSURE_COMPLETED = "completed"
 ENSURE_TIMEOUT = "timeout"
 ENSURE_INFLIGHT = "inflight"
 ENSURE_COOLDOWN = "cooldown"
+# No pipeline was started: the worker pool is full or this caller is over its launch rate.
+ENSURE_BUSY = "busy"
 
 # Panel states the client can render without guessing.
 #   ready       — something is stored, show it.
@@ -201,14 +206,88 @@ def _packages_ensure_poll_seconds() -> float:
         return _PACKAGES_ENSURE_DEFAULT_POLL
 
 
+def _packages_ensure_max_workers() -> int:
+    """Concurrent background pipeline workers allowed (default 8; bad/<1 values -> default)."""
+    raw = (os.getenv("CAR_PACKAGES_ENSURE_MAX_WORKERS") or "").strip()
+    try:
+        v = int(raw) if raw else _PACKAGES_ENSURE_DEFAULT_MAX_WORKERS
+    except ValueError:
+        return _PACKAGES_ENSURE_DEFAULT_MAX_WORKERS
+    return v if v >= 1 else _PACKAGES_ENSURE_DEFAULT_MAX_WORKERS
+
+
+def _evict_oldest(d: dict, cap: int) -> None:
+    """Drop the oldest-inserted keys of *d* until it holds at most *cap* entries."""
+    excess = len(d) - cap
+    if excess <= 0:
+        return
+    for key in list(d)[:excess]:
+        d.pop(key, None)
+
+
+def _touch_attempted_at(car_id: int) -> None:
+    """Caller holds ``_packages_ensure_lock``: stamp *car_id* as most recently attempted."""
+    _packages_ensure_attempted_at.pop(car_id, None)
+    _packages_ensure_attempted_at[car_id] = time.monotonic()
+
+
 def _prune_packages_ensure_tracking() -> None:
     """Caller holds ``_packages_ensure_lock``."""
-    if len(_packages_ensure_attempted_at) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_attempted_at.clear()
-    if len(_packages_ensure_snapshot) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_snapshot.clear()
-    if len(_packages_ensure_panel_cache) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_panel_cache.clear()
+    _evict_oldest(_packages_ensure_attempted_at, _PACKAGES_ENSURE_TRACK_MAX)
+    _evict_oldest(_packages_ensure_snapshot, _PACKAGES_ENSURE_TRACK_MAX)
+    _evict_oldest(_packages_ensure_panel_cache, _PACKAGES_ENSURE_TRACK_MAX)
+
+
+def _packages_ensure_alive_workers() -> int:
+    """Caller holds ``_packages_ensure_lock``: live pipeline threads right now."""
+    return sum(1 for t in _packages_ensure_inflight.values() if t.is_alive())
+
+
+_PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_USER = 30
+_PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_IP = 60
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    try:
+        v = int(raw) if raw else default
+    except ValueError:
+        return default
+    return v if v >= 1 else default
+
+
+def _packages_ensure_launch_allowed() -> bool:
+    """Per-account and per-IP rate on starting a new packages pipeline run.
+
+    Only a request that would START a pipeline counts; in-flight polls and cooldown
+    answers never reach this. Defaults: 30 a minute per account
+    (``CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_USER``), 60 a minute per IP
+    (``CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_IP``).
+    """
+    from flask import session
+
+    from backend.routes._shared import _client_ip
+    from backend.utils.ip_rate_limit import allow_request
+
+    ip_ok = allow_request(
+        f"packages-ensure:ip:{_client_ip()}",
+        max_events=_env_positive_int(
+            "CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_IP", _PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_IP
+        ),
+        window_seconds=60.0,
+    )
+    if not ip_ok:
+        return False
+    uid = session.get("user_id")
+    if uid is None:
+        return True
+    return allow_request(
+        f"packages-ensure:user:{uid}",
+        max_events=_env_positive_int(
+            "CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_USER", _PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_USER
+        ),
+        window_seconds=60.0,
+    )
 
 
 def _packages_ensure_inflight_snapshot(car_id: int) -> dict | None:
@@ -299,7 +378,7 @@ def _run_packages_ensure_with_budget(
         finally:
             with _packages_ensure_lock:
                 _packages_ensure_panel_cache.pop(car_id, None)
-                _packages_ensure_attempted_at[car_id] = time.monotonic()
+                _touch_attempted_at(car_id)
                 _prune_packages_ensure_tracking()
 
     box: dict[str, dict] = {}
@@ -318,13 +397,16 @@ def _run_packages_ensure_with_budget(
                 # Whatever it stored must be visible to the very next view.
                 _packages_ensure_panel_cache.pop(car_id, None)
                 # Measure the cooldown from when the work ended, not started.
-                _packages_ensure_attempted_at[car_id] = time.monotonic()
+                _touch_attempted_at(car_id)
 
     with _packages_ensure_lock:
         existing = _packages_ensure_inflight.get(car_id)
         if existing is not None and existing.is_alive():
             # Someone is already fetching this VIN — don't start a second one.
             return None, ENSURE_INFLIGHT
+        if _packages_ensure_alive_workers() >= _packages_ensure_max_workers():
+            # The pool is full: start nothing; this view answers from the stored panel.
+            return None, ENSURE_BUSY
         # The worker runs in a copy of this context, so a sticker model call inside it is
         # counted against the shopper who asked (chat_budget.web.sticker_guard, card C3).
         work_ctx = contextvars.copy_context()
@@ -334,7 +416,7 @@ def _run_packages_ensure_with_budget(
         _packages_ensure_inflight[car_id] = t
         if snapshot is not None:
             _packages_ensure_snapshot[car_id] = dict(snapshot)
-        _packages_ensure_attempted_at[car_id] = time.monotonic()
+        _touch_attempted_at(car_id)
         _prune_packages_ensure_tracking()
         t.start()
 

@@ -27,7 +27,7 @@ def test_saved_cars_returns_saved_list(monkeypatch, tmp_path, app_factory) -> No
         "active": 1,
     }
     monkeypatch.setattr("backend.routes.listings_api.get_saved_car_ids", lambda _uid: [101] if int(_uid) == int(uid) else [])
-    monkeypatch.setattr("backend.routes.listings_api.get_cars_by_ids", lambda ids: [sample] if 101 in ids else [])
+    monkeypatch.setattr("backend.routes.listings_api.get_cars_by_ids", lambda ids, **kw: [sample] if 101 in ids else [])
     monkeypatch.setattr(
         "backend.routes.listings_api.serialize_cars_for_listings_grid",
         lambda cars: [

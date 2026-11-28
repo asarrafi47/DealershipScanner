@@ -49,6 +49,7 @@ from backend.utils.csrf import validate_csrf_header
 # as ``cars_pages`` globals (tests spy on ``_run_packages_ensure_with_budget``
 # here); the dicts and lock are the very same objects in both modules.
 from backend.routes.car_detail.packages_ensure import (
+    ENSURE_BUSY,
     ENSURE_COMPLETED,
     ENSURE_COOLDOWN,
     ENSURE_INFLIGHT,
@@ -60,6 +61,7 @@ from backend.routes.car_detail.packages_ensure import (
     _packages_ensure_cooldown_seconds,
     _packages_ensure_in_cooldown,
     _packages_ensure_inflight_snapshot,
+    _packages_ensure_launch_allowed,
     _packages_ensure_lock,
     _packages_ensure_panel_cache,
     _packages_ensure_panel_ttl_seconds,
@@ -138,7 +140,7 @@ def compare_page():
             _invalidate_reco_cache(int(session["user_id"]))
         except (TypeError, ValueError):
             pass
-    raw_cars = get_cars_by_ids(ids)
+    raw_cars = get_cars_by_ids(ids, public=True)
     ctx = build_compare_context(raw_cars)
     show_compare_chat = bool(
         ctx["cars"]
@@ -380,6 +382,9 @@ def _packages_ensure_payload(car_id: int, base: dict | None = None, car: dict | 
     return status
 
 
+_PACKAGES_ENSURE_BUSY_RETRY_SECONDS = 10.0
+
+
 def _finalize_ensure_payload(
     payload: dict,
     *,
@@ -428,6 +433,9 @@ def _finalize_ensure_payload(
     else:
         # ready / unavailable / hidden — settled, stop asking.
         should_retry, retry_after = False, None
+    if outcome == ENSURE_BUSY and should_retry:
+        # Nothing was started: asking again at the in-flight poll rate would only meet the same limit.
+        retry_after = max(retry_after or 0.0, _PACKAGES_ENSURE_BUSY_RETRY_SECONDS)
     out["window_sticker_should_retry"] = should_retry
     out["window_sticker_retry_after_seconds"] = retry_after
     return out
@@ -535,6 +543,19 @@ def api_car_packages_ensure(car_id: int):
             )
         )
 
+    if not _packages_ensure_launch_allowed():
+        # Over the launch rate: answer from the stored panel and start nothing.
+        payload["window_sticker_ensure_skipped"] = ENSURE_BUSY
+        return jsonify(
+            _finalize_ensure_payload(
+                payload,
+                car_id=car_id,
+                outcome=ENSURE_BUSY,
+                in_flight=_packages_ensure_worker_alive(car_id),
+                cooldown=cooldown,
+            )
+        )
+
     if budget > 0:
         # Whatever the panel build cost comes out of the SAME budget — the
         # deadline belongs to the request, not to the inner call. Never floor to
@@ -555,8 +576,8 @@ def api_car_packages_ensure(car_id: int):
     if outcome == ENSURE_COMPLETED and status is not None:
         # The worker is done, so a rebuild is both fresh and uncontended.
         payload = _packages_ensure_payload(car_id, status)
-    elif outcome == ENSURE_INFLIGHT:
-        payload["window_sticker_ensure_skipped"] = ENSURE_INFLIGHT
+    elif outcome in (ENSURE_INFLIGHT, ENSURE_BUSY):
+        payload["window_sticker_ensure_skipped"] = outcome
     elif outcome == ENSURE_TIMEOUT and not _packages_ensure_worker_alive(car_id):
         # It landed in the gap between join() giving up and this check. The
         # worker dropped the panel cache on its way out, so rebuild rather than
@@ -627,6 +648,8 @@ def api_car_chat(car_id: int):
         pass
 
     body = request.get_json() or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
 
     message = (body.get("message") or body.get("q") or "").strip()
     if not message:
@@ -690,7 +713,7 @@ def api_compare_chat():
     if len(message) > Config.CHAT_MAX_MESSAGE_CHARS:
         return jsonify({"ok": False, "error": "message_too_long"}), 400
 
-    raw_cars = get_cars_by_ids(id_list)
+    raw_cars = get_cars_by_ids(id_list, public=True)
     if not raw_cars:
         return jsonify({"ok": False, "error": "not_found"}), 404
 

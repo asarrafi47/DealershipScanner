@@ -1,4 +1,4 @@
-"""Requirements are split per image (P15B.2) and every Dockerfile copies them all.
+"""Requirements are split per image (P15B.2); each image installs the hashed lock of its file.
 
 Static only: no Docker, no network. requirements.txt stays the dev/CI/discovery
 superset by including the per-image files, so pip, CI and the hygiene test keep
@@ -60,28 +60,34 @@ def test_scanner_file_stays_standalone_and_browser_free():
 
 
 @pytest.mark.parametrize("name", ["Dockerfile.web", "Dockerfile.discovery", "Dockerfile.scanner"])
-def test_every_dockerfile_copies_requirements_glob(name):
+def test_every_dockerfile_copies_only_its_lock_before_installing(name):
+    # The images install the hashed lock of their requirements file (scripts/lock_requirements.sh);
+    # copying just that file keeps the pip layer cached until the lock changes.
     body = (ROOT / name).read_text(encoding="utf-8")
-    assert re.search(r"^COPY requirements\*\.txt \./?$", body, re.M), name
-    assert not re.search(r"^COPY requirements(-\w+)?\.txt\b", body, re.M), name
+    copies = re.findall(r"^COPY (requirements\S*) ", body, re.M)
+    assert copies == [f"requirements/{_LOCKS[name]}"], (name, copies)
 
 
-def _installed_file(name: str) -> str:
-    m = re.search(r"pip install[^\n]*?-r (requirements[\w-]*\.txt)", (ROOT / name).read_text(encoding="utf-8"))
+_LOCKS = {"Dockerfile.web": "web.lock", "Dockerfile.scanner": "scanner.lock", "Dockerfile.discovery": "discovery.lock"}
+
+
+def _installed_lock(name: str) -> str:
+    m = re.search(r"pip install[^\n]*(?:\\\n[^\n]*)*?-r (requirements/[\w-]+\.lock)", (ROOT / name).read_text(encoding="utf-8"))
     assert m, name
     return m.group(1)
 
 
-def test_images_install_their_own_file():
-    assert _installed_file("Dockerfile.web") == "requirements-web.txt"
-    assert _installed_file("Dockerfile.scanner") == "requirements-scanner.txt"
-    # Discovery installs scanner + browser (P15B.5); see test_dockerfiles.py.
-    assert _installed_file("Dockerfile.discovery") == "requirements-scanner.txt"
+def test_images_install_their_own_lock():
+    assert _installed_lock("Dockerfile.web") == "requirements/web.lock"
+    assert _installed_lock("Dockerfile.scanner") == "requirements/scanner.lock"
+    # Discovery installs scanner + browser (P15B.5): its lock is compiled from both files.
+    assert _installed_lock("Dockerfile.discovery") == "requirements/discovery.lock"
 
 
 def test_dockerignore_does_not_exclude_requirements():
     ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert not [l for l in ignore if l.strip().startswith("requirements")]
+    assert not [l for l in ignore if l.strip() in ("*.lock", "**/*.lock")]
 
 
 def test_sweep_profiles():

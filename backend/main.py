@@ -58,10 +58,10 @@ app = Flask(
 
 _raw_secret = Config.secret_key_raw()
 if is_production_env():
-    if not _raw_secret:
-        raise RuntimeError(
-            "SECRET_KEY or FLASK_SECRET_KEY must be set when FLASK_ENV=production (SEC-001)."
-        )
+    # Empty (SEC-001), shorter than 32 characters, or a .env.example / local-dev placeholder: refuse.
+    from backend.utils.session_secret import assert_production_secret_key
+
+    assert_production_secret_key(_raw_secret)
     app.secret_key = _raw_secret
 else:
     import secrets as _secrets_mod
@@ -236,6 +236,10 @@ register_security(app)
 from backend.utils.device_id import register_device_cookie  # noqa: E402
 
 register_device_cookie(app)
+
+from backend.maintenance import register_maintenance  # noqa: E402
+
+register_maintenance(app)  # hourly retention purges, off under pytest (backend/maintenance.py)
 
 
 # Auth pages + /api/auth/* + MFA stubs, then account pages (bare endpoint names kept).

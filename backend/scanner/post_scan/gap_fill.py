@@ -80,11 +80,15 @@ def _playwright_fetch_html(url: str, timeout_ms: int = 65000) -> str | None:
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     )
+    from backend.scanner.browser_gate import BrowserSandboxError, chromium_sandbox_kwargs, sandbox_launch_error
     from backend.scanner.http_fetch import playwright_proxy_kwargs
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, **playwright_proxy_kwargs())
+            try:
+                browser = p.chromium.launch(headless=True, **chromium_sandbox_kwargs(), **playwright_proxy_kwargs())
+            except Exception as exc:
+                raise sandbox_launch_error("gap_fill", exc)
             try:
                 page = browser.new_page(user_agent=ua)
                 page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
@@ -100,6 +104,10 @@ def _playwright_fetch_html(url: str, timeout_ms: int = 65000) -> str | None:
                 return page.content()
             finally:
                 browser.close()
+    except BrowserSandboxError as e:
+        # Gap fill is best effort, but a sandbox that cannot start is a host problem: say so loudly.
+        logger.error("%s", e)
+        return None
     except Exception as e:
         logger.warning("Playwright listing fetch failed %s: %s", url[:80], e)
         return None

@@ -14,6 +14,7 @@ the end says when to set one.
 Railway project dealership-scanner / environment production
 
   scanner-nightly (Dockerfile.scanner, 1.09 GB image, no browser)
+    ENTRYPOINT scripts/docker-entrypoint-app-user.sh   (root start: chown /data to app, then run as uid 10001)
     CMD scripts/railway_scan_fleet.sh
       /app/workspace -> /data/workspace          (volume scanner-nightly-volume at /data)
       python -m backend.scripts.fleet_scan

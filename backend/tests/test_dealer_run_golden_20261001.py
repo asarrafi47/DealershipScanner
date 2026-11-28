@@ -160,7 +160,7 @@ class Harness:
         mp.setattr("backend.attribution.gate.store_place", lambda u, d, registry_id=None: (h.ev("store_place", [u, d]), dict(place or {}))[1])
 
         # recipes
-        async def _fetch(dealer_id, provider, base_url, dealer_name, *, union=False, coverage_out=None, registry_id=None):
+        async def _fetch(dealer_id, provider, base_url, dealer_name, *, union=False, coverage_out=None, registry_id=None, replay_out=None):
             h.ev("try_fetch_via_recipes", [dealer_id, provider, base_url, dealer_name, union])
             if isinstance(recipe, BaseException):
                 raise recipe

@@ -95,7 +95,15 @@ def inject_csrf_and_flags():
         "apple_signin_visible": apple_signin_visible(),
         "password_reset_enabled": _password_reset_enabled(),
         "app_version": _app_version(),
+        # Called only by the templates that need it (the sign-up notice): approval reads the legal texts.
+        "legal_pages_approved": _legal_pages_approved,
     }
+
+
+def _legal_pages_approved() -> bool:
+    from backend.auth.phone import legal
+
+    return legal.legal_approved()
 
 
 def _password_reset_enabled() -> bool:

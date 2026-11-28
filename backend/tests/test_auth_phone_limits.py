@@ -84,22 +84,59 @@ def decide(w, a=None, limits=L, now=NOW):
 
 def test_phone_limit_two_in_15_minutes_trips_at_exactly_two():
     w = FakeWindow()
-    w.add(1, phone_hash=PH, at=NOW - timedelta(minutes=10))
+    w.add(1, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(minutes=10))
     assert decide(w) is None
-    w.add(1, phone_hash=PH, at=NOW - timedelta(minutes=5))
+    w.add(1, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(minutes=5))
     assert decide(w) == lim.BLOCKED_LIMIT
 
 
 def test_phone_limit_three_a_day_trips_at_exactly_three():
     w = FakeWindow()
-    w.add(2, phone_hash=PH, at=NOW - timedelta(hours=5))
+    w.add(2, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(hours=5))
     assert decide(w) is None
-    w.add(1, phone_hash=PH, at=NOW - timedelta(hours=3))
+    w.add(1, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(hours=3))
     assert decide(w) == lim.BLOCKED_LIMIT
     # rolling: a send 24 hours and one second ago no longer counts
     w2 = FakeWindow()
-    w2.add(3, phone_hash=PH, at=NOW - timedelta(hours=24, seconds=1))
+    w2.add(3, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(hours=24, seconds=1))
     assert decide(w2) is None
+
+
+@pytest.mark.parametrize("same", [{"device_hash": DEV}, {"ip_prefix_hash": PFX}])
+def test_phone_limit_counts_the_same_device_or_the_same_address_group(same):
+    w = FakeWindow()
+    w.add(3, phone_hash=PH, at=NOW - timedelta(hours=2), **same)
+    assert decide(w) == lim.BLOCKED_LIMIT
+
+
+def test_phone_limit_without_a_device_cookie_counts_the_address_group():
+    w = FakeWindow()
+    w.add(3, phone_hash=PH, device_hash=None, has_device_cookie=False, at=NOW - timedelta(hours=2))
+    assert decide(w, ask(device_hash=None)) is None  # another address group
+    w.add(3, phone_hash=PH, ip_prefix_hash=PFX, device_hash=None, has_device_cookie=False,
+          at=NOW - timedelta(hours=2))
+    assert decide(w, ask(device_hash=None)) == lim.BLOCKED_LIMIT
+
+
+def test_sends_asked_for_by_another_source_leave_this_requester_its_allowance():
+    # Three texts to the number in the last hours, all from a device and address group that are not
+    # this requester's: the requester still gets a code.
+    w = FakeWindow()
+    w.add(2, phone_hash=PH, at=NOW - timedelta(minutes=20))
+    w.add(1, phone_hash=PH, at=NOW - timedelta(minutes=3))
+    assert decide(w) is None
+
+
+def test_the_number_has_a_ceiling_across_every_source():
+    w = FakeWindow()
+    for k in range(L.phone_all_sources_per_day - 1):
+        w.add(1, phone_hash=PH, device_hash=f"{k:02d}" * 32, ip_prefix_hash=f"{k + 50:02d}" * 32,
+              ip_hash=f"{k + 80:02d}" * 32, at=NOW - timedelta(hours=k + 1))
+    assert decide(w) is None
+    w.add(1, phone_hash=PH, device_hash="9a" * 32, ip_prefix_hash="9b" * 32, ip_hash="9c" * 32,
+          at=NOW - timedelta(hours=20))
+    assert decide(w) == lim.BLOCKED_LIMIT
+    assert L.phone_all_sources_per_day == 6
 
 
 def test_ip_limits_three_an_hour_and_five_a_day():
@@ -368,8 +405,8 @@ def test_a_costed_provider_error_counts_against_the_spend_cap():
 
 def test_a_costed_provider_error_counts_against_the_number():
     w = FakeWindow()
-    _maybe_sent(w, 2, phone_hash=PH, ip_hash="1" * 64, ip_prefix_hash="2" * 64, device_hash="3" * 64)
-    assert decide(w) == lim.BLOCKED_LIMIT  # 2 in 15 minutes
+    _maybe_sent(w, 2, phone_hash=PH, ip_hash="1" * 64, ip_prefix_hash="2" * 64, device_hash=DEV)
+    assert decide(w) == lim.BLOCKED_LIMIT  # 2 in 15 minutes from this device
 
 
 @pytest.mark.parametrize("field,limit", [("ip_hash", "ip_per_hour"), ("device_hash", "device_per_day"),
@@ -413,3 +450,32 @@ def test_the_breaker_failure_set_names_the_repo_label():
 
     assert repo.MAYBE_SENT == lim.MAYBE_SENT and lim.MAYBE_SENT in lim.BREAKER_FAILURES
     assert "provider_error" not in lim.BREAKER_FAILURES  # a definite refusal never trips the breaker
+
+
+def _fill_ceiling_from_other_sources(w: FakeWindow) -> None:
+    for k in range(L.phone_all_sources_per_day):
+        w.add(1, phone_hash=PH, device_hash=f"{k + 10:02d}" * 32, ip_prefix_hash=f"{k + 50:02d}" * 32,
+              ip_hash=f"{k + 80:02d}" * 32, at=NOW - timedelta(hours=k + 1))
+
+
+def test_a_recognised_device_gets_a_code_after_others_filled_the_ceiling():
+    w = FakeWindow()
+    _fill_ceiling_from_other_sources(w)
+    assert decide(w) == lim.BLOCKED_LIMIT
+    assert decide(w, ask(recognized=True)) is None
+
+
+def test_an_unrecognised_device_is_held_at_the_ceiling():
+    w = FakeWindow()
+    _fill_ceiling_from_other_sources(w)
+    assert decide(w, ask(recognized=False)) == lim.BLOCKED_LIMIT
+    assert decide(w, ask(device_hash=None)) == lim.BLOCKED_LIMIT
+
+
+def test_a_recognised_device_is_still_bound_by_its_own_limits():
+    w = FakeWindow()
+    w.add(3, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(hours=3))
+    assert decide(w, ask(recognized=True)) == lim.BLOCKED_LIMIT  # 3 a day from this device
+    w2 = FakeWindow()
+    w2.add(2, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(minutes=5))
+    assert decide(w2, ask(recognized=True)) == lim.BLOCKED_LIMIT  # 2 in 15 minutes

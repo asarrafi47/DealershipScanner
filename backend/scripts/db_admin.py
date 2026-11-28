@@ -271,6 +271,8 @@ def _row_by_display_id(conn: Any, spec_id: int) -> tuple[str, str] | None:
 @app.route("/model-specs-admin/api/specs", methods=["POST"])
 def add_spec():
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     make = (data.get("make") or "").strip()
     model = (data.get("model") or "").strip()
     if not make or not model:
@@ -307,6 +309,8 @@ def add_spec():
 @app.route("/model-specs-admin/api/specs/<int:spec_id>", methods=["PUT"])
 def update_spec(spec_id: int):
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     field = (data.get("field") or "").strip()
     if field not in _MODEL_SPEC_COLUMNS:
         return jsonify({"error": "invalid_field"}), 400

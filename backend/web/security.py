@@ -88,6 +88,7 @@ _CSRF_FORM_POST_ENDPOINTS = (
     "reset_password_page",
     "account_password_page",
     "account_profile_page",
+    "account_delete",
     "dev.admin_login",
     "dev.admin_register",
     "dev.admin_logout",

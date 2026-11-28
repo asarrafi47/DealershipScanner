@@ -59,6 +59,8 @@ def api_admin_dealer_onboard():
         return jsonify({"ok": False, "error": "rate_limited"}), 429
 
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     from backend.dealer.admin.onboard_api import request_dealer_onboard
 
     ok, err, data = request_dealer_onboard(
@@ -200,6 +202,8 @@ def api_admin_dealer_job_diagnose(job_id: int):
         return jsonify({"ok": False, "error": "not_failed", "status": row.get("status")}), 400
 
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     use_llm = body.get("use_llm", True) is not False
     diagnosis = diagnose_job_row(row, use_llm=use_llm)
     _merge_result_diagnosis(job_id, diagnosis)
@@ -226,6 +230,8 @@ def api_admin_dealer_job_smart_retry(job_id: int):
     from backend.scanner.job_queue import smart_retry_failed_job
 
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     use_llm = body.get("use_llm", True) is not False
     ok, err, data = smart_retry_failed_job(job_id, use_llm=use_llm)
     if not ok:

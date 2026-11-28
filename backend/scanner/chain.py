@@ -330,10 +330,13 @@ class PlaywrightFetcher(Fetcher):
         from backend.scanner.http_fetch import playwright_proxy_kwargs
 
         with self._playwright_context() as p:
-            from backend.scanner.browser_gate import require_browser
+            from backend.scanner.browser_gate import chromium_sandbox_kwargs, require_browser, sandbox_launch_error
 
             require_browser("chain.PlaywrightFetcher")
-            browser = p.chromium.launch(headless=True, **playwright_proxy_kwargs())
+            try:
+                browser = p.chromium.launch(headless=True, **chromium_sandbox_kwargs(), **playwright_proxy_kwargs())
+            except Exception as exc:
+                raise sandbox_launch_error("chain.PlaywrightFetcher", exc)
             try:
                 page = browser.new_page(user_agent=self.user_agent)
                 page.goto(url, wait_until=self.wait_until, timeout=self.timeout_ms)

@@ -245,7 +245,6 @@ def account_profile_page():
         if email_changing and (u.get("email") or "").strip().lower() != old_email.lower():
             _notify_old_email(old_email)
         session["username"] = u.get("username")
-        session["user_email"] = public_email((u.get("email") or "").strip())
         session["user_role"] = normalize_role(u.get("role"))
         return render_template(
             "account_profile.html",
@@ -253,6 +252,145 @@ def account_profile_page():
         )
 
     return render_template("account_profile.html", **_account_profile_context(uid))
+
+
+DELETE_CONFIRM_WORD = "DELETE"
+CLEAR_SITE_DATA = '"cache", "storage"'
+
+
+def _delete_reauth_error(uid: int) -> str | None:
+    """Why this account deletion may not go ahead, or None.
+
+    A password account confirms with its current password. A Google or Apple account (random
+    password hash) needs a Google or Apple sign-in in the last 10 minutes. A phone account has no
+    password; the typed confirmation is its check. Every account types the confirmation word.
+    """
+    if (request.form.get("confirm_delete") or "").strip().upper() != DELETE_CONFIRM_WORD:
+        return f"Type {DELETE_CONFIRM_WORD} to confirm."
+    from backend.auth.session import AUTH_AT, AUTH_METHOD, AUTH_ORIGIN_AT, _as_time, _now
+    from backend.db.users_db.auth import user_has_oauth_identity, verify_user_password
+    from backend.utils.ip_rate_limit import allow_request
+
+    pw = request.form.get("current_password") or ""
+    if pw.strip():
+        if not allow_request(f"account_delete_pw:{int(uid)}", max_events=10, window_seconds=900.0):
+            return "Too many attempts. Try again in 15 minutes."
+        if verify_user_password(uid, pw):
+            return None
+        return "Current password is incorrect."
+    u = get_user_profile(uid) or {}
+    if is_placeholder_email(u.get("email")):
+        return None
+    if user_has_oauth_identity(uid):
+        times = [t for t in (_as_time(session.get(AUTH_AT)), _as_time(session.get(AUTH_ORIGIN_AT))) if t is not None]
+        signed_in_at = min(times) if times else None
+        if (
+            session.get(AUTH_METHOD) in ("google", "apple")
+            and signed_in_at is not None
+            and 0 <= _now() - signed_in_at <= _EMAIL_CHANGE_FRESH_SIGN_IN_S
+        ):
+            return None
+        return (
+            "To delete an account that signs in with Google or Apple, sign out, sign in again with "
+            "Google or Apple, and delete it within 10 minutes."
+        )
+    return "Enter your current password to delete your account."
+
+
+# Stripe statuses under which the subscription can still charge (or is about to).
+_BILLABLE_ORG_STATUSES = frozenset({"active", "trialing", "past_due", "unpaid", "incomplete"})
+
+
+def _has_paid_subscription(uid: int) -> bool:
+    """A live paid plan must be cancelled first, so deletion never leaves a running charge: the
+    user's own plan, or the plan of an organisation whose last member this user is (deleting the
+    last member deletes the organisation row)."""
+    from backend.db.users_db import get_user_billing_snapshot, get_user_profile
+    from backend.db.users_db.accounts import get_org
+
+    b = get_user_billing_snapshot(int(uid)) or {}
+    if b.get("is_premium") and (b.get("premium_stripe_subscription_id") or "").strip():
+        return True
+    org_id = int((get_user_profile(int(uid)) or {}).get("org_id") or 0)
+    if org_id <= 0:
+        return False
+    org = get_org(org_id) or {}
+    status = (org.get("stripe_subscription_status") or "").strip().lower()
+    if status not in _BILLABLE_ORG_STATUSES:
+        return False
+    from backend.db.users_db._common import get_conn
+
+    conn = get_conn()
+    try:
+        others = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE org_id = ? AND id <> ?", (org_id, int(uid))
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    return int(others or 0) == 0
+
+
+def account_delete():
+    """POST /account/delete: the signed-in user deletes their own account and everything linked
+    to it (backend/db/user_data_lifecycle.py)."""
+    uid = session.get("user_id")
+    if not uid:
+        return redirect(url_for("login_page"))
+    uid = int(uid)
+    err = _delete_reauth_error(uid)
+    if err is None:
+        from backend.db.users_db.admin import _user_has_env_admin_privilege_by_id
+
+        if _user_has_env_admin_privilege_by_id(uid):
+            err = (
+                "This administrator account is set in the server configuration and cannot be "
+                "deleted here. Ask the site owner to remove it."
+            )
+    if err is None and _has_paid_subscription(uid):
+        err = (
+            "Cancel your plan (or your organisation's plan, if you are its last member) from the "
+            "Billing page first, then delete your account."
+        )
+    status = 400
+    if err is None:
+        from backend.db.users_db import delete_user_by_id
+
+        ok, why = delete_user_by_id(uid)
+        if not ok:
+            # The account row is kept whenever a store could not be cleaned, so the user stays
+            # signed in and the same request can be sent again.
+            _logger.warning("event=self_delete_failed")
+            err = (
+                "We could not delete your account just now, so your account and sign-in are "
+                "unchanged. Please try again in a minute."
+            )
+            status = 503
+    if err is not None:
+        return render_template(
+            "account_profile.html", **_account_profile_context(uid, delete_error=err)
+        ), status
+    session.clear()
+    resp = redirect(url_for("login_page", account_deleted=1))
+    resp.headers["Clear-Site-Data"] = CLEAR_SITE_DATA
+    return resp
+
+
+def account_export():
+    """GET /account/export: a JSON download of the signed-in user's own data."""
+    uid = session.get("user_id")
+    if not uid:
+        return redirect(url_for("login_page", next="/account/export"))
+    import json
+
+    from flask import Response
+
+    from backend.db.user_data_lifecycle import export_user_data
+
+    body = json.dumps(export_user_data(int(uid)), indent=1, sort_keys=True, default=str)
+    resp = Response(body, mimetype="application/json")
+    resp.headers["Content-Disposition"] = 'attachment; filename="my-account-data.json"'
+    resp.headers["Cache-Control"] = "no-store, private"
+    return resp
 
 
 def account_billing_page():
@@ -322,3 +460,5 @@ def register(app) -> None:
     app.add_url_rule("/account/profile", endpoint="account_profile_page", view_func=account_profile_page, methods=["GET", "POST"])
     app.add_url_rule("/account/billing", endpoint="account_billing_page", view_func=account_billing_page)
     app.add_url_rule("/account/billing/portal", endpoint="account_billing_portal", view_func=account_billing_portal)
+    app.add_url_rule("/account/export", endpoint="account_export", view_func=account_export)
+    app.add_url_rule("/account/delete", endpoint="account_delete", view_func=account_delete, methods=["POST"])

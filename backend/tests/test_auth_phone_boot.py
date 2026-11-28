@@ -58,6 +58,8 @@ def boot(monkeypatch):
     monkeypatch.setattr(ps, "assert_credential_db_encryption_config", lambda: None)
     monkeypatch.setattr(inventory_pg, "assert_inventory_backend_configured", lambda: None)
     monkeypatch.setattr(config, "_boot_disabled", None)
+    # A fully filled copy of the legal texts: the repository's own copy still holds owner placeholders.
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
     config.reset_warnings()
     calls = Calls()
 

@@ -160,7 +160,8 @@ async def delta_scan_dealer(dealer: dict[str, Any]) -> dict[str, Any]:
     registry_id = dealer.get("dealership_registry_id")
     # keyword only when set: a single-store dealer calls exactly as before
     _rid_kw = {"registry_id": registry_id} if registry_id else {}
-    fetched = await try_fetch_via_recipes(dealer_id, provider, url, name, union=True, **_rid_kw)
+    _replay: dict[str, Any] = {}
+    fetched = await try_fetch_via_recipes(dealer_id, provider, url, name, union=True, replay_out=_replay, **_rid_kw)
     if not fetched:
         if hints.get("requires_browser"):
             out["skipped"] = "no_recipe (requires_browser hinted)"
@@ -174,6 +175,9 @@ async def delta_scan_dealer(dealer: dict[str, Any]) -> dict[str, Any]:
         logger.info("Delta [%s]: skipped — %s", name, out["skipped"])
         return out
     records, _vin_yield = fetched
+    if _replay.get("truncated"):
+        # Read by reconcile: a replay cut short must not retire unseen cars.
+        out["feed_truncated"] = _replay["truncated"]
 
     # The store's place, looked up ONCE for both the per-page gate and the
     # all-rows pass below. Without it a group feed of unnamed address-block

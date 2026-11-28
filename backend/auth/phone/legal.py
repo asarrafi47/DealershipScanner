@@ -22,8 +22,9 @@ from markupsafe import Markup, escape
 
 from backend.auth.phone import config as phone_config
 from backend.auth.phone import consent
+from backend.web import data_recipients
 
-LAST_UPDATED = "2026-11-27"
+LAST_UPDATED = "2026-11-28"
 PROGRAM_NAME = "Sarrafi Cars"
 SUPPORT_PLACEHOLDER = "[support contact to be added by the owner]"
 
@@ -60,10 +61,44 @@ def support_contact_display() -> str:
     return support_contact() or SUPPORT_PLACEHOLDER
 
 
+# A bracketed owner placeholder: "[" then an upper-case word, up to "]" or ":" ("[OPERATOR NAME]", "[OWNER: ...").
+_PLACEHOLDER_RE = re.compile(r"\[[A-Z][A-Z0-9]*(?:[ _/-][A-Z0-9]+)*(?=[\]:])")
+_JINJA_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.S)
+
+
+def legal_texts() -> dict[str, str]:
+    """The owner-filled legal text: each legal template (Jinja tags removed) and every field of
+    ``data_recipients.RECIPIENTS``. A missing template reads as empty (``missing_legal_pages`` reports it)."""
+    texts: dict[str, str] = {}
+    for template, _endpoint in LEGAL_PAGES:
+        try:
+            raw = (_TEMPLATES_DIR / template).read_text(encoding="utf-8")
+        except OSError:
+            raw = ""
+        texts[template] = _JINJA_RE.sub(" ", raw)
+    texts["data_recipients.py"] = "\n".join(
+        " ".join((r.name, r.purpose, r.data, r.when)) for r in data_recipients.RECIPIENTS
+    )
+    return texts
+
+
+def unfilled_placeholders(texts: dict[str, str] | None = None) -> list[str]:
+    """``"<source>: <placeholder>"`` for every bracketed owner placeholder still in the legal text."""
+    found: list[str] = []
+    for source, text in (legal_texts() if texts is None else texts).items():
+        for match in sorted(set(_PLACEHOLDER_RE.findall(text))):
+            found.append("%s: %s" % (source, match))
+    return found
+
+
 def legal_approved() -> bool:
-    """True only when the owner set ``LEGAL_PAGES_APPROVED_VERSION`` to the current consent text version."""
+    """True only when the owner set ``LEGAL_PAGES_APPROVED_VERSION`` to the current consent text version
+    and no bracketed owner placeholder remains in the Terms, the Privacy Policy, the consent page or the
+    recipient list. While one remains the pages keep the DRAFT sentence and phone sign-in stays off."""
     version = phone_config.CONSENT_TEXT_VERSION
-    return bool(version) and phone_config.legal_pages_approved_version() == version
+    if not version or phone_config.legal_pages_approved_version() != version:
+        return False
+    return not unfilled_placeholders()
 
 
 def _link(text: str, href: str) -> str:
@@ -92,6 +127,7 @@ def page_context() -> dict[str, Any]:
         "legal_support_href": support_href(),
         "consent_text": CONSENT_TEXT,
         "consent_html": consent_html(),
+        "data_recipients": data_recipients.RECIPIENTS,
     }
 
 

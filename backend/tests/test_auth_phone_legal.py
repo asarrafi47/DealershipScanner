@@ -35,9 +35,9 @@ def test_consent_text_carries_every_required_item() -> None:
         assert piece in t
 
 
-def test_consent_version_unchanged() -> None:
-    # Nothing was ever approved, so the wording change keeps version "1".
-    assert phone_config.CONSENT_TEXT_VERSION == "1"
+def test_consent_version_is_two() -> None:
+    # The linked Terms and Privacy Policy were rewritten, so returning people are asked again.
+    assert phone_config.CONSENT_TEXT_VERSION == "2"
 
 
 def test_consent_html_same_words_with_real_links() -> None:
@@ -73,10 +73,47 @@ def test_support_contact_placeholder_when_unset() -> None:
 
 def test_legal_approved_only_on_exact_version(monkeypatch: pytest.MonkeyPatch) -> None:
     assert legal.legal_approved() is False
-    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", "2")
+    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", "1")
     assert legal.legal_approved() is False
     monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    # The repository copy still holds owner placeholders, so the right version alone does not approve.
+    assert legal.legal_approved() is False
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
     assert legal.legal_approved() is True
+
+
+def test_the_repository_copy_still_holds_owner_placeholders() -> None:
+    found = legal.unfilled_placeholders()
+    sources = {item.split(":", 1)[0] for item in found}
+    assert {"terms.html", "privacy.html", "data_recipients.py"} <= sources, found
+
+
+def test_approval_is_refused_while_any_placeholder_remains(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    filled = {name: "Sarrafi Cars is run by Example Ltd, 1 Main St." for name in legal.legal_texts()}
+    for text in ("Run by [OPERATOR NAME].", "[OWNER: confirm retention.]", "Kept [SERVER LOG RETENTION PERIOD].",
+                 "Law of [JURISDICTION]."):
+        for source in filled:
+            texts = dict(filled, **{source: text})
+            monkeypatch.setattr(legal, "legal_texts", lambda texts=texts: texts)
+            assert legal.unfilled_placeholders() == ["%s: %s" % (source, text[text.index("["):].split("]")[0].split(":")[0])]
+            assert legal.legal_approved() is False, (source, text)
+
+
+def test_a_fully_filled_copy_approves(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    filled = {name: "Run by Example Ltd [1]. See [a link](x) and list[0]." for name in legal.legal_texts()}
+    monkeypatch.setattr(legal, "legal_texts", lambda: filled)
+    assert legal.unfilled_placeholders() == []
+    assert legal.legal_approved() is True
+
+
+def test_the_boot_check_refuses_approval_over_placeholders(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGAL_PAGES_APPROVED_VERSION", phone_config.CONSENT_TEXT_VERSION)
+    problems = phone_config._legal_placeholder_problems()
+    assert problems and problems[0].startswith("LEGAL_PAGES_APPROVED_VERSION")
+    monkeypatch.setattr(legal, "unfilled_placeholders", lambda texts=None: [])
+    assert phone_config._legal_placeholder_problems() == []
 
 
 def test_missing_legal_pages_without_app_checks_templates_only() -> None:

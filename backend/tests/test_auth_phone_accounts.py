@@ -261,19 +261,20 @@ def test_the_session_cookie_holds_no_placeholder(app_factory):
     main = app_factory()
     uid = _phone_user(main)
     _client, data = _sign_in(main, uid)
-    assert data["user_email"] == ""
+    assert "user_email" not in data
     assert data["auth_method"] == "phone" and data["auth_role"] == "shopper"
     assert data["user_role"] == "general_user"
     assert "phone.invalid" not in repr(data)
 
 
-def test_a_normal_account_keeps_its_email_in_the_session(app_factory):
+def test_a_normal_account_session_cookie_holds_no_email(app_factory):
     main = app_factory()
     from backend.db.users_db import save_user
 
     uid = save_user("regular", "regular@example.com", "long-enough-password-1", role="general_user")
     _client, data = _sign_in(main, int(uid), method="password")
-    assert data["user_email"] == "regular@example.com"
+    assert "user_email" not in data
+    assert "regular@example.com" not in repr(data)
 
 
 def test_the_json_user_payload_hides_the_placeholder(app_factory):
@@ -340,7 +341,7 @@ def test_a_posted_email_never_replaces_the_placeholder(app_factory):
     assert row["email"] == PLACEHOLDER  # unchanged: no one can attach an unverified mailbox this way
     assert "phone.invalid" not in resp.get_data(as_text=True)
     with client.session_transaction() as sess:
-        assert sess["user_email"] == ""
+        assert "user_email" not in sess
 
 
 # ----------------------------------------------------------------- mail is never sent to a placeholder

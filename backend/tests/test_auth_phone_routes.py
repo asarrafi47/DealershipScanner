@@ -88,20 +88,27 @@ class StubService:
     def kwargs(self, name: str) -> dict:
         return [kw for n, kw in self.calls if n == name][-1]
 
-    def start(self, raw_phone, *, consent, turnstile_token, ip, device_hash, session_nonce=None, purpose="login", user_id=None):
+    def start(self, raw_phone, *, consent, turnstile_token, ip, device_hash, session_nonce=None, purpose="login", user_id=None,
+              device_tags=(), admit=None):
         self._note("start", raw=raw_phone, consent=consent, token=turnstile_token, ip=ip, device=device_hash,
-                   nonce=session_nonce, purpose=purpose)
+                   nonce=session_nonce, purpose=purpose, tags=device_tags)
         if consent is not True:
             return ps.StartOutcome(False, ps.R_CONSENT, ps.CONSENT_REQUIRED)
         out = self.start_outcome
+        # Like the service: refusals decided at or before Turnstile come back before ``admit``.
+        if out.reason not in (ps.R_TURNSTILE, ps.R_INVALID) and admit is not None and not admit():
+            return ps.StartOutcome(False, ps.R_SERVER_BUSY, ps.TRY_AGAIN)
         return dataclasses.replace(out, session_nonce=session_nonce) if out.ok else out
 
-    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash):
-        self._note("resend", cid=public_id, nonce=session_nonce, token=turnstile_token, ip=ip, device=device_hash)
+    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash, device_tags=(), admit=None):
+        self._note("resend", cid=public_id, nonce=session_nonce, token=turnstile_token, ip=ip, device=device_hash,
+                   tags=device_tags)
         out = self.resend_outcome
+        if out.reason not in (ps.R_TURNSTILE, ps.R_NO_CHALLENGE, ps.R_TOO_SOON) and admit is not None and not admit():
+            return ps.StartOutcome(False, ps.R_SERVER_BUSY, ps.TRY_AGAIN)
         return dataclasses.replace(out, public_id=public_id, session_nonce=session_nonce) if out.ok else out
 
-    def check(self, public_id, session_nonce, code, *, device_hash, ip=None):
+    def check(self, public_id, session_nonce, code, *, device_hash, ip=None, device_tags=()):
         self._note("check", cid=public_id, nonce=session_nonce, code=code, device=device_hash, ip=ip)
         return self.check_outcome
 
@@ -548,7 +555,11 @@ def test_number_page_consent_text_and_links(on):
 
 def test_consent_text_is_pinned_to_its_version():
     """Any change to the words must bump CONSENT_TEXT_VERSION (and the owner approves the new version)."""
-    pinned = {"1": "f5782ed66e31382549c1d763ddafd9973b9e7ea1d9e8b793ebceac37d65f1a58"}
+    pinned = {
+        "1": "f5782ed66e31382549c1d763ddafd9973b9e7ea1d9e8b793ebceac37d65f1a58",
+        # Same words; the linked Terms and Privacy Policy changed.
+        "2": "f5782ed66e31382549c1d763ddafd9973b9e7ea1d9e8b793ebceac37d65f1a58",
+    }
     digest = hashlib.sha256(consent.CONSENT_TEXT.encode("utf-8")).hexdigest()
     assert pinned.get(CONSENT_TEXT_VERSION) == digest, (
         "the consent wording changed: bump backend/auth/phone/config.py CONSENT_TEXT_VERSION and add the new hash here"
@@ -888,7 +899,7 @@ def test_a_good_code_signs_in_as_a_phone_session(on, stub, caplog):
         assert rv.status_code == 302 and rv.headers["Location"].endswith("/home")
         sess = session_dump(c)
         assert sess["user_id"] == uid and sess["auth_method"] == "phone" and sess["auth_role"] == "shopper"
-        assert sess["user_role"] == "general_user" and sess["user_email"] == ""
+        assert sess["user_role"] == "general_user" and "user_email" not in sess
         assert sess["mfa_ok"] is True and isinstance(sess["auth_at"], float)
         assert not [k for k in sess if k.startswith("phone_")], "the challenge is gone after sign-in"
         kw = stub.kwargs("check")
@@ -1108,6 +1119,50 @@ def test_the_service_gets_the_real_accounts_adapter(on, stub):
         start_challenge(c, stub)
         post_form(c, "/login/phone/code", {"code": "482913"})
     assert isinstance(stub.kwargs("sign_in")["accounts"], PhoneAccounts)
+
+
+# ---------------------------------------------------------------- recognised-device cookie
+
+
+def _set_cookie_line(rv, name):
+    return next((h for h in rv.headers.getlist("Set-Cookie") if h.startswith(name + "=")), None)
+
+
+def test_an_approved_code_sets_the_recognised_device_cookie_and_the_next_start_sends_its_tags(on, stub):
+    from backend.auth.phone import known_device, numbers
+
+    uid = make_user("kd", "p-5-aaaabbbb@phone.invalid")
+    stub.check_outcome = approved()
+    stub.sign_ins = [ps.SignInOutcome(True, "signed_in", user_id=uid, identity_id=5)]
+    with on.test_client() as c:
+        start_challenge(c, stub)
+        assert stub.kwargs("start")["tags"] == ()
+        rv = post_form(c, "/login/phone/code", {"code": "482913"})
+        line = _set_cookie_line(rv, known_device.COOKIE_NAME)
+        assert line is not None
+        assert "HttpOnly" in line and "SameSite=Lax" in line and "Max-Age=" in line
+        # 90-day window plus the 31-day issue month: 121 days (the 400 days belong to sc_dev).
+        assert f"Max-Age={121 * 86400}" in line.split("; ")
+        value = c.get_cookie(known_device.COOKIE_NAME).value
+        assert E164 not in value and DIGITS not in value and numbers.hash_phone(E164) not in value
+        device = stub.kwargs("check")["device"]
+        assert known_device.parse(value) == (known_device.tag_for(numbers.hash_phone(E164), device),)
+        post_form(c, "/login/phone", START_FORM)
+        assert stub.kwargs("start")["tags"] == known_device.parse(value)
+
+
+def test_no_recognised_device_cookie_without_a_device_cookie_or_on_a_failed_code(on, stub):
+    from backend.auth.phone import known_device
+
+    with on.test_client() as c:
+        start_challenge(c, stub)
+        rv = post_form(c, "/login/phone/code", {"code": "000000"})  # the stub says wrong code
+        assert _set_cookie_line(rv, known_device.COOKIE_NAME) is None
+    stub.check_outcome = approved()
+    with on.test_client() as c:
+        open_challenge(c)  # no page fetched: no sc_dev
+        rv = post_form(c, "/login/phone/code", {"code": "482913"})
+        assert _set_cookie_line(rv, known_device.COOKIE_NAME) is None
 
 
 # ---------------------------------------------------------------- failures of the service itself
@@ -1590,6 +1645,94 @@ def test_a_slow_start_is_not_padded_further(on, stub, monkeypatch):
     with on.test_client() as c:
         post_form(c, "/login/phone", START_FORM)
     assert clock.waits == []
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        ps.StartOutcome(False, ps.R_TURNSTILE, ps.NOT_A_PERSON),
+        ps.StartOutcome(False, ps.R_INVALID, ps.COULD_NOT_SEND),
+        ps.StartOutcome(False, ps.R_COUNTRY, ps.COULD_NOT_SEND),
+        ps.StartOutcome(False, ps.R_NOT_ALLOWED, ps.COULD_NOT_SEND),
+    ],
+)
+def test_refusals_decided_before_the_account_lookup_answer_without_the_floor(on, stub, monkeypatch, outcome):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    stub.start_outcome = outcome
+    with on.test_client() as c:
+        post_form(c, "/login/phone", START_FORM)
+        post_json(c, "/api/auth/phone/start", START_JSON)
+        post_json(c, "/api/auth/phone/start", {**START_JSON, "consent": False})
+    assert clock.waits == []
+
+
+def test_an_address_limited_start_answers_without_the_floor(on, stub, monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    monkeypatch.setattr(routes, "_ip_throttled", lambda: True)
+    with on.test_client() as c:
+        rv = post_json(c, "/api/auth/phone/start", START_JSON)
+        open_challenge(c)
+        rv2 = post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert rv.status_code == 429 and rv2.status_code == 429
+    assert clock.waits == [] and "start" not in stub.names() and "resend" not in stub.names()
+
+
+def test_a_too_soon_resend_answers_without_the_floor(on, stub, monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    stub.resend_outcome = ps.StartOutcome(False, ps.R_TOO_SOON, ps.RESEND_TOO_SOON)
+    with on.test_client() as c:
+        open_challenge(c)
+        post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert clock.waits == []
+    stub.resend_outcome = ps.StartOutcome(False, ps.R_LIMIT, ps.COULD_NOT_SEND)
+    with on.test_client() as c:
+        open_challenge(c)
+        post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"})
+    assert clock.waits and sum(clock.waits) == pytest.approx(routes.START_MIN_SECONDS)
+
+
+def test_padded_answers_are_bounded_and_the_overflow_is_turned_away_unseen(on, stub, monkeypatch):
+    # Every slot is taken by other padded answers: once Turnstile passes, this start gets the generic
+    # "try again" answer, the same for any number, without waiting.
+    monkeypatch.setenv("AUTH_PHONE_PAD_MAX_CONCURRENT", "2")
+    clock = _FakeClock()
+    monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
+    sem = routes._pad_semaphore()
+    assert sem.acquire(blocking=False) and sem.acquire(blocking=False)
+    try:
+        with on.test_client() as c:
+            rv = post_json(c, "/api/auth/phone/start", START_JSON)
+            assert rv.status_code == 429 and rv.get_json()["error"] == "try_again"
+            open_challenge(c)
+            assert post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"}).status_code == 429
+        assert clock.waits == []
+        # a Turnstile refusal needs no slot and answers as before
+        stub.start_outcome = ps.StartOutcome(False, ps.R_TURNSTILE, ps.NOT_A_PERSON)
+        with on.test_client() as c:
+            assert post_json(c, "/api/auth/phone/start", START_JSON).get_json()["error"] == "turnstile_failed"
+    finally:
+        sem.release()
+        sem.release()
+    # Slots are given back, including after a padded answer
+    stub.start_outcome = ps.StartOutcome(True, ps.R_SENT, ps.SENT_TEMPLATE.format(masked="ending 23"), public_id="cid-1")
+    with on.test_client() as c:
+        assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
+        assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
+    assert clock.waits and sem.acquire(blocking=False) and sem.acquire(blocking=False)
+    sem.release()
+    sem.release()
+
+
+def test_pad_slot_default(monkeypatch):
+    monkeypatch.delenv("AUTH_PHONE_PAD_MAX_CONCURRENT", raising=False)
+    assert routes._pad_max_concurrent() == 2
 
 
 # ---------------------------------------------------------------- stage 1: the allow-list keeps /login
