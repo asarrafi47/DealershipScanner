@@ -232,6 +232,7 @@ git_hooks_ok() {
   case "$v" in
     scripts/git-hooks) hook="$ROOT/$v" ;;
     */scripts/git-hooks) hook="$v" ;;
+    */trusted-hooks) hook="$v" ;;     # scripts/install_git_hooks.sh (hooks copied from origin/main): kept
     *) DETAIL="core.hooksPath is ${v:-unset}; the pre-push VERSION rule will not run"; return 1 ;;
   esac
   if [ ! -x "$hook/pre-push" ]; then
@@ -241,9 +242,13 @@ git_hooks_ok() {
   DETAIL="core.hooksPath=$v"
 }
 
+# The work tree's hooks, not scripts/install_git_hooks.sh: origin/main's hook may predate the secret
+# scan, and a cloud session must not lose it. The hook still runs the scanner and the release guard
+# from origin/main whenever main has them.
 git_hooks_fix() {
   git -C "$ROOT" config core.hooksPath scripts/git-hooks || return 1
   chmod +x "$ROOT/scripts/git-hooks/pre-push" 2>/dev/null || true
+  say "  git hooks: using the work tree's scripts/git-hooks; scripts/install_git_hooks.sh installs main's copies instead once main carries the secret scan (docs/RELEASING.md)"
 }
 
 origin_main_ok() {
