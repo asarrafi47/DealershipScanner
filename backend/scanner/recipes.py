@@ -1239,6 +1239,40 @@ def _url_for_page(recipe: EndpointRecipe, page_index: int) -> str:
 _TLS_FINGERPRINT_STATUSES = net_client.TLS_FINGERPRINT_STATUSES
 
 
+# Redirect hops a replay follows. Every hop passes the outbound address check.
+_REPLAY_MAX_REDIRECTS = 10
+
+
+def replay_header_name_allowed(name: str) -> bool:
+    """False for Host and the hop-by-hop header names a recipe must not set."""
+    from backend.utils.outbound_url import FORBIDDEN_REQUEST_HEADERS
+
+    return (name or "").strip().lower() not in FORBIDDEN_REQUEST_HEADERS
+
+
+def _replay_auth_headers(recipe: EndpointRecipe) -> dict[str, str]:
+    return {k: v for k, v in (recipe.auth_headers or {}).items() if replay_header_name_allowed(k)}
+
+
+class _GuardedCurl:
+    """``curl_cffi.requests`` seen through the outbound address check (``guarded_curl_request``)."""
+
+    def __init__(self, lib: Any, strip: tuple[str, ...]):
+        self._lib = lib
+        self._strip = strip
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        return self.request("GET", url, **kwargs)
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        from backend.utils import outbound_url
+
+        return outbound_url.guarded_curl_request(
+            self._lib, method, url, max_redirects=_REPLAY_MAX_REDIRECTS,
+            strip_headers_cross_host=self._strip, **kwargs,
+        )
+
+
 def _replay_proxy_kwargs() -> dict[str, Any]:
     """``{"proxies": ...}`` when SCANNER_HTTP_PROXY (or HTTPS_PROXY/HTTP_PROXY) is set, else
     nothing. Replay is the main feed path, so it routes the same way as every other scanner
@@ -1271,8 +1305,9 @@ def _replay_impersonated(
     def _failed(profile: str, exc: Exception) -> None:
         logger.debug("impersonated replay %s failed: %s", profile, str(exc)[:120])
 
+    guarded = _GuardedCurl(cffi_requests, tuple(_replay_auth_headers(recipe)))
     got = net_client.rotate_impersonation(
-        cffi_requests, req_url, method=recipe.method, via_get=recipe.method == "GET",
+        guarded, req_url, method=recipe.method, via_get=recipe.method == "GET",
         profiles=net_client.IMPERSONATE_PROFILES,
         accept=lambda r: r.status_code == 200, on_error=_failed,
         timeout=_REPLAY_TIMEOUT_S, **send_kwargs,
@@ -1309,23 +1344,27 @@ def _replay_request(
         "Accept": "application/json, text/plain, */*",
         "Origin": base_url.rstrip("/"),
         "Referer": base_url.rstrip("/") + "/",
-        **recipe.auth_headers,
+        **_replay_auth_headers(recipe),
     }
     if recipe.method != "GET":
         headers["Content-Type"] = "application/json"
     payload = json.dumps(body) if body is not None else None
 
+    # Every hop (first request and each redirect) passes the outbound address check
+    # and connects to the vetted address; recipe headers stay on the recipe's host.
+    from backend.utils import outbound_url
+
+    send_kwargs: dict[str, Any] = {"headers": headers, "timeout": _REPLAY_TIMEOUT_S, **_replay_proxy_kwargs()}
+    if recipe.method != "GET":
+        send_kwargs["data"] = payload
     try:
-        if recipe.method == "GET":
-            resp = net_client.send(
-                requests, "GET", req_url, via_get=True, headers=headers, timeout=_REPLAY_TIMEOUT_S,
-                **_replay_proxy_kwargs(),
-            )
-        else:
-            resp = net_client.send(
-                requests, recipe.method, req_url, via_get=False, headers=headers,
-                data=payload, timeout=_REPLAY_TIMEOUT_S, **_replay_proxy_kwargs(),
-            )
+        resp = outbound_url.guarded_request(
+            recipe.method, req_url, max_redirects=_REPLAY_MAX_REDIRECTS,
+            strip_headers_cross_host=tuple(_replay_auth_headers(recipe)), **send_kwargs,
+        )
+    except outbound_url.OutboundBlocked as e:
+        logger.warning("Recipe replay refused by the outbound address check (%s): %s", req_url[:80], e)
+        return 0, None
     except requests.RequestException as e:
         logger.debug("Recipe replay request failed (%s): %s", recipe.url[:80], str(e)[:150])
         return _replay_impersonated(recipe, req_url, headers, payload)

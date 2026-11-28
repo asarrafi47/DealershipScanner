@@ -37,7 +37,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import requests
 
 # bare imports like `from scraping.xxx` and `from oem.intake.xxx` require backend/ on sys.path
 _backend_dir = str(Path(__file__).resolve().parents[1])
@@ -694,6 +693,9 @@ _GALLERY_UA = (
 )
 
 
+_IMAGE_MAX_REDIRECTS = 5
+
+
 def _fetch_image_b64_optimized(
     url: str, timeout: int = 25, *, referer: str | None = None
 ) -> str | None:
@@ -709,8 +711,12 @@ def _fetch_image_b64_optimized(
     rfer = (referer or "").strip()
     if rfer.lower().startswith("http"):
         headers["Referer"] = rfer[:2000]
+    from backend.utils.outbound_url import guarded_request
+
     try:
-        resp = requests.get(safe_url, timeout=timeout, headers=headers)
+        # Every hop (and each redirect) passes the outbound address check and connects
+        # to the vetted address.
+        resp = guarded_request("GET", safe_url, timeout=timeout, headers=headers, max_redirects=_IMAGE_MAX_REDIRECTS)
         resp.raise_for_status()
         return _image_to_jpeg_b64(resp.content)
     except Exception as e:

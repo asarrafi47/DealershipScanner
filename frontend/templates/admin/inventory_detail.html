@@ -53,8 +53,9 @@
             <p class="admin-muted">Internet price is from the inventory feed / scraper unless a VDP merge note exists in stored JSON. Not legal fee disclosure.</p>
 
             <h2 class="admin-subh">Carfax / history</h2>
-            {% if car.carfax_url %}
-            <p><a href="{{ car.carfax_url }}" target="_blank" rel="noopener noreferrer">Open Carfax link</a></p>
+            {% set carfax_href = car.carfax_url | http_url %}
+            {% if carfax_href %}
+            <p><a href="{{ carfax_href }}" target="_blank" rel="noopener noreferrer">Open Carfax link</a></p>
             {% else %}
             <p class="admin-muted">No Carfax URL stored.</p>
             {% endif %}
@@ -72,8 +73,9 @@
     <div class="admin-gallery-strip">
         {% set g = car.gallery if car.gallery is iterable and car.gallery is not string else [] %}
         {% for u in g[:24] %}
-        {% if u and u is string and u.startswith('http') %}
-        <a href="{{ u }}" target="_blank" rel="noopener noreferrer" class="admin-gallery-thumb"><img src="{{ u }}" alt="" loading="lazy"></a>
+        {% set gu = u | http_url if u is string else '' %}
+        {% if gu %}
+        <a href="{{ gu }}" target="_blank" rel="noopener noreferrer" class="admin-gallery-thumb"><img src="{{ gu }}" alt="" loading="lazy"></a>
         {% endif %}
         {% endfor %}
     </div>
@@ -86,11 +88,15 @@
     </form>
 
     <h2 class="admin-subh">Review flag</h2>
+    {% if is_store_admin %}
     <form method="post" action="{{ url_for('store_admin.admin_inventory_review', car_id=car.id) }}" class="admin-inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label><input type="checkbox" name="marked_for_review" value="1" {% if car.marked_for_review %}checked{% endif %}> Mark for review</label>
         <button type="submit" class="secondary-button">Update</button>
     </form>
+    {% else %}
+    <p class="admin-muted">{% if car.marked_for_review %}Marked for review by a site administrator: hidden from the public site.{% else %}Not marked for review.{% endif %}</p>
+    {% endif %}
 
     <h2 class="admin-subh">Raw packages JSON</h2>
     {% if packages_pretty %}

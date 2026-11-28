@@ -23,6 +23,7 @@ Fetchers covered:
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import socket
 import sys
@@ -39,6 +40,7 @@ from backend.scanner import recipes as rec
 from backend.scanner.synth import http as synth_http
 from backend.scanner.vdp import prefetch as pf
 from backend.scanner.vdp import vdp_recipes as vr
+from backend.utils import outbound_url
 
 PROXY = "http://proxy.test:3128"
 URL = "https://dealer.test/inventory/"
@@ -122,6 +124,21 @@ def wire(monkeypatch):
     monkeypatch.setitem(sys.modules, "curl_cffi.requests", cffi_req)
     monkeypatch.setattr(requests, "get", lambda url, **kw: w.call("requests", "get", "GET", url, kw))
     monkeypatch.setattr(requests, "request", lambda method, url, **kw: w.call("requests", "request", method, url, kw))
+    # Recipe replay goes through the outbound address check (outbound_url.guarded_request
+    # for the plain client, guarded_curl_request for curl_cffi). The plain client is
+    # recorded at that seam; names resolve to a public address from a fixed answer.
+    monkeypatch.setattr(outbound_url, "guarded_request",
+                        lambda method, url, **kw: w.call("requests", "guarded", method, url, kw))
+    real_gai = socket.getaddrinfo
+
+    def _public_dns(host, port, *a, **kw):
+        try:
+            ipaddress.ip_address(host)
+            return real_gai(host, port, *a, **kw)
+        except ValueError:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port or 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _public_dns)
     monkeypatch.setattr(synth_http, "open_url", w.urllib_open)
     monkeypatch.setattr(synth_http, "_pace", lambda: w.events.append("pace"))
     monkeypatch.setattr(time, "sleep", lambda s: w.events.append(("sleep", s)))
@@ -440,11 +457,23 @@ def _replay_headers(method: str = "GET", auth: dict | None = None) -> dict[str, 
 JSON_BODY = json.dumps({"inventory": [{"vin": "1"}]})
 
 
+def _guard_kw(auth: dict | None = None) -> dict[str, Any]:
+    """What replay adds for the outbound address check: the hop cap and the recipe's own headers."""
+    return {"max_redirects": rec._REPLAY_MAX_REDIRECTS, "strip_headers_cross_host": tuple(auth or {})}
+
+
+def _cffi_replay(url: str, profile: str, method: str = "GET", **kw: Any) -> dict[str, Any]:
+    """A curl_cffi replay hop: sent through ``request`` with redirects followed by hand."""
+    return {"lib": "curl_cffi", "fn": "request", "method": method, "url": url,
+            "kwargs": {"allow_redirects": False, "impersonate": profile, **kw}}
+
+
 def test_replay_get_200_json(wire):
     wire.queue("requests", FakeResp(200, JSON_BODY, "application/json"))
     assert rec._replay_request(_recipe(auth={"X-Key": "k"}), None, BASE + "/") == (200, {"inventory": [{"vin": "1"}]})
-    assert wire.events == [{"lib": "requests", "fn": "get", "method": "GET", "url": API,
-                            "kwargs": {"headers": _replay_headers(auth={"X-Key": "k"}), "timeout": 20.0}}]
+    assert wire.events == [{"lib": "requests", "fn": "guarded", "method": "GET", "url": API,
+                            "kwargs": {"headers": _replay_headers(auth={"X-Key": "k"}), "timeout": 20.0,
+                                       **_guard_kw({"X-Key": "k"})}}]
 
 
 def test_replay_403_clears_via_impersonation_through_proxy(proxied):
@@ -456,7 +485,7 @@ def test_replay_403_clears_via_impersonation_through_proxy(proxied):
     p = {"http": PROXY, "https": PROXY}
     assert proxied.calls("requests")[0]["kwargs"]["proxies"] == p
     assert proxied.calls("curl_cffi") == [
-        _cffi_get(API + "?page=2", prof, headers=_replay_headers(), timeout=20.0, proxies=p)
+        _cffi_replay(API + "?page=2", prof, headers=_replay_headers(), timeout=20.0, proxies=p)
         for prof in ("chrome", "chrome124")
     ]
 
@@ -500,11 +529,9 @@ def test_replay_post_body_and_content_type(wire):
     body = {"page": 1}
     assert rec._replay_request(_recipe("POST"), body, BASE)[0] == 200
     assert wire.events == [
-        {"lib": "requests", "fn": "request", "method": "POST", "url": API,
-         "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "timeout": 20.0}},
-        {"lib": "curl_cffi", "fn": "request", "method": "POST", "url": API,
-         "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "impersonate": "chrome",
-                    "timeout": 20.0}},
+        {"lib": "requests", "fn": "guarded", "method": "POST", "url": API,
+         "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "timeout": 20.0, **_guard_kw()}},
+        _cffi_replay(API, "chrome", "POST", headers=_replay_headers("POST"), data=json.dumps(body), timeout=20.0),
     ]
 
 

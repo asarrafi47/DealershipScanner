@@ -44,6 +44,8 @@ from backend.dealer.admin.merchandising import (
     merchandising_issue_codes,
 )
 from backend.utils.csrf import ensure_csrf_token
+from backend.utils.csv_cells import spreadsheet_safe_row
+from backend.utils.roles import is_admin_role
 
 _log = logging.getLogger(__name__)
 
@@ -103,7 +105,7 @@ def _ctx():
     p = _session_profile()
     return {
         "admin_profile": p,
-        "is_store_admin": (p or {}).get("role") == "admin",
+        "is_store_admin": is_admin_role((p or {}).get("role")),
         "csrf_token": ensure_csrf_token(),
         "csp_nonce": getattr(g, "csp_nonce", "") or "",
     }
@@ -266,6 +268,11 @@ def admin_inventory_review(car_id: int):
     row = get_car_by_id(car_id, include_inactive=True)
     if not row or not invq.car_visible_to_profile(p, car_id):
         abort(404)
+    # The review flag hides a listing from the public site; only site admins set or
+    # clear it, so a dealer-scoped account cannot undo an admin's review flag.
+    if not is_admin_role(p.get("role")):
+        flash("Only a site administrator can change the review flag.", "error")
+        return redirect(url_for("store_admin.admin_inventory_detail", car_id=car_id))
     cur = 1 if (request.form.get("marked_for_review") == "1") else 0
     update_car_row_partial(car_id, {"marked_for_review": cur})
     flash("Review flag updated.", "success")
@@ -305,7 +312,7 @@ def admin_inventory_export():
     for r in rows:
         iss = ";".join(merchandising_issue_codes(r))
         w.writerow(
-            [
+            spreadsheet_safe_row([
                 r.get("id"),
                 r.get("vin"),
                 r.get("stock_number"),
@@ -325,7 +332,7 @@ def admin_inventory_export():
                 r.get("listing_active"),
                 r.get("data_quality_score"),
                 iss,
-            ]
+            ])
         )
     data = buf.getvalue()
     return Response(
