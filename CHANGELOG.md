@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.67] - 2026-11-28
+
+- test only, no runtime change: `backend/tests/test_admin_owner_and_review_flag.py` seeds cars through the shared `sqlite_inventory` fixture and gets its users store from `app_factory`, so it adds no new SQLite constructs (`test_no_new_sqlite_beyond_allowlist`).
+
 ## [1.5.66] - 2026-11-28
 
 - **Input handling updates.** No migration; sign-in redirects, recipe proposals and replays, vision image fetches and the inventory CSV export keep working.
