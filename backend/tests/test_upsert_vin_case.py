@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 
+from backend.scanner import database as sdb
 from backend.scanner.database import upsert_vehicles
 from backend.scanner.upsert.rows import dedupe_sorted_by_vin, storage_vin
 
@@ -17,23 +16,13 @@ def _row(vin: str, price: float) -> dict:
         "vin": vin,
         "dealer_id": "dealer-a",
         "dealer_name": "Dealer A",
-        "dealer_url": "https://dealer-a.example",
+        "dealer_url": "https://dealer-a.example.test",
         "title": "2022 Acura TLX",
         "year": 2022,
         "make": "Acura",
         "model": "TLX",
         "price": price,
     }
-
-
-@pytest.fixture()
-def inv_db(tmp_path, monkeypatch):
-    db_path = tmp_path / "inv.db"
-    monkeypatch.setenv("INVENTORY_DB_PATH", str(db_path))
-    from backend.db import inventory_db as inv
-
-    monkeypatch.setattr(inv, "DB_PATH", str(db_path))
-    return db_path
 
 
 def test_storage_vin_strips_and_upper_cases():
@@ -52,18 +41,33 @@ def test_dedupe_merges_case_variants_and_keeps_upper_case_rows_unchanged():
     assert rows[0] is upper, "a row already in storage form passes through as-is"
 
 
-def test_lower_case_vin_updates_the_existing_row(inv_db):
+@pytest.fixture()
+def upsert_env(pg_db, monkeypatch):
+    """Real Postgres write path; the network post-write steps stubbed."""
+    monkeypatch.setattr("backend.utils.project_env.load_project_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(sdb, "_vin_owner_table_ready", False)
+    monkeypatch.delenv("SCANNER_VIN_OWNER_GUARD_HOURS", raising=False)
+    monkeypatch.setattr(
+        "backend.enrichment.spec_structured_backfill.apply_structured_spec_backfill_for_car",
+        lambda *a, **k: {},
+    )
+    monkeypatch.setattr("backend.catalog.linker.link_cars_by_vins", lambda vins: 0)
+    return pg_db
+
+
+def _cars(env) -> list[tuple]:
+    with env.connect() as conn:
+        return conn.execute("SELECT vin, price FROM cars ORDER BY vin").fetchall()
+
+
+@pytest.mark.pg
+def test_lower_case_vin_updates_the_existing_row(upsert_env):
     upsert_vehicles([_row(VIN, 18499.0)])
     upsert_vehicles([_row(VIN.lower(), 12345.0)])
-    conn = sqlite3.connect(str(inv_db))
-    rows = conn.execute("SELECT vin, price FROM cars ORDER BY vin").fetchall()
-    conn.close()
-    assert rows == [(VIN, 12345.0)]
+    assert [(v, float(p)) for v, p in _cars(upsert_env)] == [(VIN, 12345.0)]
 
 
-def test_lower_case_vin_is_stored_upper_case(inv_db):
+@pytest.mark.pg
+def test_lower_case_vin_is_stored_upper_case(upsert_env):
     upsert_vehicles([_row(" " + VIN.lower() + " ", 20000.0)])
-    conn = sqlite3.connect(str(inv_db))
-    rows = conn.execute("SELECT vin FROM cars").fetchall()
-    conn.close()
-    assert rows == [(VIN,)]
+    assert [v for v, _p in _cars(upsert_env)] == [VIN]

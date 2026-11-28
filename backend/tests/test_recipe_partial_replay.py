@@ -9,7 +9,6 @@ the last page) behaves exactly as before.
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 
 import pytest
 
@@ -75,19 +74,30 @@ def _replay(dealer_id: str, **kw):
     return hit, out
 
 
-def _lot(n: int = TOTAL) -> sqlite3.Connection:
-    c = sqlite3.connect(":memory:", check_same_thread=False)
-    c.execute("CREATE TABLE cars (id INTEGER PRIMARY KEY, dealer_id TEXT, dealer_url TEXT, vin TEXT, "
-              "condition TEXT, listing_active INTEGER, listing_removed_at TEXT)")
-    for i in range(n):
-        c.execute("INSERT INTO cars (dealer_id, dealer_url, vin, condition, listing_active) "
-                  "VALUES ('d', 'https://d.example', ?, 'Used', 1)", (_vin(i),))
-    c.commit()
-    return c
+class _NoDb:
+    """A reconcile that must not touch the database gets this as its connection."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"reconcile used the database ({name}) on a truncated feed")
 
 
-def _active(c: sqlite3.Connection) -> int:
-    return c.execute("SELECT COUNT(*) FROM cars WHERE listing_active = 1").fetchone()[0]
+@pytest.fixture()
+def lot(pg_db, monkeypatch):
+    """TOTAL active used cars for dealer ``d`` on a real Postgres."""
+    from backend.scanner import database as sdb
+
+    monkeypatch.setattr(sdb, "_vin_owner_table_ready", False)
+    pg_db.add_cars([
+        {"vin": _vin(i), "dealer_id": "d", "dealer_url": "https://d.example", "condition": "Used",
+         "title": "2024 Honda Civic"}
+        for i in range(TOTAL)
+    ])
+    return pg_db
+
+
+def _active(env) -> int:
+    with env.connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM cars WHERE dealer_id = 'd' AND listing_active = 1").fetchone()[0]
 
 
 def _seen(records) -> set[str]:
@@ -137,42 +147,44 @@ def test_failure_on_page_one_is_not_a_partial_success(monkeypatch):
     assert hit is None and out == {}
 
 
-def test_reconcile_skips_a_truncated_feed_and_retires_nothing():
-    c = _lot()
+def test_reconcile_skips_a_truncated_feed_without_touching_the_database():
     seen = {_vin(i) for i in range(60)}
     stats = {"deduped_rows": 60, "feed_truncated": "http_429 after 3 page(s)"}
     res = ir.reconcile_dealer_inventory_after_scan("d", "https://d.example", seen, stats,
-                                                   scraped_conditions={"used"}, _conn=c)
-    assert res["ran"] is False
+                                                   scraped_conditions={"used"}, _conn=_NoDb())
+    assert res["ran"] is False and res["marked_inactive"] == 0
     assert res["skipped_reason"].startswith("truncated_feed")
-    assert _active(c) == TOTAL
+    assert stats["reconcile"]["skipped_reason"] == res["skipped_reason"]
 
 
-def test_reconcile_of_a_complete_feed_still_retires_unseen_cars():
-    c = _lot()
+@pytest.mark.pg
+def test_reconcile_of_a_complete_feed_still_retires_unseen_cars(lot):
     seen = {_vin(i) for i in range(60)}
     res = ir.reconcile_dealer_inventory_after_scan("d", "https://d.example", seen, {"deduped_rows": 60},
-                                                   scraped_conditions={"used"}, _conn=c)
+                                                   scraped_conditions={"used"})
     assert res["ran"] is True and res["marked_inactive"] == 40
-    assert _active(c) == 60
+    assert _active(lot) == 60
 
 
-def test_truncated_replay_end_to_end_keeps_the_unseen_cars_listed(monkeypatch):
-    """Real replay + real reconcile: page 4 of 5 answers 429."""
+@pytest.mark.pg
+@pytest.mark.parametrize("stop_page,expect_active", [(4, TOTAL), (None, TOTAL)])
+def test_replay_then_reconcile_end_to_end(monkeypatch, lot, stop_page, expect_active):
+    """Real replay + real reconcile: page 4 of 5 answers 429 (nothing retired), or the
+    whole lot is replayed (nothing missing, so nothing retired either)."""
     _recipe("partial-replay-d5")
-    _feed(monkeypatch, stop_page=4, stop_status=429)
+    _feed(monkeypatch, stop_page=stop_page, stop_status=429)
     hit, out = _replay("partial-replay-d5", union=True)
-    records, _n = hit
-    c = _lot()
-    stats = {"deduped_rows": 60}
+    records, n = hit
+    stats = {"deduped_rows": n}
     if out.get("truncated"):
         stats["feed_truncated"] = out["truncated"]
-    ir.reconcile_dealer_inventory_after_scan("d", "https://d.example", _seen(records), stats,
-                                             scraped_conditions={"used"}, _conn=c)
-    assert _active(c) == TOTAL
+    res = ir.reconcile_dealer_inventory_after_scan("d", "https://d.example", _seen(records), stats,
+                                                   scraped_conditions={"used"})
+    assert res["marked_inactive"] == 0
+    assert _active(lot) == expect_active
 
 
-def _patch_delta(monkeypatch, *, truncated: str | None, c: sqlite3.Connection, upserts: list):
+def _patch_delta(monkeypatch, *, truncated: str | None, upserts: list):
     rows = [_vehicle(i) for i in range(90)]
 
     async def _fetch(dealer_id, provider, base_url, dealer_name, **kw):
@@ -192,34 +204,31 @@ def _patch_delta(monkeypatch, *, truncated: str | None, c: sqlite3.Connection, u
             return len(vehicles)
 
     monkeypatch.setattr("backend.scanner.inventory_write.InventoryWriteCoordinator", _FakeCoordinator)
-    real = ir.reconcile_dealer_inventory_after_scan
-    monkeypatch.setattr(
-        "backend.scanner.inventory_reconcile.reconcile_dealer_inventory_after_scan",
-        lambda *a, **k: real(*a, **k, _conn=c),
-    )
 
 
 def _delta_dealer() -> dict:
     return {"dealer_id": "d", "url": "https://d.example", "name": "D", "provider": "dealer_dot_com"}
 
 
-def test_delta_scan_upserts_a_truncated_replay_but_retires_nothing(monkeypatch):
-    c, upserts = _lot(), []
-    _patch_delta(monkeypatch, truncated="http_429 after 4 page(s)", c=c, upserts=upserts)
+@pytest.mark.pg
+def test_delta_scan_upserts_a_truncated_replay_but_retires_nothing(monkeypatch, lot):
+    upserts: list = []
+    _patch_delta(monkeypatch, truncated="http_429 after 4 page(s)", upserts=upserts)
     out = asyncio.run(ds.delta_scan_dealer(_delta_dealer()))
     assert out["upserted"] == 90 and len(upserts[0]) == 90
     assert out["feed_truncated"] == "http_429 after 4 page(s)"
     assert out["reconcile"]["skipped_reason"].startswith("truncated_feed")
-    assert _active(c) == TOTAL
+    assert _active(lot) == TOTAL
 
 
-def test_delta_scan_complete_replay_reconciles_as_before(monkeypatch):
-    c, upserts = _lot(), []
-    _patch_delta(monkeypatch, truncated=None, c=c, upserts=upserts)
+@pytest.mark.pg
+def test_delta_scan_complete_replay_reconciles_as_before(monkeypatch, lot):
+    upserts: list = []
+    _patch_delta(monkeypatch, truncated=None, upserts=upserts)
     out = asyncio.run(ds.delta_scan_dealer(_delta_dealer()))
     assert "feed_truncated" not in out
     assert out["reconcile"]["marked_inactive"] == 10
-    assert _active(c) == 90
+    assert _active(lot) == 90
 
 
 def test_full_scan_feed_step_carries_the_truncation_to_the_result(monkeypatch):
