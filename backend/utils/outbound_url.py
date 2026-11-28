@@ -258,14 +258,12 @@ def validate_dev_scanner_url(url: str) -> str | None:
 # the host resolved ONCE with getaddrinfo and refused when any answer is non-global
 # (``ip_is_non_global``). The connection then goes to that vetted address (the
 # pool is keyed by the IP; the Host header, TLS SNI and certificate check keep the
-# original name), so a second DNS answer cannot move it elsewhere.
+# original name), and the name is resolved once per hop.
 #
 # Proxies: when a proxy applies to a hop (explicit ``proxies=`` or the
-# environment, as ``requests`` already honours), the proxy resolves the name and
-# opens the connection, so the address cannot be pinned from here. The hop is
-# still vetted from this host's resolver before it is sent; the scanner's egress
-# proxies sit outside the private network, so they cannot reach its private
-# addresses anyway. This keeps the scanner's existing proxy routing unchanged.
+# environment, as ``requests`` already honours), the hop is vetted from this
+# host's resolver before it is sent and the proxy opens the connection. The
+# scanner's existing proxy routing is unchanged.
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 # Header names data-supplied request headers (recipe auth_headers) may not set: Host

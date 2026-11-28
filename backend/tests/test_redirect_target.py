@@ -1,7 +1,7 @@
 """Redirect target validation for post-login ``next=`` values (/dev/login, /dev/manifest/login).
 
-The checked string must be the returned string: control characters, whitespace and
-backslashes are refused outright, and the value must parse with an empty scheme and netloc.
+Refuse control characters, whitespace and backslashes; the redirect target must be a
+same-site path under the given prefix, and the checked string is the returned string.
 """
 
 from __future__ import annotations
@@ -13,11 +13,11 @@ from backend.utils.redirect_target import safe_local_redirect_path
 CSRF = "c" * 32
 OP_PASSWORD = "operator-long-password-1"
 
-# A control character or whitespace between the slashes: urlparse drops it, a browser drops it.
-_ODD_PREFIXES = ["\t", "\n", "\r", "\x00", "\x1f", "\x7f", " ", "\x0b", "\x0c"]
+# Control and whitespace characters: refused anywhere in a redirect target.
+_REFUSED_CHARS = ["\t", "\n", "\r", "\x00", "\x1f", "\x7f", " ", "\x0b", "\x0c"]
 
 
-@pytest.mark.parametrize("ch", _ODD_PREFIXES)
+@pytest.mark.parametrize("ch", _REFUSED_CHARS)
 def test_control_or_space_between_slashes_is_refused(ch):
     assert safe_local_redirect_path("/" + ch + "/other.example.org/dev/x", prefix="/dev") is None
     assert safe_local_redirect_path("/dev/" + ch + "x", prefix="/dev") is None

@@ -153,9 +153,9 @@ def test_public_200_connects_to_vetted_ip_with_original_host_header(server, dns,
     assert dns.calls == ["feed.example.org"]
 
 
-def test_second_dns_answer_cannot_move_the_connection(server, dns, allow_loopback, no_env_proxy):
-    # The first answer is vetted; any later lookup would say 10.0.0.5. The request must
-    # still land on the vetted address, and the name is resolved only once per hop.
+def test_connection_uses_the_vetted_answer_and_resolves_once(server, dns, allow_loopback, no_env_proxy):
+    # The first answer (127.0.0.1) is vetted and the connection goes to it; the name is
+    # resolved once per hop, so the table's second answer (10.0.0.5) is never used.
     dns.table["feed.example.org"] = ["127.0.0.1", "10.0.0.5"]
     _Handler.routes["/a"] = (200, {}, b"fine")
     r = ou.guarded_request("GET", _url(server, "feed.example.org", "/a"), timeout=5)

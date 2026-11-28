@@ -1,10 +1,9 @@
 """Redirect target validation for post-login ``next=`` values.
 
 One shared check for every place that redirects to a caller-supplied path. The value
-that is checked is the value that is returned: it must be a same-origin absolute path
-(no scheme, no netloc), carry no ASCII control character, whitespace or backslash
-(browsers and ``urlparse`` drop or rewrite those, so the parsed form could differ from
-the raw string), and its normalised path must sit under the given prefix.
+that is checked is the value that is returned. The rule: refuse control characters,
+whitespace and backslashes; the redirect target must be a same-site path (no scheme,
+no netloc) whose normalised path sits under the given prefix.
 """
 
 from __future__ import annotations
