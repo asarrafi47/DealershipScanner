@@ -38,12 +38,28 @@ fi
 # Converge the schema before serving: the versioned chain in migrations/ is the
 # authoritative schema source; runtime CREATE TABLE passes only re-assert it.
 # Idempotent (checksummed schema_migrations tracking). Opt out: MIGRATE_ON_BOOT=0.
-# Exit 3 means a pending file could not be applied (it was rolled back, or a lock it
-# needed was not had in time):
-# the code in this image expects a schema the database does not have, so the boot
-# stops here instead of serving with every dependent write failing. Any other failure
-# (no Postgres configured, database unreachable, a plan refused before any write)
-# keeps the previous behaviour: a warning, then boot on the existing schema.
+# migrate exits 3 (--exit-code-on-apply-failure 3) only after its plan passed and it
+# started writing, in exactly these cases:
+#   * schema_migrations did not exist and creating it failed (the migration advisory
+#     lock was not had within --lock-wait, or the CREATE itself failed);
+#   * run_one raised for a pending file (applied or recorded), the file's transaction
+#     rolled back: the migration lock was not had within --lock-wait; the file's SQL
+#     failed, including its lock_timeout (--lock-timeout) expiring; a concurrent
+#     migrate recorded the same version with a different checksum; a record-only file
+#     found the objects it requires missing; the bookkeeping INSERT or the connection
+#     failed.
+# Files earlier in the same run stay applied (each commits on its own); the failing
+# file and every later one are not. The code in this image then expects a schema the
+# database does not have, so the boot stops here (exit 1) instead of serving with
+# every dependent write failing. The web service's healthcheckPath is /health
+# (deploy/railway/service_settings.json): a deployment that never serves never passes
+# it, so Railway keeps the previous deployment serving.
+# Every other non-zero exit keeps the previous behaviour, a warning and then a boot on
+# the existing schema: no Postgres DSN, connect failure, missing migrations directory
+# or bad arguments, an --apply refused on a frozen database, a blocked plan (an
+# applied file's checksum drifted, or a pending file is numbered below the highest
+# applied version), a file the planner refused (REFUSE), or an error while reading or
+# planning (nothing was written in any of these).
 if [ "${MIGRATE_ON_BOOT:-1}" != "0" ]; then
   migrate_rc=0
   python3 -m backend.scripts.migrate --apply --exit-code-on-apply-failure 3 || migrate_rc=$?
