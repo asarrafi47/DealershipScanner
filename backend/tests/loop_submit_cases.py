@@ -100,3 +100,36 @@ def case_cloud_file_count_cap(monkeypatch, store):
     # the cap is per root, and an update of an existing file is not a new file
     assert submit(app, "findings/a.md", "a2").status_code == 200
     assert submit(app, "workspace/dealer_logs/abc-com/summary.md", "s").status_code == 200
+
+
+def case_processed_requests_leave_the_cloud_quota(monkeypatch, store):
+    app = make_client(monkeypatch, store)
+    store.cloud_max_files = 2
+    for i in (1, 2):
+        assert submit(app, f"requests/rq-20261121T11000{i}Z-01.json", request_body("abc-com")).status_code == 200
+    assert submit(app, "requests/rq-20261121T110003Z-01.json", request_body("abc-com")).status_code == 507
+    # Railway answers the first request: it no longer counts
+    store.put("requests/rq-20261121T110001Z-01.status.json", b'{"state":"done"}', "railway")
+    assert submit(app, "requests/rq-20261121T110003Z-01.json", request_body("abc-com")).status_code == 200
+    # never-overwrite still holds for the processed one
+    assert submit(app, "requests/rq-20261121T110001Z-01.json", request_body("xyz-com")).status_code == 409
+
+
+def case_cloud_files_past_the_window_leave_the_quota(monkeypatch, store, age):
+    app = make_client(monkeypatch, store)
+    store.cloud_max_total = 2000
+    assert submit(app, "findings/a.md", "a" * 1500).status_code == 200
+    assert submit(app, "findings/b.md", "b" * 1000).status_code == 507
+    age("findings/a.md", 31)
+    assert submit(app, "findings/b.md", "b" * 1000).status_code == 200
+
+
+def case_cloud_edit_of_a_railway_note_counts_only_inside_the_window(monkeypatch, store, age):
+    app = make_client(monkeypatch, store)
+    store.cloud_max_total = 2000
+    path = "workspace/dealer_logs/abc-com/summary.md"
+    store.put(path, b"r" * 100, "railway")
+    assert submit(app, path, "c" * 1500).status_code == 200  # now a cloud file
+    assert submit(app, "findings/b.md", "b" * 1000).status_code == 507
+    age(path, 31)
+    assert submit(app, "findings/b.md", "b" * 1000).status_code == 200

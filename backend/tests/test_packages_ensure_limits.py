@@ -138,3 +138,26 @@ def test_default_launch_rates_are_generous(monkeypatch):
     monkeypatch.delenv("CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_IP", raising=False)
     assert pe._PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_USER == 30
     assert pe._PACKAGES_ENSURE_DEFAULT_LAUNCHES_PER_MIN_IP == 60
+
+
+def test_a_busy_answer_asks_the_client_to_retry_later(monkeypatch, ensure_post):
+    monkeypatch.setenv("CAR_PACKAGES_ENSURE_LAUNCHES_PER_MIN_USER", "1")
+    monkeypatch.setenv("CAR_PACKAGES_ENSURE_BUDGET_SECONDS", "0.01")
+    monkeypatch.setattr(cars_pages, "_packages_ensure_panel_snapshot",
+                        lambda car_id, car=None: {"show_window_sticker_ui": True, "window_sticker_source_known": True})
+    assert ensure_post(700).get_json()["window_sticker_ensure_outcome"] == "timeout"
+    body = ensure_post(701).get_json()
+    assert body["window_sticker_ensure_outcome"] == "busy"
+    assert body["window_sticker_should_retry"] is True
+    assert body["window_sticker_retry_after_seconds"] >= 10
+
+
+def test_the_page_script_retries_a_busy_answer_a_few_times():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[2] / "frontend" / "static" / "car_packages.js").read_text(encoding="utf-8")
+    assert "STICKER_BUSY_MAX_RETRIES = 3" in src
+    assert 'data.window_sticker_ensure_outcome === "busy"' in src
+    assert "busyTries < STICKER_BUSY_MAX_RETRIES" in src
+    assert "trying again shortly" in src
+    assert "Math.min(30000" in src  # the wait is capped

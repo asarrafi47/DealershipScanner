@@ -974,7 +974,7 @@ def api_saved_searches_create():
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True)
     if body is not None and not isinstance(body, dict):
-        return jsonify({"ok": False, "error": "invalid_body"}), 400
+        return jsonify({"ok": False, "error": "json_object"}), 400
     filters = _clean_saved_search_filters((body or {}).get("filters"))
     if filters is None:
         return jsonify({"ok": False, "error": "filters_required"}), 400

@@ -89,21 +89,26 @@ class StubService:
         return [kw for n, kw in self.calls if n == name][-1]
 
     def start(self, raw_phone, *, consent, turnstile_token, ip, device_hash, session_nonce=None, purpose="login", user_id=None,
-              device_tags=()):
+              device_tags=(), admit=None):
         self._note("start", raw=raw_phone, consent=consent, token=turnstile_token, ip=ip, device=device_hash,
                    nonce=session_nonce, purpose=purpose, tags=device_tags)
         if consent is not True:
             return ps.StartOutcome(False, ps.R_CONSENT, ps.CONSENT_REQUIRED)
         out = self.start_outcome
+        # Like the service: refusals decided at or before Turnstile come back before ``admit``.
+        if out.reason not in (ps.R_TURNSTILE, ps.R_INVALID) and admit is not None and not admit():
+            return ps.StartOutcome(False, ps.R_SERVER_BUSY, ps.TRY_AGAIN)
         return dataclasses.replace(out, session_nonce=session_nonce) if out.ok else out
 
-    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash, device_tags=()):
+    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash, device_tags=(), admit=None):
         self._note("resend", cid=public_id, nonce=session_nonce, token=turnstile_token, ip=ip, device=device_hash,
                    tags=device_tags)
         out = self.resend_outcome
+        if out.reason not in (ps.R_TURNSTILE, ps.R_NO_CHALLENGE, ps.R_TOO_SOON) and admit is not None and not admit():
+            return ps.StartOutcome(False, ps.R_SERVER_BUSY, ps.TRY_AGAIN)
         return dataclasses.replace(out, public_id=public_id, session_nonce=session_nonce) if out.ok else out
 
-    def check(self, public_id, session_nonce, code, *, device_hash, ip=None):
+    def check(self, public_id, session_nonce, code, *, device_hash, ip=None, device_tags=()):
         self._note("check", cid=public_id, nonce=session_nonce, code=code, device=device_hash, ip=ip)
         return self.check_outcome
 
@@ -1687,32 +1692,36 @@ def test_a_too_soon_resend_answers_without_the_floor(on, stub, monkeypatch):
 
 
 def test_padded_answers_are_bounded_and_the_overflow_is_turned_away_unseen(on, stub, monkeypatch):
-    # Every slot is taken by other padded answers: this start does no work and gets the generic
+    # Every slot is taken by other padded answers: once Turnstile passes, this start gets the generic
     # "try again" answer, the same for any number, without waiting.
     monkeypatch.setenv("AUTH_PHONE_PAD_MAX_CONCURRENT", "2")
     clock = _FakeClock()
     monkeypatch.setattr(routes, "_monotonic", clock.monotonic)
     monkeypatch.setattr(routes, "_pad_sleep", clock.sleep)
-    held = [routes._take_floor(), routes._take_floor()]
-    assert all(f is not None for f in held)
+    sem = routes._pad_semaphore()
+    assert sem.acquire(blocking=False) and sem.acquire(blocking=False)
     try:
         with on.test_client() as c:
             rv = post_json(c, "/api/auth/phone/start", START_JSON)
             assert rv.status_code == 429 and rv.get_json()["error"] == "try_again"
             open_challenge(c)
             assert post_json(c, "/api/auth/phone/resend", {"turnstile_token": "pass"}).status_code == 429
-        assert "start" not in stub.names() and "resend" not in stub.names()
         assert clock.waits == []
+        # a Turnstile refusal needs no slot and answers as before
+        stub.start_outcome = ps.StartOutcome(False, ps.R_TURNSTILE, ps.NOT_A_PERSON)
+        with on.test_client() as c:
+            assert post_json(c, "/api/auth/phone/start", START_JSON).get_json()["error"] == "turnstile_failed"
     finally:
-        for f in held:
-            f.skip()
-            f.finish()
+        sem.release()
+        sem.release()
     # Slots are given back, including after a padded answer
+    stub.start_outcome = ps.StartOutcome(True, ps.R_SENT, ps.SENT_TEMPLATE.format(masked="ending 23"), public_id="cid-1")
     with on.test_client() as c:
         assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
         assert post_json(c, "/api/auth/phone/start", START_JSON).status_code == 200
-    assert routes._pad_semaphore().acquire(blocking=False)
-    routes._pad_semaphore().release()
+    assert clock.waits and sem.acquire(blocking=False) and sem.acquire(blocking=False)
+    sem.release()
+    sem.release()
 
 
 def test_pad_slot_default(monkeypatch):

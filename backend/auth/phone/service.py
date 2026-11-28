@@ -86,6 +86,8 @@ R_EXPIRED = "expired"
 R_TOO_MANY = "too_many"
 R_RETRY = "retry"
 R_CANCELLED = "cancelled"
+# The caller's ``admit`` hook said no (the web tier's bounded answer-floor slots are all taken).
+R_SERVER_BUSY = "server_busy"
 
 LOOKUP_CACHE_TTL_S = 30 * 24 * 3600
 RESERVING_STALE_S = 60
@@ -259,12 +261,14 @@ class AuthPhoneService:
         browser = "b:" + hashlib.sha256((phone_hash + "|" + who).encode("utf-8")).hexdigest()
         return browser, phone_hash
 
-    def _locked(self, phone_hash: str, device_hash: str | None, session_nonce: str, now: datetime) -> bool:
+    def _locked(self, phone_hash: str, device_hash: str | None, session_nonce: str, now: datetime,
+                recognized: bool = False) -> bool:
+        """The per-browser wrong-code lock, and (except for a recognised device of this number,
+        ``known_device``) the phone-wide one."""
         browser, phone_wide = self._wrong_keys(phone_hash, device_hash, session_nonce)
-        return (
-            self.repo.wrong_try_state(browser, now=now).locked
-            or self.repo.wrong_try_state(phone_wide, now=now).locked
-        )
+        if self.repo.wrong_try_state(browser, now=now).locked:
+            return True
+        return not recognized and self.repo.wrong_try_state(phone_wide, now=now).locked
 
     def _breaker_open(self, now: datetime) -> bool:
         recent = self.repo.recent_vendor_outcomes(limit=lim.BREAKER_RUN)
@@ -333,9 +337,12 @@ class AuthPhoneService:
         purpose: str = "login",
         user_id: int | None = None,
         device_tags: tuple[str, ...] = (),
+        admit: Callable[[], bool] | None = None,
     ) -> StartOutcome:
         """Send a code (or refuse). Every refusal after the number is known is a send row.
-        ``device_tags``: the tags of the browser's recognised-device cookie (``known_device``)."""
+        ``device_tags``: the tags of the browser's recognised-device cookie (``known_device``).
+        ``admit``: called once Turnstile has passed, before any account lookup; False refuses with
+        the generic "try again" (the same for every number)."""
         started = _time.monotonic()
         if not self.config.enabled:
             return StartOutcome(False, R_DISABLED, UNAVAILABLE)
@@ -365,6 +372,8 @@ class AuthPhoneService:
             self._record_refusal(row, "blocked_turnstile", now)
             _event("blocked_turnstile", purpose=purpose, h=_h6(phone_hash))
             return StartOutcome(False, R_TURNSTILE, NOT_A_PERSON)
+        if admit is not None and not admit():
+            return StartOutcome(False, R_SERVER_BUSY, TRY_AGAIN)
         if refusal == R_COUNTRY:
             self._record_refusal(row, "blocked_country", now)
             _event("blocked_country", purpose=purpose, h=_h6(phone_hash))
@@ -383,7 +392,8 @@ class AuthPhoneService:
             # Card R2: the same reply as a cap for every caller, no send row, nothing counted.
             _event("blocked_burst", purpose=purpose, step="start", h=_h6(phone_hash))
             return self._busy(purpose)
-        if self._locked(phone_hash, device_hash, nonce, now):
+        recognized = known_device.matches(device_tags, phone_hash, device_hash)
+        if self._locked(phone_hash, device_hash, nonce, now, recognized):
             self._record_refusal(row, "blocked_limit", now)
             _event("blocked_limit", purpose=purpose, why="wrong_code_lock", h=_h6(phone_hash))
             return StartOutcome(False, R_LIMIT, COULD_NOT_SEND)
@@ -410,7 +420,7 @@ class AuthPhoneService:
             pool=row["pool"],
             cost_cents=Decimal(text_cents + lookup_cents),
             user_id=user_id,
-            recognized=known_device.matches(device_tags, phone_hash, device_hash),
+            recognized=recognized,
         )
         send_id, verdict = self._reserve(row, ask, limits, now)
         if verdict == lim.BLOCKED_LIMIT:
@@ -505,8 +515,10 @@ class AuthPhoneService:
         ip: str | None,
         device_hash: str | None,
         device_tags: tuple[str, ...] = (),
+        admit: Callable[[], bool] | None = None,
     ) -> StartOutcome:
-        """Another text for an open challenge: 60 seconds after the last one, all limits apply."""
+        """Another text for an open challenge: 60 seconds after the last one, all limits apply.
+        ``device_tags`` and ``admit``: as for :meth:`start`."""
         if not self.config.enabled:
             return StartOutcome(False, R_DISABLED, UNAVAILABLE)
         now = self._now()
@@ -537,13 +549,16 @@ class AuthPhoneService:
             self._record_refusal(row, "blocked_turnstile", now)
             _event("blocked_turnstile", purpose=ch.purpose, h=_h6(ch.phone_hash))
             return StartOutcome(False, R_TURNSTILE, NOT_A_PERSON)
+        if admit is not None and not admit():
+            return StartOutcome(False, R_SERVER_BUSY, TRY_AGAIN)
         if self._sends_paused():
             self._record_refusal(row, "blocked_cap", now)
             return StartOutcome(False, R_UNAVAILABLE, UNAVAILABLE)
         if not burst.start_allowed(phone_hash=ch.phone_hash, device_hash=device_hash, group_hash=row["ip_prefix_hash"]):
             _event("blocked_burst", purpose=ch.purpose, step="resend", h=_h6(ch.phone_hash))
             return self._busy(ch.purpose)
-        if self._locked(ch.phone_hash, device_hash, session_nonce, now):
+        recognized = known_device.matches(device_tags, ch.phone_hash, device_hash)
+        if self._locked(ch.phone_hash, device_hash, session_nonce, now, recognized):
             self._record_refusal(row, "blocked_limit", now)
             _event("blocked_limit", purpose=ch.purpose, why="wrong_code_lock", h=_h6(ch.phone_hash))
             return StartOutcome(False, R_LIMIT, COULD_NOT_SEND)
@@ -562,7 +577,7 @@ class AuthPhoneService:
         ask = lim.SendAsk(
             phone_hash=ch.phone_hash, ip_hash=row["ip_hash"], ip_prefix_hash=row["ip_prefix_hash"],
             device_hash=device_hash, pool=pool, cost_cents=Decimal(text_cents), user_id=ch.user_id,
-            recognized=known_device.matches(device_tags, ch.phone_hash, device_hash),
+            recognized=recognized,
         )
         send_id, verdict = self._reserve(row, ask, limits, now)
         if verdict == lim.BLOCKED_LIMIT:
@@ -594,6 +609,7 @@ class AuthPhoneService:
         *,
         device_hash: str | None,
         ip: str | None = None,
+        device_tags: tuple[str, ...] = (),
     ) -> CheckOutcome:
         """Check a code: the attempt is reserved before the vendor call; approved closes the
         challenge exactly once. A code typed in another browser fails (the nonce does not match).
@@ -610,7 +626,8 @@ class AuthPhoneService:
             _event("check_expired", purpose=ch.purpose)
             return CheckOutcome(False, R_EXPIRED, START_AGAIN)
         browser_key, phone_key = self._wrong_keys(ch.phone_hash, device_hash, session_nonce)
-        if self._locked(ch.phone_hash, device_hash, session_nonce, now):
+        if self._locked(ch.phone_hash, device_hash, session_nonce, now,
+                        known_device.matches(device_tags, ch.phone_hash, device_hash)):
             _event("check_locked", purpose=ch.purpose, h=_h6(ch.phone_hash))
             return CheckOutcome(False, R_LOCKED, CODE_LOCKED)
         clean = "".join(ch_ for ch_ in (code or "") if ch_.isascii() and ch_.isdigit())

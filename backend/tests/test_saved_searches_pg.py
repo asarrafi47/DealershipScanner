@@ -69,3 +69,15 @@ def test_cap_refuses_once_full_and_frees_up_after_delete(pg_db, monkeypatch):
     repo.create_saved_search(1006, {"n": 1})  # the cap is per user
     assert repo.delete_saved_search(6, ids[0])
     repo.create_saved_search(6, {"n": 100})
+
+
+def test_an_account_above_a_lowered_cap_still_lists_every_search(pg_db, monkeypatch):
+    from backend.db.repositories import saved_searches_repo as repo
+
+    monkeypatch.setenv("SAVED_SEARCHES_MAX_PER_USER", "4")
+    for i in range(4):
+        repo.create_saved_search(8, {"n": i})
+    monkeypatch.setenv("SAVED_SEARCHES_MAX_PER_USER", "2")
+    assert len(repo.list_saved_searches(8)) == 4
+    with pytest.raises(repo.SavedSearchLimitReached):
+        repo.create_saved_search(8, {"n": 9})

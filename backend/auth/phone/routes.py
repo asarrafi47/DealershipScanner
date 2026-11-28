@@ -76,7 +76,7 @@ _SIGN_IN_TRIES = 6
 _SIGN_IN_PAUSE_S = 0.5
 _sleep = time.sleep  # tests replace it so the retry path does not wait
 
-# Review R7: start and resend answers that reach the account lookup are padded to this floor, so their
+# Start and resend answers that reach the account lookup are padded to this floor, so their
 # timing does not tell a number with an account (no line-type lookup) from one without. Above the slowest
 # normal path (Turnstile, then Lookup, then the Verify start); a Turnstile or vendor timeout may still run
 # past it. Answers decided before that point (address limit, consent, Turnstile, an unparsable or refused
@@ -86,8 +86,9 @@ _monotonic = time.monotonic  # tests replace both so the floor costs no real tim
 _pad_sleep = time.sleep
 
 # Padded answers hold a server thread for the floor, so only this many may wait at once per process
-# (``AUTH_PHONE_PAD_MAX_CONCURRENT``, default 2). Past it a start or resend is turned away before any
-# work with the same "try again" answer the address limit gives, whatever the number.
+# (``AUTH_PHONE_PAD_MAX_CONCURRENT``, default 2). A slot is taken once Turnstile has passed, before any
+# account lookup (the service calls ``_Floor.admit``); without one the answer is the same "try again" the
+# address limit gives, whatever the number, without the wait.
 _PAD_DEFAULT_MAX_CONCURRENT = 2
 _pad_lock = threading.Lock()
 _pad_state = {"size": 0, "sem": None}
@@ -112,31 +113,37 @@ def _pad_semaphore() -> threading.BoundedSemaphore:
 
 
 class _Floor:
-    """One padded answer: holds a slot, and on ``finish`` waits out the floor unless ``skip`` was called."""
+    """One answer's timing floor. The clock starts when the request starts; ``admit`` takes a slot, and
+    ``finish`` waits out the floor only for an admitted answer that was not ``skip``-ped."""
 
-    def __init__(self, sem: threading.BoundedSemaphore) -> None:
-        self._sem = sem
+    def __init__(self) -> None:
         self._started = _monotonic()
+        self._sem: threading.BoundedSemaphore | None = None
         self._skip = False
+
+    def admit(self) -> bool:
+        if self._sem is not None:
+            return True
+        sem = _pad_semaphore()
+        if not sem.acquire(blocking=False):
+            return False
+        self._sem = sem
+        return True
 
     def skip(self) -> None:
         self._skip = True
 
     def finish(self) -> None:
+        sem, self._sem = self._sem, None
+        if sem is None:
+            return
         try:
             if not self._skip:
                 left = START_MIN_SECONDS - (_monotonic() - self._started)
                 if left > 0:
                     _pad_sleep(left)
         finally:
-            self._sem.release()
-
-
-def _take_floor() -> _Floor | None:
-    sem = _pad_semaphore()
-    if not sem.acquire(blocking=False):
-        return None
-    return _Floor(sem)
+            sem.release()
 
 
 # Reasons after which the open challenge is over (the person must ask for a new code).
@@ -266,7 +273,7 @@ def _known_device_cookie_after(response):
         response.set_cookie(
             known_device.COOKIE_NAME,
             value,
-            max_age=known_device.COOKIE_MAX_AGE_SECONDS,
+            max_age=known_device.cookie_max_age_seconds(),
             httponly=True,
             samesite="Lax",
             secure=session_cookie_secure_default(),
@@ -343,9 +350,7 @@ class _Result:
 def _do_start(phone: str, consent_ok: bool, token: str) -> _Result:
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN, phone_page=True)
-    floor = _take_floor()
-    if floor is None:
-        return _Result(False, ps.TRY_AGAIN, phone_page=True)
+    floor = _Floor()
     try:
         return _start_inner(phone, consent_ok, token, floor)
     finally:
@@ -364,6 +369,7 @@ def _start_inner(phone: str, consent_ok: bool, token: str, floor: _Floor) -> _Re
             session_nonce=nonce,
             purpose="login",
             device_tags=_known_device_tags(),
+            admit=floor.admit,
         )
     )
     # No challenge exists after a refused start, so every failure shows the number page again.
@@ -383,9 +389,7 @@ def _do_resend(token: str) -> _Result:
         return _Result(False, ps.START_AGAIN, phone_page=True, drop=True)
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN)
-    floor = _take_floor()
-    if floor is None:
-        return _Result(False, ps.TRY_AGAIN)
+    floor = _Floor()
     try:
         return _resend_inner(cid, nonce, token, floor)
     finally:
@@ -396,7 +400,7 @@ def _resend_inner(cid: str, nonce: str | None, token: str, floor: _Floor) -> _Re
     out, err = _guard(
         lambda: get_service().resend(
             cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash(),
-            device_tags=_known_device_tags(),
+            device_tags=_known_device_tags(), admit=floor.admit,
         )
     )
     if err:
@@ -419,7 +423,8 @@ def _do_verify(code: str) -> _Result:
         return _Result(False, ps.TRY_AGAIN)
     approved, err = _guard(
         lambda: get_service().check(
-            cid, nonce, code[:32], device_hash=_device_hash(), ip=phone_client_ip(request)
+            cid, nonce, code[:32], device_hash=_device_hash(), ip=phone_client_ip(request),
+            device_tags=_known_device_tags(),
         )
     )
     if err:

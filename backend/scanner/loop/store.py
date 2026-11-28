@@ -11,7 +11,9 @@ Rules enforced here, not in the callers:
   * ``MAX_FILE_BYTES`` per file by root, ``MAX_TOTAL_BYTES`` for the whole table (a put that would pass it is refused).
   * ``writer`` is ``railway`` or ``cloud``; ``cloud`` writes go through ``submit_check`` first and then ``submit``,
     which applies the cloud quota (``LOOP_CLOUD_MAX_TOTAL_BYTES``, default 32 MiB, and
-    ``LOOP_CLOUD_MAX_FILES_PER_ROOT``, default 2000) so Railway's own writes keep their headroom, and which decides
+    ``LOOP_CLOUD_MAX_FILES_PER_ROOT``, default 2000, counting cloud files written in the last
+    ``LOOP_CLOUD_QUOTA_WINDOW_DAYS``, default 30, except processed requests) so Railway's own writes keep their
+    headroom, and which decides
     "new file only" and the unprocessed-request limit in the same lock or transaction as the write.
 """
 
@@ -23,6 +25,8 @@ import os
 import re
 import tarfile
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 
 from backend.scanner.loop import requests as req
@@ -41,6 +45,9 @@ SESSION_LOG_FILES = ("summary.md", "location.md")
 WRITE_ONCE_ROOTS = ("requests/", "proposals/")
 DEFAULT_CLOUD_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 DEFAULT_CLOUD_MAX_FILES_PER_ROOT = 2000
+# Only cloud files written within this many days count against the cloud quota
+# (``LOOP_CLOUD_QUOTA_WINDOW_DAYS``), and processed requests (a ``.status.json`` beside them) never do.
+DEFAULT_CLOUD_QUOTA_WINDOW_DAYS = 30
 ERR_EXISTS = "exists"
 ERR_TOO_MANY_REQUESTS = "too many unprocessed requests"
 ERR_FULL = "store is full"
@@ -140,6 +147,16 @@ def cloud_max_files_per_root() -> int:
     return _env_int("LOOP_CLOUD_MAX_FILES_PER_ROOT", DEFAULT_CLOUD_MAX_FILES_PER_ROOT)
 
 
+def cloud_quota_window_days() -> int:
+    return _env_int("LOOP_CLOUD_QUOTA_WINDOW_DAYS", DEFAULT_CLOUD_QUOTA_WINDOW_DAYS)
+
+
+def is_processed_request(path: str, has) -> bool:
+    """A ``requests/<name>.json`` that Railway has answered (a ``.status.json`` beside it)."""
+    return (path.startswith("requests/") and path.endswith(".json") and not path.endswith(".status.json")
+            and has(path[:-5] + ".status.json"))
+
+
 def root_of(path: str) -> str:
     for root in ROOTS:
         if path.startswith(root):
@@ -153,13 +170,15 @@ def is_pending_request(path: str, has) -> bool:
             and not has(path[:-5] + ".status.json"))
 
 
-def _check_quota(*, total, cloud_total, cloud_root_files, old_size, old_is_cloud, new_size, writer, is_new,
+def _check_quota(*, total, cloud_total, cloud_root_files, old_size, old_counted, new_size, writer, is_new,
                  max_total, cloud_max_total, cloud_max_files) -> None:
+    """``cloud_total`` / ``cloud_root_files``: the cloud files that count (written within the window, not a
+    processed request); ``old_counted``: the file being replaced is one of them."""
     if total - old_size + new_size > max_total:
         raise StoreError(ERR_FULL)
     if writer != "cloud":
         return
-    if cloud_total - (old_size if old_is_cloud else 0) + new_size > cloud_max_total:
+    if cloud_total - (old_size if old_counted else 0) + new_size > cloud_max_total:
         raise StoreError(ERR_CLOUD_FULL)
     if is_new and cloud_root_files >= cloud_max_files:
         raise StoreError(ERR_CLOUD_FULL)
@@ -169,12 +188,19 @@ class MemStore:
     """In-memory store with the same rules as ``PgStore``."""
 
     def __init__(self, max_total: int = MAX_TOTAL_BYTES, cloud_max_total: int | None = None,
-                 cloud_max_files: int | None = None):
+                 cloud_max_files: int | None = None, clock=time.time):
         self.files: dict = {}
+        self.written_at: dict = {}  # path -> epoch seconds of the last write
         self.max_total = max_total
         self.cloud_max_total = cloud_max_total
         self.cloud_max_files = cloud_max_files
+        self.clock = clock
         self._lock = threading.RLock()
+
+    def _counts_for_cloud_quota(self, path: str, cutoff: float) -> bool:
+        row = self.files.get(path)
+        return (row is not None and row[1] == "cloud" and self.written_at.get(path, 0.0) >= cutoff
+                and not is_processed_request(path, self.files.__contains__))
 
     def _cloud_limits(self) -> tuple[int, int]:
         return (self.cloud_max_total if self.cloud_max_total is not None else cloud_max_total_bytes(),
@@ -218,14 +244,18 @@ class MemStore:
                     raise StoreError(ERR_TOO_MANY_REQUESTS)
             cloud_max_total, cloud_max_files = self._cloud_limits()
             root = root_of(path)
+            now = self.clock()
+            cutoff = now - cloud_quota_window_days() * 86400
+            counted = [p for p in self.files if self._counts_for_cloud_quota(p, cutoff)]
             _check_quota(
                 total=self.total_bytes(),
-                cloud_total=sum(len(b) for b, w in self.files.values() if w == "cloud"),
-                cloud_root_files=sum(1 for p, (_b, w) in self.files.items() if w == "cloud" and p.startswith(root)),
-                old_size=len(old[0]) if old else 0, old_is_cloud=bool(old and old[1] == "cloud"),
+                cloud_total=sum(len(self.files[p][0]) for p in counted),
+                cloud_root_files=sum(1 for p in counted if p.startswith(root)),
+                old_size=len(old[0]) if old else 0, old_counted=path in counted,
                 new_size=len(data), writer=writer, is_new=old is None, max_total=self.max_total,
                 cloud_max_total=cloud_max_total, cloud_max_files=cloud_max_files)
             self.files[path] = (data, writer)
+            self.written_at[path] = now
             return True
 
     def delete_prefix(self, prefix) -> int:
@@ -235,6 +265,7 @@ class MemStore:
             gone = [p for p in self.files if p.startswith(prefix)]
             for p in gone:
                 del self.files[p]
+                self.written_at.pop(p, None)
         return len(gone)
 
 
@@ -244,6 +275,14 @@ _PENDING_REQUESTS_SQL = (
     "SELECT COUNT(*) FROM public.loop_files r WHERE starts_with(r.path, 'requests/') AND r.path LIKE '%.json' "
     "AND r.path NOT LIKE '%.status.json' AND NOT EXISTS (SELECT 1 FROM public.loop_files s "
     "WHERE s.path = left(r.path, -5) || '.status.json')"
+)
+
+
+# A loop_files row (alias ``f``) that counts against the cloud quota; one %s: the window cut-off.
+_COUNTED_SQL = (
+    "f.writer = 'cloud' AND f.updated_at >= %s AND NOT (starts_with(f.path, 'requests/') "
+    "AND f.path LIKE '%%.json' AND f.path NOT LIKE '%%.status.json' AND EXISTS (SELECT 1 FROM public.loop_files s "
+    "WHERE s.path = left(f.path, -5) || '.status.json'))"
 )
 
 
@@ -314,7 +353,10 @@ class PgStore:
             with conn.cursor() as cur:
                 # Every write takes the same lock, so the size totals and counts below cannot move under it.
                 cur.execute("SELECT pg_advisory_xact_lock(%s)", (_WRITE_LOCK_KEY,))
-                cur.execute("SELECT sha256, size, writer FROM public.loop_files WHERE path = %s", (path,))
+                cutoff = datetime.now(timezone.utc) - timedelta(days=cloud_quota_window_days())
+                cur.execute(
+                    "SELECT f.sha256, f.size, f.writer, (" + _COUNTED_SQL + ") FROM public.loop_files f "
+                    "WHERE f.path = %s", (cutoff, path))
                 row = cur.fetchone()
                 if row and create_only:
                     raise StoreError(ERR_EXISTS)
@@ -327,13 +369,13 @@ class PgStore:
                         raise StoreError(ERR_TOO_MANY_REQUESTS)
                 root = root_of(path)
                 cur.execute(
-                    "SELECT COALESCE(SUM(size), 0), COALESCE(SUM(size) FILTER (WHERE writer = 'cloud'), 0), "
-                    "COUNT(*) FILTER (WHERE writer = 'cloud' AND starts_with(path, %s)) FROM public.loop_files",
-                    (root,))
+                    "SELECT COALESCE(SUM(f.size), 0), COALESCE(SUM(f.size) FILTER (WHERE " + _COUNTED_SQL + "), 0), "
+                    "COUNT(*) FILTER (WHERE (" + _COUNTED_SQL + ") AND starts_with(f.path, %s)) "
+                    "FROM public.loop_files f", (cutoff, cutoff, root))
                 total, cloud_total, cloud_root_files = cur.fetchone()
                 _check_quota(
                     total=int(total), cloud_total=int(cloud_total), cloud_root_files=int(cloud_root_files),
-                    old_size=int(row[1]) if row else 0, old_is_cloud=bool(row and row[2] == "cloud"),
+                    old_size=int(row[1]) if row else 0, old_counted=bool(row and row[3]),
                     new_size=len(data), writer=writer, is_new=row is None, max_total=self.max_total,
                     cloud_max_total=cloud_max_total, cloud_max_files=cloud_max_files)
                 if create_only:

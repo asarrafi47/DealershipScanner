@@ -191,8 +191,6 @@ def list_inventory_rows(
     dire = "DESC" if (direction or "").strip().lower() != "asc" else "ASC"
 
     pp = clamp_per_page(per_page)
-    pg = clamp_page(page)
-    offset = (pg - 1) * pp
 
     conn = get_conn()
     try:
@@ -200,6 +198,9 @@ def list_inventory_rows(
         count_sql = f"SELECT COUNT(*) FROM cars WHERE {where_sql}"
         cur.execute(count_sql, params)
         total = int(_fetch_scalar(cur.fetchone()))
+        # A page past the end shows the last page.
+        pg = min(clamp_page(page), last_page(total, pp))
+        offset = (pg - 1) * pp
 
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
@@ -221,8 +222,6 @@ def list_inventory_rows(
 PER_PAGE_MIN = 5
 PER_PAGE_MAX = 100
 PER_PAGE_DEFAULT = 40
-# Deep offsets are refused rather than scanned: far beyond any real inventory size.
-PAGE_MAX = 10_000
 
 
 def _to_int(raw: Any, default: int) -> int:
@@ -238,8 +237,13 @@ def clamp_per_page(raw: Any) -> int:
 
 
 def clamp_page(raw: Any) -> int:
-    """1-based page number from a query value: non-numeric -> 1, then clamped to 1..10000."""
-    return max(1, min(PAGE_MAX, _to_int(raw, 1)))
+    """1-based page number from a query value: non-numeric or below 1 -> 1 (the caller clamps
+    to the last page once the row count is known, see :func:`last_page`)."""
+    return max(1, _to_int(raw, 1))
+
+
+def last_page(total: int, per_page: int) -> int:
+    return max(1, (int(total) + per_page - 1) // per_page)
 
 
 def car_visible_to_profile(profile: dict[str, Any], car_id: int) -> bool:

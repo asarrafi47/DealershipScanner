@@ -189,7 +189,8 @@ def admin_inventory():
                 "_photo_n": https_gallery_count(r),
             }
         )
-    total_pages = max(1, (total + per_page - 1) // per_page)
+    total_pages = invq.last_page(total, per_page)
+    page = min(page, total_pages)
     kpis = kpi_counts_for_rows(rows)
     return render_template(
         "admin/inventory.html",

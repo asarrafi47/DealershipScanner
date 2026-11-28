@@ -382,6 +382,9 @@ def _packages_ensure_payload(car_id: int, base: dict | None = None, car: dict | 
     return status
 
 
+_PACKAGES_ENSURE_BUSY_RETRY_SECONDS = 10.0
+
+
 def _finalize_ensure_payload(
     payload: dict,
     *,
@@ -430,6 +433,9 @@ def _finalize_ensure_payload(
     else:
         # ready / unavailable / hidden — settled, stop asking.
         should_retry, retry_after = False, None
+    if outcome == ENSURE_BUSY and should_retry:
+        # Nothing was started: asking again at the in-flight poll rate would only meet the same limit.
+        retry_after = max(retry_after or 0.0, _PACKAGES_ENSURE_BUSY_RETRY_SECONDS)
     out["window_sticker_should_retry"] = should_retry
     out["window_sticker_retry_after_seconds"] = retry_after
     return out

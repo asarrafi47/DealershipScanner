@@ -389,6 +389,46 @@ def test_an_unrecognised_or_copied_tag_is_held_at_the_ceiling(env):
         assert out.reason == svc_mod.R_LIMIT, nonce
 
 
+def test_a_recognised_device_is_not_held_by_the_phone_wide_wrong_code_lock(env):
+    s, prov, clock = make()
+    ph = numbers.hash_phone(num(25))
+    for _ in range(lim.PHONE_WIDE_MAX_WRONG):  # strangers' wrong codes lock the number everywhere
+        repo.add_wrong_try(ph, now=clock(), max_tries=lim.PHONE_WIDE_MAX_WRONG,
+                           lock_minutes=lim.PHONE_WIDE_LOCK_MINUTES)
+    assert start(s, 25, nonce="u1", ip="203.0.113.20", device="holder").reason == svc_mod.R_LIMIT
+    holder = dict(ip="203.0.113.20", device="holder", device_tags=_tags(25, "holder"))
+    out = start(s, 25, nonce="h1", **holder)
+    assert out.ok
+    hdev = numbers.hash_device("holder25")
+    ok = s.check(out.public_id, "h1", FAKE_CODE, device_hash=hdev, device_tags=_tags(25, "holder"))
+    assert ok.approved
+    # a copied tag on another browser is not recognised
+    assert start(s, 25, nonce="o1", ip="203.0.113.21", device="other",
+                 device_tags=_tags(25, "holder")).reason == svc_mod.R_LIMIT
+
+
+def test_a_recognised_device_is_still_held_by_its_own_browser_lock(env):
+    s, prov, clock = make()
+    out = start(s, 26, nonce="h1", ip="203.0.113.30", device="holder", device_tags=_tags(26, "holder"))
+    hdev = numbers.hash_device("holder26")
+    for _ in range(5):
+        s.check(out.public_id, "h1", WRONG, device_hash=hdev, device_tags=_tags(26, "holder"))
+    clock.tick(minutes=2)
+    again = start(s, 26, nonce="h2", ip="203.0.113.30", device="holder", device_tags=_tags(26, "holder"))
+    assert again.reason == svc_mod.R_LIMIT
+
+
+def test_admit_is_asked_after_turnstile_and_a_no_sends_nothing(env):
+    s, prov, clock = make()
+    asked = []
+    out = start(s, 27, nonce="a", turnstile_token="fail", admit=lambda: asked.append(1) or True)
+    assert out.reason == svc_mod.R_TURNSTILE and asked == []
+    out = start(s, 27, nonce="b", admit=lambda: asked.append(1) or False)
+    assert out.reason == svc_mod.R_SERVER_BUSY and out.sentence == svc_mod.TRY_AGAIN and asked == [1]
+    assert prov.outbox == [] and [r[0] for r in rows()] == ["blocked_turnstile"]
+    assert start(s, 27, nonce="c", admit=lambda: True).ok
+
+
 def test_a_number_gets_at_most_six_texts_a_day_from_every_source_together(env):
     s, prov, clock = make(limits=replace(lim.Limits(), ip_per_hour=100, ip_per_day=100, prefix_per_day=100,
                                          device_per_day=100, new_pool_prefix_per_day=100))

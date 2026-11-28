@@ -37,7 +37,7 @@ def test_bad_paging_values_do_not_error(client, seen, qs):
     rv = client.get(f"/admin/inventory?{qs}")
     assert rv.status_code == 200, rv.status_code
     page, per_page = seen[-1]
-    assert 1 <= page <= 10_000 and 5 <= per_page <= 100
+    assert page >= 1 and 5 <= per_page <= 100
 
 
 def test_export_limit_non_numeric_does_not_error(client, seen):
@@ -56,7 +56,8 @@ def test_clamp_helpers():
     assert q.clamp_page("") == 1
     assert q.clamp_page("-4") == 1
     assert q.clamp_page("7") == 7
-    assert q.clamp_page(str(10**12)) == q.PAGE_MAX
+    assert q.clamp_page(str(10**12)) == 10**12  # clamped to the last page once the count is known
+    assert q.last_page(0, 40) == 1 and q.last_page(81, 40) == 3
 
 
 def test_list_inventory_rows_closes_connection_on_error(monkeypatch):
@@ -77,3 +78,33 @@ def test_list_inventory_rows_closes_connection_on_error(monkeypatch):
     with pytest.raises(RuntimeError):
         q.list_inventory_rows({"role": "admin"}, page=1, per_page=40)
     assert closed == [True]
+
+
+def test_a_page_past_the_end_reads_the_last_page(monkeypatch):
+    from backend.dealer.admin import inventory_queries as q
+
+    executed = []
+
+    class _Cur:
+        def execute(self, sql, params):
+            executed.append((sql, list(params)))
+
+        def fetchone(self):
+            return (81,)
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        row_factory = None
+
+        def cursor(self):
+            return _Cur()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(q, "get_conn", lambda: _Conn())
+    rows, total = q.list_inventory_rows({"role": "admin"}, page=str(10**12), per_page=40)
+    assert total == 81
+    assert executed[-1][1][-2:] == [40, 80]  # LIMIT 40 OFFSET 80: page 3 of 3

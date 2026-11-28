@@ -15,8 +15,10 @@ from backend.db.repositories.base_repo import db_conn
 _MAX_FILTERS_JSON_LEN = 4000
 
 # Per-user count cap (``SAVED_SEARCHES_MAX_PER_USER``, default 50; values below 1 fall
-# back to the default). The list query is bounded by the same number.
+# back to the default). The list is bounded well above it (``max(cap, 500)``), so an account
+# that saved more before the cap existed still sees every one of them.
 _DEFAULT_MAX_PER_USER = 50
+_LIST_BOUND_FLOOR = 500
 
 
 class SavedSearchLimitReached(Exception):
@@ -75,7 +77,7 @@ def list_saved_searches(user_id: int) -> list[dict]:
         rows = conn.execute(
             "SELECT id, filters_json, created_at, last_notified_at "
             "FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-            (int(user_id), max_saved_searches_per_user()),
+            (int(user_id), max(max_saved_searches_per_user(), _LIST_BOUND_FLOOR)),
         ).fetchall()
     out: list[dict] = []
     for r in rows:
