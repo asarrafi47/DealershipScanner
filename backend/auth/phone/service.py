@@ -35,7 +35,7 @@ import phonenumbers
 from backend.auth.phone import burst
 from backend.auth.phone import config as phone_config
 from backend.auth.phone import limits as lim
-from backend.auth.phone import numbers
+from backend.auth.phone import known_device, numbers
 from backend.auth.phone import provider as p
 
 _log = logging.getLogger("auth_phone")
@@ -332,8 +332,10 @@ class AuthPhoneService:
         session_nonce: str | None = None,
         purpose: str = "login",
         user_id: int | None = None,
+        device_tags: tuple[str, ...] = (),
     ) -> StartOutcome:
-        """Send a code (or refuse). Every refusal after the number is known is a send row."""
+        """Send a code (or refuse). Every refusal after the number is known is a send row.
+        ``device_tags``: the tags of the browser's recognised-device cookie (``known_device``)."""
         started = _time.monotonic()
         if not self.config.enabled:
             return StartOutcome(False, R_DISABLED, UNAVAILABLE)
@@ -408,6 +410,7 @@ class AuthPhoneService:
             pool=row["pool"],
             cost_cents=Decimal(text_cents + lookup_cents),
             user_id=user_id,
+            recognized=known_device.matches(device_tags, phone_hash, device_hash),
         )
         send_id, verdict = self._reserve(row, ask, limits, now)
         if verdict == lim.BLOCKED_LIMIT:
@@ -501,6 +504,7 @@ class AuthPhoneService:
         turnstile_token: str | None,
         ip: str | None,
         device_hash: str | None,
+        device_tags: tuple[str, ...] = (),
     ) -> StartOutcome:
         """Another text for an open challenge: 60 seconds after the last one, all limits apply."""
         if not self.config.enabled:
@@ -558,6 +562,7 @@ class AuthPhoneService:
         ask = lim.SendAsk(
             phone_hash=ch.phone_hash, ip_hash=row["ip_hash"], ip_prefix_hash=row["ip_prefix_hash"],
             device_hash=device_hash, pool=pool, cost_cents=Decimal(text_cents), user_id=ch.user_id,
+            recognized=known_device.matches(device_tags, ch.phone_hash, device_hash),
         )
         send_id, verdict = self._reserve(row, ask, limits, now)
         if verdict == lim.BLOCKED_LIMIT:

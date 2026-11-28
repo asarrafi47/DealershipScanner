@@ -42,10 +42,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from flask import abort, jsonify, make_response, redirect, render_template, request, session, url_for
+from flask import abort, g, jsonify, make_response, redirect, render_template, request, session, url_for
 
 from backend.auth.phone import config as phone_config
-from backend.auth.phone import consent, numbers, registry, turnstile
+from backend.auth.phone import consent, known_device, numbers, registry, turnstile
 from backend.auth.phone import service as ps
 from backend.auth.phone.endpoints import PHONE_FLAG_ENDPOINTS
 from backend.config import Config
@@ -245,6 +245,36 @@ def _ip_throttled() -> bool:
     )
 
 
+def _known_device_tags() -> tuple[str, ...]:
+    return known_device.parse(request.cookies.get(known_device.COOKIE_NAME))
+
+
+def _remember_known_device(phone_e164: str | None) -> None:
+    """After an approved code from a browser with a valid device cookie: queue the recognised-device
+    cookie for this (number, device); ``_known_device_cookie_after`` writes it."""
+    device_hash = _device_hash()
+    if not phone_e164 or device_hash is None:
+        return
+    g.known_device_cookie = known_device.updated(_known_device_tags(), numbers.hash_phone(phone_e164), device_hash)
+
+
+def _known_device_cookie_after(response):
+    value = getattr(g, "known_device_cookie", None)
+    if value and phone_config.enabled():
+        from backend.utils.runtime_env import session_cookie_secure_default
+
+        response.set_cookie(
+            known_device.COOKIE_NAME,
+            value,
+            max_age=known_device.COOKIE_MAX_AGE_SECONDS,
+            httponly=True,
+            samesite="Lax",
+            secure=session_cookie_secure_default(),
+            path="/",
+        )
+    return response
+
+
 def _device_hash() -> str | None:
     """Hash of the device id in a valid ``sc_dev`` cookie the request really carried, else None."""
     device_id = read_device_id(request)
@@ -333,6 +363,7 @@ def _start_inner(phone: str, consent_ok: bool, token: str, floor: _Floor) -> _Re
             device_hash=_device_hash(),
             session_nonce=nonce,
             purpose="login",
+            device_tags=_known_device_tags(),
         )
     )
     # No challenge exists after a refused start, so every failure shows the number page again.
@@ -364,7 +395,8 @@ def _do_resend(token: str) -> _Result:
 def _resend_inner(cid: str, nonce: str | None, token: str, floor: _Floor) -> _Result:
     out, err = _guard(
         lambda: get_service().resend(
-            cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash()
+            cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash(),
+            device_tags=_known_device_tags(),
         )
     )
     if err:
@@ -395,6 +427,7 @@ def _do_verify(code: str) -> _Result:
     if not approved.approved:
         ended = approved.reason in _CHALLENGE_ENDED
         return _Result(False, approved.sentence, phone_page=ended, drop=ended)
+    _remember_known_device(approved.phone_e164)
     return _finish_login(approved)
 
 
@@ -667,6 +700,7 @@ def _no_server_timing() -> None:
 def register(app) -> None:
     """Attach the routes with bare endpoint names (the CSRF lists in ``backend/web/security.py`` match them)."""
     app.before_request(_no_server_timing)
+    app.after_request(_known_device_cookie_after)
     add = app.add_url_rule
     add("/login/phone", endpoint="login_phone_page", view_func=login_phone_page, methods=["GET"])
     add("/login/phone", endpoint="login_phone_start", view_func=login_phone_start, methods=["POST"])

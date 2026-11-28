@@ -450,3 +450,32 @@ def test_the_breaker_failure_set_names_the_repo_label():
 
     assert repo.MAYBE_SENT == lim.MAYBE_SENT and lim.MAYBE_SENT in lim.BREAKER_FAILURES
     assert "provider_error" not in lim.BREAKER_FAILURES  # a definite refusal never trips the breaker
+
+
+def _fill_ceiling_from_other_sources(w: FakeWindow) -> None:
+    for k in range(L.phone_all_sources_per_day):
+        w.add(1, phone_hash=PH, device_hash=f"{k + 10:02d}" * 32, ip_prefix_hash=f"{k + 50:02d}" * 32,
+              ip_hash=f"{k + 80:02d}" * 32, at=NOW - timedelta(hours=k + 1))
+
+
+def test_a_recognised_device_gets_a_code_after_others_filled_the_ceiling():
+    w = FakeWindow()
+    _fill_ceiling_from_other_sources(w)
+    assert decide(w) == lim.BLOCKED_LIMIT
+    assert decide(w, ask(recognized=True)) is None
+
+
+def test_an_unrecognised_device_is_held_at_the_ceiling():
+    w = FakeWindow()
+    _fill_ceiling_from_other_sources(w)
+    assert decide(w, ask(recognized=False)) == lim.BLOCKED_LIMIT
+    assert decide(w, ask(device_hash=None)) == lim.BLOCKED_LIMIT
+
+
+def test_a_recognised_device_is_still_bound_by_its_own_limits():
+    w = FakeWindow()
+    w.add(3, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(hours=3))
+    assert decide(w, ask(recognized=True)) == lim.BLOCKED_LIMIT  # 3 a day from this device
+    w2 = FakeWindow()
+    w2.add(2, phone_hash=PH, device_hash=DEV, at=NOW - timedelta(minutes=5))
+    assert decide(w2, ask(recognized=True)) == lim.BLOCKED_LIMIT  # 2 in 15 minutes

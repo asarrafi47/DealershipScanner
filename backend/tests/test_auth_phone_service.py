@@ -351,6 +351,44 @@ def test_sends_from_another_source_do_not_use_up_the_holders_allowance(env):
     assert holder.ok and len(prov.outbox) == 4
 
 
+_WIDE = dict(ip_per_hour=100, ip_per_day=100, prefix_per_day=100, device_per_day=100, new_pool_prefix_per_day=100)
+
+
+def _tags(i: int, device: str) -> tuple[str, ...]:
+    from backend.auth.phone import known_device
+
+    return (known_device.tag_for(numbers.hash_phone(num(i)), numbers.hash_device(device + str(i))),)
+
+
+def _fill_from_strangers(s, i, clock):
+    for k in range(6):
+        assert start(s, i, nonce="x%d" % k, ip="10.%d.9.1" % (100 + k), device="s%d" % k).ok
+        clock.tick(minutes=16)
+    assert start(s, i, nonce="x9", ip="10.200.9.1", device="s9").reason == svc_mod.R_LIMIT
+
+
+def test_the_holders_recognised_device_gets_a_code_after_strangers_filled_the_ceiling(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), **_WIDE))
+    _fill_from_strangers(s, 21, clock)
+    holder = dict(ip="203.0.113.10", device="holder", device_tags=_tags(21, "holder"))
+    assert start(s, 21, nonce="h1", **holder).ok
+    # still bound by its own limits: 3 a day from this device
+    for k in (2, 3):
+        clock.tick(minutes=16)
+        assert start(s, 21, nonce="h%d" % k, **holder).ok
+    clock.tick(minutes=16)
+    assert start(s, 21, nonce="h4", **holder).reason == svc_mod.R_LIMIT
+
+
+def test_an_unrecognised_or_copied_tag_is_held_at_the_ceiling(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), **_WIDE))
+    _fill_from_strangers(s, 23, clock)
+    # no cookie, a tag made for another device (copied), a tag for another number, a made-up tag
+    for nonce, tags in (("a", ()), ("b", _tags(23, "holder")), ("c", _tags(24, "other")), ("d", ("A" * 22,))):
+        out = start(s, 23, nonce=nonce, ip="203.0.113.12", device="other", device_tags=tags)
+        assert out.reason == svc_mod.R_LIMIT, nonce
+
+
 def test_a_number_gets_at_most_six_texts_a_day_from_every_source_together(env):
     s, prov, clock = make(limits=replace(lim.Limits(), ip_per_hour=100, ip_per_day=100, prefix_per_day=100,
                                          device_per_day=100, new_pool_prefix_per_day=100))

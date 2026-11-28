@@ -88,16 +88,18 @@ class StubService:
     def kwargs(self, name: str) -> dict:
         return [kw for n, kw in self.calls if n == name][-1]
 
-    def start(self, raw_phone, *, consent, turnstile_token, ip, device_hash, session_nonce=None, purpose="login", user_id=None):
+    def start(self, raw_phone, *, consent, turnstile_token, ip, device_hash, session_nonce=None, purpose="login", user_id=None,
+              device_tags=()):
         self._note("start", raw=raw_phone, consent=consent, token=turnstile_token, ip=ip, device=device_hash,
-                   nonce=session_nonce, purpose=purpose)
+                   nonce=session_nonce, purpose=purpose, tags=device_tags)
         if consent is not True:
             return ps.StartOutcome(False, ps.R_CONSENT, ps.CONSENT_REQUIRED)
         out = self.start_outcome
         return dataclasses.replace(out, session_nonce=session_nonce) if out.ok else out
 
-    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash):
-        self._note("resend", cid=public_id, nonce=session_nonce, token=turnstile_token, ip=ip, device=device_hash)
+    def resend(self, public_id, session_nonce, *, turnstile_token, ip, device_hash, device_tags=()):
+        self._note("resend", cid=public_id, nonce=session_nonce, token=turnstile_token, ip=ip, device=device_hash,
+                   tags=device_tags)
         out = self.resend_outcome
         return dataclasses.replace(out, public_id=public_id, session_nonce=session_nonce) if out.ok else out
 
@@ -1108,6 +1110,48 @@ def test_the_service_gets_the_real_accounts_adapter(on, stub):
         start_challenge(c, stub)
         post_form(c, "/login/phone/code", {"code": "482913"})
     assert isinstance(stub.kwargs("sign_in")["accounts"], PhoneAccounts)
+
+
+# ---------------------------------------------------------------- recognised-device cookie
+
+
+def _set_cookie_line(rv, name):
+    return next((h for h in rv.headers.getlist("Set-Cookie") if h.startswith(name + "=")), None)
+
+
+def test_an_approved_code_sets_the_recognised_device_cookie_and_the_next_start_sends_its_tags(on, stub):
+    from backend.auth.phone import known_device, numbers
+
+    uid = make_user("kd", "p-5-aaaabbbb@phone.invalid")
+    stub.check_outcome = approved()
+    stub.sign_ins = [ps.SignInOutcome(True, "signed_in", user_id=uid, identity_id=5)]
+    with on.test_client() as c:
+        start_challenge(c, stub)
+        assert stub.kwargs("start")["tags"] == ()
+        rv = post_form(c, "/login/phone/code", {"code": "482913"})
+        line = _set_cookie_line(rv, known_device.COOKIE_NAME)
+        assert line is not None
+        assert "HttpOnly" in line and "SameSite=Lax" in line and "Max-Age=" in line
+        value = c.get_cookie(known_device.COOKIE_NAME).value
+        assert E164 not in value and DIGITS not in value and numbers.hash_phone(E164) not in value
+        device = stub.kwargs("check")["device"]
+        assert known_device.parse(value) == (known_device.tag_for(numbers.hash_phone(E164), device),)
+        post_form(c, "/login/phone", START_FORM)
+        assert stub.kwargs("start")["tags"] == known_device.parse(value)
+
+
+def test_no_recognised_device_cookie_without_a_device_cookie_or_on_a_failed_code(on, stub):
+    from backend.auth.phone import known_device
+
+    with on.test_client() as c:
+        start_challenge(c, stub)
+        rv = post_form(c, "/login/phone/code", {"code": "000000"})  # the stub says wrong code
+        assert _set_cookie_line(rv, known_device.COOKIE_NAME) is None
+    stub.check_outcome = approved()
+    with on.test_client() as c:
+        open_challenge(c)  # no page fetched: no sc_dev
+        rv = post_form(c, "/login/phone/code", {"code": "482913"})
+        assert _set_cookie_line(rv, known_device.COOKIE_NAME) is None
 
 
 # ---------------------------------------------------------------- failures of the service itself

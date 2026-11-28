@@ -167,6 +167,9 @@ class SendAsk:
     pool: str
     cost_cents: Decimal  # text plus lookup estimate of this send
     user_id: int | None = None  # the account asking (required for the reserved seller pool)
+    # This device has completed a code check for this number before (``known_device``): it stays
+    # outside the all-sources ceiling; its per-number limits still apply.
+    recognized: bool = False
 
 
 def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str | None:
@@ -199,7 +202,7 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
         return BLOCKED_LIMIT
     if phone(last_24h) >= limits.phone_per_day:
         return BLOCKED_LIMIT
-    if phone_all(last_24h) >= limits.phone_all_sources_per_day:
+    if not ask.recognized and phone_all(last_24h) >= limits.phone_all_sources_per_day:
         return BLOCKED_LIMIT
     if source(now - timedelta(hours=1), ip_hash=ask.ip_hash) >= limits.ip_per_hour:
         return BLOCKED_LIMIT

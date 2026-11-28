@@ -46,3 +46,26 @@ def test_cap_holds_under_concurrent_saves(pg_db, monkeypatch):
     assert len(ids) == 3
     assert len(errs) == 5 and all(isinstance(e, repo.SavedSearchLimitReached) for e in errs)
     assert len(repo.list_saved_searches(9)) == 3
+
+
+def test_create_returns_the_inserted_row_id(pg_db):
+    from backend.db.repositories.saved_searches_repo import create_saved_search, list_saved_searches
+
+    a = create_saved_search(5, {"make": "Honda"})
+    b = create_saved_search(5, {"make": "Toyota"})
+    assert a != b
+    assert {s["id"]: s["filters"] for s in list_saved_searches(5)} == {a: {"make": "Honda"}, b: {"make": "Toyota"}}
+
+
+def test_cap_refuses_once_full_and_frees_up_after_delete(pg_db, monkeypatch):
+    from backend.db.repositories import saved_searches_repo as repo
+
+    monkeypatch.setenv("SAVED_SEARCHES_MAX_PER_USER", "3")
+    ids = [repo.create_saved_search(6, {"n": i}) for i in range(3)]
+    with pytest.raises(repo.SavedSearchLimitReached) as exc:
+        repo.create_saved_search(6, {"n": 99})
+    assert exc.value.limit == 3
+    assert len(repo.list_saved_searches(6)) == 3
+    repo.create_saved_search(1006, {"n": 1})  # the cap is per user
+    assert repo.delete_saved_search(6, ids[0])
+    repo.create_saved_search(6, {"n": 100})
