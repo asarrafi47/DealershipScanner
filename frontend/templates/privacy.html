@@ -64,7 +64,7 @@
             <li>Your account, phone number and sign-in identity: until your account is deleted.</li>
             <li>Server logs: as long as our hosting provider keeps them, [SERVER LOG RETENTION PERIOD]. Logs never contain your phone number or a code. If an account email cannot be sent, the log can contain the email address. When the assistant refuses or cuts short an answer, the log records the length of your message and a short keyed digest of it, never its text.</li>
         </ul>
-        <p>The site deletes chat counters once they pass that age. Sign-in records are deleted by a cleanup job once they pass these ages. [OWNER: schedule the phone sign-in cleanup job before phone sign-in is turned on.]</p>
+        <p>The site deletes chat counters and sign-in records once they pass these ages, through a maintenance task the site runs about once an hour.</p>
 
         <h2>Deleting your data</h2>
         <p>You can delete your account yourself on your account page (<strong>Delete my account</strong>), which removes it and the data linked to it at once, or ask us through the contact below. Account data is deleted within 30 days of a request. Your account page also offers <strong>Download my data</strong>, a copy of the data linked to your account. Rate-limit counters keyed by a one-way hash are kept up to 35 days, because deleting them early would reset the limits. Backups are overwritten on the provider's schedule, [BACKUP RETENTION PERIOD]. A review keeps the name it was posted under until the review itself is deleted.</p>

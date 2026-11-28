@@ -110,7 +110,7 @@ def test_privacy_content(client) -> None:
         # in session storage and cleared at sign-out, history ages out, export and delete are self-service.
         "a short keyed digest of it, never its text", "session storage", "Signing out clears the site's storage",
         "deletes them automatically once they pass that age", "Delete my account", "Download my data",
-        "recognised for that number's sign-in limits",
+        "recognised for that number's sign-in limits", "a maintenance task the site runs about once an hour",
     ):
         assert piece in text, piece
     assert "first 120 characters" not in text
