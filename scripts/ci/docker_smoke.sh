@@ -121,6 +121,10 @@ sys.exit(0 if r.status == 200 else 1)" >/dev/null 2>&1; then ok=1; break; fi
       sleep 2
     done
     if [ -z "$ok" ]; then docker logs "$cname" 2>&1 | tail -60; fail "/health never answered 200"; fi
+    # The migration chain ran as app against the throwaway server before gunicorn started.
+    if docker logs "$cname" 2>&1 | grep -q "migration apply FAILED"; then
+      docker logs "$cname" 2>&1 | tail -60; fail "migrations failed as $APP_UID"
+    fi
     docker exec --user "$APP_UID" "$cname" python -c "
 import os
 uids = {}
