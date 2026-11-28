@@ -57,6 +57,9 @@ def record_scan_outcomes(outcomes: list[Any], *, finished_at: str) -> int:
                 # write because another dealer owns them (active, fresh).
                 "vin_owner_conflicts": int(o.get("vin_owner_conflicts") or 0),
                 "vin_owner_conflict_owners": o.get("vin_owner_conflict_owners") or {},
+                # A recipe replay that stopped paginating early (rate limit, server
+                # error): the pipeline's reconcile reads it and retires nothing.
+                "feed_truncated": o.get("feed_truncated") or None,
             }
             err = o.get("error")
             err_s = str(err)[:2000] if err else None

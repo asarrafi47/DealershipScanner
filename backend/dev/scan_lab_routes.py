@@ -125,6 +125,8 @@ def register_scan_lab_routes(dev_bp: Blueprint) -> None:
     @dev_bp.route("/scan-lab/api/scan/start", methods=["POST"])
     def scan_lab_api_scan_start():
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "json_object"}), 400
         manifest_raw = (data.get("manifest_path") or "").strip()
         mp = Path(manifest_raw) if manifest_raw else None
         if mp is not None and not mp.is_absolute():

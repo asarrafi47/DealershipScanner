@@ -112,7 +112,7 @@ def vins_refused_by_owner_guard(vehicles: list[dict]) -> dict[str, str]:
     window = guard_window(vin_owner_guard_hours())
     if not vehicles:
         return {}
-    by_vin = {str(v.get("vin") or "").strip(): v for v in vehicles if str(v.get("vin") or "").strip()}
+    by_vin, _ = dedupe_sorted_by_vin(vehicles)
     conn = None
     try:
         conn = get_conn()

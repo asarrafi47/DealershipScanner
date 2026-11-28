@@ -244,8 +244,9 @@ def _map_typesense_document(
     carfax = doc.get("carfax")
     if isinstance(carfax, dict):
         raw_url = carfax.get("url")
-        if raw_url:
-            carfax_url = str(raw_url).strip()
+        raw_url = str(raw_url or "").strip()
+        if raw_url.lower().startswith(("http://", "https://")):  # URL scheme allowlist
+            carfax_url = raw_url
 
     row: dict[str, Any] = {
         "vin": vin,

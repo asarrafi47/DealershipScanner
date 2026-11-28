@@ -4,30 +4,56 @@
 # template synthesis, then a Playwright capture of the SRP's inventory endpoints
 # when no template describes the site). Writes recipes + discovery logs, never
 # car rows. Scans never run here (docs/HTTP_ONLY_SCANS_PLAN.md).
-FROM python:3.12-slim
+#
+# Base image, pinned by digest: python:3.12.16-slim-trixie, which python:3.12-slim pointed at on
+# 2026-11-28. The digest is the multi-arch image INDEX (media type application/vnd.oci.image.index.v1+json),
+# not one platform's manifest, so amd64 (Railway) and arm64 hosts resolve the same pin. To bump, read the
+# top-level "Digest:" of `docker buildx imagetools inspect python:3.12-slim` (or of the new patch tag) and
+# change the tag and digest in Dockerfile.web, Dockerfile.scanner and Dockerfile.discovery together;
+# backend/tests/test_dockerfiles.py fails when the three differ.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates git gcc g++ libffi-dev \
+    ca-certificates git \
     libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
     libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
     libpango-1.0-0 libpangocairo-1.0-0 libgtk-3-0 libx11-xcb1 libxcb-dri3-0 \
     && rm -rf /var/lib/apt/lists/*
 
+# Runtime user (uid/gid 10001). The image does not switch to it with USER: Railway starts the
+# container as root with a root-owned volume at /data, so scripts/docker-entrypoint-app-user.sh
+# (the ENTRYPOINT) makes /data writable for app and then runs the command as app.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/app --create-home --shell /usr/sbin/nologin app
+
 WORKDIR /app
 
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SCANNER_ALLOW_BROWSER=1
+# PLAYWRIGHT_BROWSERS_PATH: the browser installed below lives outside root's HOME, readable by app.
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SCANNER_ALLOW_BROWSER=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Slim set (P15B.5): the scanner's HTTP stack plus Playwright. No torch, Flask or ML stack:
 # the onboard job (discovery_probe --browser-capture) imports none of them
-# (scripts/scanner_import_sweep.py --profile discovery). Every requirements*.txt is copied (P15B.2).
-COPY requirements*.txt ./
-RUN pip install --no-cache-dir -r requirements-scanner.txt -r requirements-browser.txt
+# (scripts/scanner_import_sweep.py --profile discovery). requirements/discovery.lock is the hashed lock of
+# requirements-scanner.txt + requirements-browser.txt (scripts/lock_requirements.sh); wheels only, so the
+# image needs no compilers.
+COPY requirements/discovery.lock requirements/discovery.lock
+RUN pip install --no-cache-dir --require-hashes --no-deps --only-binary :all: -r requirements/discovery.lock \
+    && pip check
 
 RUN playwright install chromium && playwright install-deps chromium
 
 COPY . .
 
-RUN chmod +x /app/scripts/docker-entrypoint-jobs-worker.sh
+# The code stays root-owned (read-only to app). APP_WRITABLE_DIRS lists every directory app writes:
+# /data, workspace/ (recipes, dealer and discovery logs, workspace/debug captures, platform and rooftop
+# candidate files), debug/ and logs/. scripts/ci/docker_smoke.sh writes a file in each as app, and
+# backend/tests/test_dockerfiles.py checks the code's default write paths against the list.
+# Chromium runs with its sandbox on (backend/scanner/browser_gate.py), which needs a non-root user;
+# DISCOVERY_CHROMIUM_NO_SANDBOX=1 is the operator opt-out for a host where it cannot start.
+ENV APP_WRITABLE_DIRS="/data /app/workspace /app/debug /app/logs"
+RUN install -d -o app -g app $APP_WRITABLE_DIRS \
+    && chmod +x /app/scripts/docker-entrypoint-jobs-worker.sh /app/scripts/docker-entrypoint-app-user.sh
 
 ENV SCANNER_WORKER_JOB_TYPES=onboard
-ENTRYPOINT ["/app/scripts/docker-entrypoint-jobs-worker.sh"]
+# Drops root (scripts/docker-entrypoint-app-user.sh), then starts the worker loop as app.
+ENTRYPOINT ["/app/scripts/docker-entrypoint-app-user.sh", "/app/scripts/docker-entrypoint-jobs-worker.sh"]

@@ -216,6 +216,11 @@ def reconcile_dealer_inventory_after_scan(
     if stats.get("error"):
         out["skipped_reason"] = "dealer_error"
         return _finish()
+    if stats.get("feed_truncated"):
+        # The feed stopped paginating early (rate limit, server error): the VINs
+        # it returned are saved, but the cars it never reached are not gone.
+        out["skipped_reason"] = f"truncated_feed({stats['feed_truncated']})"
+        return _finish()
     if deduped < min_rows:
         out["skipped_reason"] = f"below_min_rows(deduped={deduped},min={min_rows})"
         return _finish()

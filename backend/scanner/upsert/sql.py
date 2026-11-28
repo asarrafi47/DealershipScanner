@@ -339,6 +339,12 @@ def fetch_prev_price_row(cursor, vin: str):
         return None
 
 
+def _http_url_or_none(val: Any) -> str | None:
+    """URL scheme allowlist for a stored link: http(s) or nothing (NULL keeps the stored value)."""
+    s = str(val or "").strip()
+    return s if s.lower().startswith(("http://", "https://")) else None
+
+
 def upsert_params(
     row: PreparedRow,
     *,
@@ -382,7 +388,7 @@ def upsert_params(
         row.interior_buckets_json,
         v.get("stock_number") or "",
         row.gallery_json,
-        v.get("carfax_url"),
+        _http_url_or_none(v.get("carfax_url")),
         row.highlights_json,
         row.msrp,
         v.get("dealership_registry_id"),

@@ -1,0 +1,3 @@
+# CI's dependency audit tool, installed into its own venv (never the test env or an image):
+# .github/workflows/ci.yml installs requirements/pip-audit.lock, then runs scripts/ci/audit_locks.sh.
+pip-audit==2.10.1

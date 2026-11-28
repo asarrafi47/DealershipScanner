@@ -48,6 +48,8 @@ def register_admin_operator_api(app: Flask) -> None:
         if gate:
             return gate
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({"ok": False, "error": "json_object"}), 400
         issue = str(payload.get("issue") or "").strip()
         return export_incomplete_issue(issue)
 

@@ -224,6 +224,8 @@ def filters_dict_to_search_cars_kwargs(filters: dict[str, Any]) -> dict[str, Any
         out["max_year"] = filters["max_year"]
     if filters.get("max_price") is not None:
         out["max_price"] = filters["max_price"]
+    if filters.get("min_price") is not None:
+        out["min_price"] = filters["min_price"]
     if filters.get("max_mileage") is not None:
         out["max_mileage"] = filters["max_mileage"]
     pkg_all = filters.get("packages_json_contains_all")
@@ -483,6 +485,7 @@ _STRUCTURED_FILTER_KEYS = frozenset(
         "min_year",
         "max_year",
         "max_price",
+        "min_price",
         "max_mileage",
         "cpo_only",
         "inventory_condition",
@@ -549,6 +552,7 @@ _FACET_SQL_KWARG_KEYS = frozenset(
         # when the semantic fallback decides whether the SQL is filtered at all.
         "min_year",
         "max_year",
+        "min_price",
         "trim_contains",
         "trim_contains_list",
     }

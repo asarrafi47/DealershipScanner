@@ -190,30 +190,60 @@ def list_inventory_rows(
     col = sort_map.get((sort or "").strip().lower(), "scraped_at")
     dire = "DESC" if (direction or "").strip().lower() != "asc" else "ASC"
 
+    pp = clamp_per_page(per_page)
+
     conn = get_conn()
-    cur = conn.cursor()
-    count_sql = f"SELECT COUNT(*) FROM cars WHERE {where_sql}"
-    cur.execute(count_sql, params)
-    total = int(_fetch_scalar(cur.fetchone()))
+    try:
+        cur = conn.cursor()
+        count_sql = f"SELECT COUNT(*) FROM cars WHERE {where_sql}"
+        cur.execute(count_sql, params)
+        total = int(_fetch_scalar(cur.fetchone()))
+        # A page past the end shows the last page.
+        pg = min(clamp_page(page), last_page(total, pp))
+        offset = (pg - 1) * pp
 
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    pp = max(5, min(100, int(per_page)))
-    pg = max(1, int(page))
-    offset = (pg - 1) * pp
-
-    cur.execute(
-        f"""
-        SELECT * FROM cars
-        WHERE {where_sql}
-        ORDER BY {col} {dire}, id DESC
-        LIMIT ? OFFSET ?
-        """,
-        [*params, pp, offset],
-    )
-    rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT * FROM cars
+            WHERE {where_sql}
+            ORDER BY {col} {dire}, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, pp, offset],
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
     return rows, total
+
+
+PER_PAGE_MIN = 5
+PER_PAGE_MAX = 100
+PER_PAGE_DEFAULT = 40
+
+
+def _to_int(raw: Any, default: int) -> int:
+    try:
+        return int(str(raw).strip()) if raw not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def clamp_per_page(raw: Any) -> int:
+    """Rows per page from a query value: non-numeric -> 40, then clamped to 5..100."""
+    return max(PER_PAGE_MIN, min(PER_PAGE_MAX, _to_int(raw, PER_PAGE_DEFAULT)))
+
+
+def clamp_page(raw: Any) -> int:
+    """1-based page number from a query value: non-numeric or below 1 -> 1 (the caller clamps
+    to the last page once the row count is known, see :func:`last_page`)."""
+    return max(1, _to_int(raw, 1))
+
+
+def last_page(total: int, per_page: int) -> int:
+    return max(1, (int(total) + per_page - 1) // per_page)
 
 
 def car_visible_to_profile(profile: dict[str, Any], car_id: int) -> bool:

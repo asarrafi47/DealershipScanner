@@ -42,10 +42,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from flask import abort, jsonify, make_response, redirect, render_template, request, session, url_for
+from flask import abort, g, jsonify, make_response, redirect, render_template, request, session, url_for
 
 from backend.auth.phone import config as phone_config
-from backend.auth.phone import consent, numbers, registry, turnstile
+from backend.auth.phone import consent, known_device, numbers, registry, turnstile
 from backend.auth.phone import service as ps
 from backend.auth.phone.endpoints import PHONE_FLAG_ENDPOINTS
 from backend.config import Config
@@ -76,29 +76,74 @@ _SIGN_IN_TRIES = 6
 _SIGN_IN_PAUSE_S = 0.5
 _sleep = time.sleep  # tests replace it so the retry path does not wait
 
-# Review R7: every start and resend answer is padded to this floor, so its timing does not tell a number
-# with an account (no line-type lookup) from one without. Above the slowest normal path (Turnstile, then
-# Lookup, then the Verify start); a Turnstile or vendor timeout may still run past it.
+# Start and resend answers that reach the account lookup are padded to this floor, so their
+# timing does not tell a number with an account (no line-type lookup) from one without. Above the slowest
+# normal path (Turnstile, then Lookup, then the Verify start); a Turnstile or vendor timeout may still run
+# past it. Answers decided before that point (address limit, consent, Turnstile, an unparsable or refused
+# number, no open challenge, too soon) say nothing about accounts and return at once.
 START_MIN_SECONDS = 2.5
 _monotonic = time.monotonic  # tests replace both so the floor costs no real time
 _pad_sleep = time.sleep
 
+# Padded answers hold a server thread for the floor, so only this many may wait at once per process
+# (``AUTH_PHONE_PAD_MAX_CONCURRENT``, default 2). A slot is taken once Turnstile has passed, before any
+# account lookup (the service calls ``_Floor.admit``); without one the answer is the same "try again" the
+# address limit gives, whatever the number, without the wait.
+_PAD_DEFAULT_MAX_CONCURRENT = 2
+_pad_lock = threading.Lock()
+_pad_state = {"size": 0, "sem": None}
 
-def _padded(fn):
-    """Run ``fn`` and wait until :data:`START_MIN_SECONDS` have passed since it started (review R7)."""
-    import functools
+_UNPADDED_REASONS = frozenset(
+    {ps.R_DISABLED, ps.R_CONSENT, ps.R_TURNSTILE, ps.R_INVALID, ps.R_COUNTRY, ps.R_NOT_ALLOWED,
+     ps.R_NO_CHALLENGE, ps.R_TOO_SOON}
+)
 
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        started = _monotonic()
+
+def _pad_max_concurrent() -> int:
+    return phone_config._int("AUTH_PHONE_PAD_MAX_CONCURRENT", _PAD_DEFAULT_MAX_CONCURRENT, minimum=1)
+
+
+def _pad_semaphore() -> threading.BoundedSemaphore:
+    size = _pad_max_concurrent()
+    with _pad_lock:
+        if _pad_state["sem"] is None or _pad_state["size"] != size:
+            _pad_state["sem"] = threading.BoundedSemaphore(size)
+            _pad_state["size"] = size
+        return _pad_state["sem"]
+
+
+class _Floor:
+    """One answer's timing floor. The clock starts when the request starts; ``admit`` takes a slot, and
+    ``finish`` waits out the floor only for an admitted answer that was not ``skip``-ped."""
+
+    def __init__(self) -> None:
+        self._started = _monotonic()
+        self._sem: threading.BoundedSemaphore | None = None
+        self._skip = False
+
+    def admit(self) -> bool:
+        if self._sem is not None:
+            return True
+        sem = _pad_semaphore()
+        if not sem.acquire(blocking=False):
+            return False
+        self._sem = sem
+        return True
+
+    def skip(self) -> None:
+        self._skip = True
+
+    def finish(self) -> None:
+        sem, self._sem = self._sem, None
+        if sem is None:
+            return
         try:
-            return fn(*args, **kwargs)
+            if not self._skip:
+                left = START_MIN_SECONDS - (_monotonic() - self._started)
+                if left > 0:
+                    _pad_sleep(left)
         finally:
-            left = START_MIN_SECONDS - (_monotonic() - started)
-            if left > 0:
-                _pad_sleep(left)
-
-    return wrapper
+            sem.release()
 
 
 # Reasons after which the open challenge is over (the person must ask for a new code).
@@ -207,6 +252,36 @@ def _ip_throttled() -> bool:
     )
 
 
+def _known_device_tags() -> tuple[str, ...]:
+    return known_device.parse(request.cookies.get(known_device.COOKIE_NAME))
+
+
+def _remember_known_device(phone_e164: str | None) -> None:
+    """After an approved code from a browser with a valid device cookie: queue the recognised-device
+    cookie for this (number, device); ``_known_device_cookie_after`` writes it."""
+    device_hash = _device_hash()
+    if not phone_e164 or device_hash is None:
+        return
+    g.known_device_cookie = known_device.updated(_known_device_tags(), numbers.hash_phone(phone_e164), device_hash)
+
+
+def _known_device_cookie_after(response):
+    value = getattr(g, "known_device_cookie", None)
+    if value and phone_config.enabled():
+        from backend.utils.runtime_env import session_cookie_secure_default
+
+        response.set_cookie(
+            known_device.COOKIE_NAME,
+            value,
+            max_age=known_device.cookie_max_age_seconds(),
+            httponly=True,
+            samesite="Lax",
+            secure=session_cookie_secure_default(),
+            path="/",
+        )
+    return response
+
+
 def _device_hash() -> str | None:
     """Hash of the device id in a valid ``sc_dev`` cookie the request really carried, else None."""
     device_id = read_device_id(request)
@@ -272,10 +347,17 @@ class _Result:
 # ---------------------------------------------------------------- operations shared by HTML and JSON
 
 
-@_padded
 def _do_start(phone: str, consent_ok: bool, token: str) -> _Result:
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN, phone_page=True)
+    floor = _Floor()
+    try:
+        return _start_inner(phone, consent_ok, token, floor)
+    finally:
+        floor.finish()
+
+
+def _start_inner(phone: str, consent_ok: bool, token: str, floor: _Floor) -> _Result:
     nonce = _browser_nonce()
     out, err = _guard(
         lambda: get_service().start(
@@ -286,27 +368,39 @@ def _do_start(phone: str, consent_ok: bool, token: str) -> _Result:
             device_hash=_device_hash(),
             session_nonce=nonce,
             purpose="login",
+            device_tags=_known_device_tags(),
+            admit=floor.admit,
         )
     )
     # No challenge exists after a refused start, so every failure shows the number page again.
     if err:
         return _Result(False, err, phone_page=True)
+    if not out.ok and out.reason in _UNPADDED_REASONS:
+        floor.skip()
     if not out.ok or not out.public_id:
         return _Result(False, out.sentence or ps.UNAVAILABLE, phone_page=True)
     _remember_challenge(out, nonce)
     return _Result(True, out.sentence)
 
 
-@_padded
 def _do_resend(token: str) -> _Result:
     cid, nonce = _challenge_ids()
     if not cid:
         return _Result(False, ps.START_AGAIN, phone_page=True, drop=True)
     if _ip_throttled():
         return _Result(False, ps.TRY_AGAIN)
+    floor = _Floor()
+    try:
+        return _resend_inner(cid, nonce, token, floor)
+    finally:
+        floor.finish()
+
+
+def _resend_inner(cid: str, nonce: str | None, token: str, floor: _Floor) -> _Result:
     out, err = _guard(
         lambda: get_service().resend(
-            cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash()
+            cid, nonce, turnstile_token=token[:4096], ip=phone_client_ip(request), device_hash=_device_hash(),
+            device_tags=_known_device_tags(), admit=floor.admit,
         )
     )
     if err:
@@ -315,6 +409,8 @@ def _do_resend(token: str) -> _Result:
         session[_K_MSG] = out.sentence
         session[_K_SENT_AT] = time.time()
         return _Result(True, out.sentence)
+    if out.reason in _UNPADDED_REASONS:
+        floor.skip()
     ended = out.reason == ps.R_NO_CHALLENGE
     return _Result(False, out.sentence, phone_page=ended, drop=ended)
 
@@ -327,7 +423,8 @@ def _do_verify(code: str) -> _Result:
         return _Result(False, ps.TRY_AGAIN)
     approved, err = _guard(
         lambda: get_service().check(
-            cid, nonce, code[:32], device_hash=_device_hash(), ip=phone_client_ip(request)
+            cid, nonce, code[:32], device_hash=_device_hash(), ip=phone_client_ip(request),
+            device_tags=_known_device_tags(),
         )
     )
     if err:
@@ -335,6 +432,7 @@ def _do_verify(code: str) -> _Result:
     if not approved.approved:
         ended = approved.reason in _CHALLENGE_ENDED
         return _Result(False, approved.sentence, phone_page=ended, drop=ended)
+    _remember_known_device(approved.phone_e164)
     return _finish_login(approved)
 
 
@@ -607,6 +705,7 @@ def _no_server_timing() -> None:
 def register(app) -> None:
     """Attach the routes with bare endpoint names (the CSRF lists in ``backend/web/security.py`` match them)."""
     app.before_request(_no_server_timing)
+    app.after_request(_known_device_cookie_after)
     add = app.add_url_rule
     add("/login/phone", endpoint="login_phone_page", view_func=login_phone_page, methods=["GET"])
     add("/login/phone", endpoint="login_phone_start", view_func=login_phone_start, methods=["POST"])

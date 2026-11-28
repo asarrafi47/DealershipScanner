@@ -29,7 +29,7 @@
             <li><strong>Your account.</strong> A username, an email address if you gave one, your role, and for staff a password stored as a one-way hash. The account database is encrypted.</li>
             <li><strong>What you save and do on the site.</strong> Saved cars and searches, hidden dealerships, recent searches, cars you viewed or compared, and comments and reviews you post.</li>
             <li><strong>Counters for limits.</strong> To stop abuse we count sign-in codes and chat messages per phone number, device and network address. These counters store a one-way hash of the number or address, never the number or address itself, and never the text of a message.</li>
-            <li><strong>Cookies.</strong> A signed sign-in cookie, a security token for forms, and a random device cookie used only to count requests for rate limits.</li>
+            <li><strong>Cookies.</strong> A signed sign-in cookie, a security token for forms, and a random device cookie used only to count requests for rate limits, and, after you sign in by text, a cookie that lets the same browser be recognised for that number's sign-in limits (it holds keyed tags, not your number).</li>
         </ul>
         <p>We never see or keep your sign-in codes (our text-message provider creates and checks them) and we do not keep the text of the messages sent to you.</p>
 

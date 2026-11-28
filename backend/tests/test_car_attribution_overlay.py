@@ -240,7 +240,7 @@ def test_home_rails_carry_the_caveat(fleet, monkeypatch):
 
     monkeypatch.setattr(_home_dashboard_routes, "get_recent_viewed_car_ids", lambda uid, limit=12: [1, 2])
     monkeypatch.setattr(
-        _home_dashboard_routes, "get_cars_by_ids", lambda ids: [dict(CARS[0]), dict(CARS[1])]
+        _home_dashboard_routes, "get_cars_by_ids", lambda ids, **kw: [dict(CARS[0]), dict(CARS[1])]
     )
 
     by_id = {c["id"]: c for c in hd._recently_viewed_for_user(7)}

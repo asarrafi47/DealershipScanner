@@ -25,6 +25,7 @@ from backend.scanner.loop.config import (
     REASON_MAX_CHARS,
 )
 from backend.scanner.loop.scrub import clean_line
+from backend.utils.outbound_url import FORBIDDEN_REQUEST_HEADERS
 
 REJECT_CODES = (
     "schema", "unknown_dealer", "do_not_scan", "recipe_only_not_revived", "too_many_dealers", "blocked_egress",
@@ -231,6 +232,8 @@ def _check_recipe(row, dealer_id) -> None:
         _text(value, 512, "header value")
         if _CTRL_RE.search(name) or re.search(r"[\r\n\x00]", value):
             raise ParseError("header carries control characters")
+        if name.strip().lower() in FORBIDDEN_REQUEST_HEADERS:
+            raise ParseError("auth_headers may not set Host or a hop-by-hop header")
     if row["pagination"] not in PAGINATIONS:
         raise ParseError("unknown pagination")
     if not _is_int(row["vehicle_rows"]) or row["vehicle_rows"] < 0:

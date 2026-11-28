@@ -49,6 +49,7 @@ class SearchQuery:
     include_incomplete: bool | None = None
     include_flagged: bool = False
     exclude_dealer_ids: Any = None
+    min_price: Any = None
     limit: Any = None
 
     @classmethod

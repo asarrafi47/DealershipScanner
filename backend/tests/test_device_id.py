@@ -155,11 +155,17 @@ def test_the_routes_that_must_not_get_the_cookie_do_not():
         assert not dev.wants_device_cookie(path), path
 
 
-def test_the_cookie_is_a_rate_limit_key_only_rule_is_written_down():
+def test_the_cookie_never_skips_a_code_rule_is_written_down():
+    # sc_dev's hash is bound into the sc_kd recognised-device tags, which lift the all-sources
+    # ceiling and the number-wide lock, so the rule pinned here is the one that stays true:
+    # sc_dev never skips a code and, alone, changes no limit.
     text = (Path(dev.__file__)).read_text(encoding="utf-8")
-    assert "rate-limit key ONLY" in text and "never marks a browser trusted" in text
+    assert "rate-limit key and never skips a code" in text
+    assert "never enters a session or authorization decision" in text
+    assert "``sc_dev`` alone, without such a tag, changes no limit" in text
     tasks = (Path(__file__).resolve().parents[2] / "docs" / "auth_sms" / "TASKS.md").read_text(encoding="utf-8")
-    assert "`sc_dev` is a rate-limit key only" in tasks
+    assert "`sc_dev` is a rate-limit key and never skips a code" in tasks
+    assert "`sc_dev` alone changes no limit" in tasks
 
 
 def test_the_cookie_value_never_reaches_a_session_or_an_authorization_decision(app):

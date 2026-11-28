@@ -3,7 +3,7 @@
 A page opts in from its view (today: ``/`` and ``/find-dealers``). The rule is simple and
 does NOT rely on ``Vary: Cookie`` (Cloudflare ignores it when caching):
 
-* A request that carries no cookie this app sets (``session``, ``sc_dev``) and no
+* A request that carries no cookie this app sets (``session``, ``sc_dev``, ``sc_kd``) and no
   ``Authorization`` header is anonymous. Its response is rendered with no CSRF token, no
   CSP nonce and no per-user value, and is sent with :data:`PUBLIC_CACHE_CONTROL`, a weak
   ETag and 304 handling.
@@ -47,10 +47,12 @@ PRIVATE_CACHE_CONTROL = "private, no-cache"
 
 
 def app_cookie_names() -> tuple[str, ...]:
-    """Every cookie this app sets: the Flask session and the device cookie."""
+    """Every cookie this app sets: the Flask session, the device cookie and the phone sign-in
+    recognised-device cookie."""
+    from backend.auth.phone.known_device import COOKIE_NAME as KNOWN_DEVICE_COOKIE
     from backend.utils.device_id import COOKIE_NAME as DEVICE_COOKIE
 
-    return (current_app.config.get("SESSION_COOKIE_NAME") or "session", DEVICE_COOKIE)
+    return (current_app.config.get("SESSION_COOKIE_NAME") or "session", DEVICE_COOKIE, KNOWN_DEVICE_COOKIE)
 
 
 def anonymous_cacheable_request() -> bool:

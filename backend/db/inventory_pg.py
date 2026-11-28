@@ -159,9 +159,11 @@ def pg_connect():
 #
 # ``INVENTORY_REQUEST_CONN_REUSE=0`` turns the reuse off (connect-per-call everywhere).
 #
-# ``WEB_PG_STATEMENT_TIMEOUT_MS`` (unset or 0 = off, the default) adds
-# ``-c statement_timeout=<ms>`` to every connection a web request thread opens while the
-# scope is active; never to the scanner, jobs, background threads or scripts.
+# ``WEB_PG_STATEMENT_TIMEOUT_MS`` (default 30000; 0 = off) adds
+# ``-c statement_timeout=<ms>`` and ``WEB_PG_IDLE_TX_TIMEOUT_MS`` (default 60000; 0 = off)
+# adds ``-c idle_in_transaction_session_timeout=<ms>`` to every connection a web request
+# thread opens while the scope is active; never to the scanner, jobs, background threads,
+# migrations or scripts.
 _request_scope = threading.local()
 
 
@@ -179,24 +181,46 @@ def request_conn_reuse_enabled() -> bool:
     return raw not in ("0", "false", "no", "off")
 
 
-def web_statement_timeout_ms() -> int:
-    """``WEB_PG_STATEMENT_TIMEOUT_MS`` as a positive int, or 0 (off)."""
-    raw = (os.environ.get("WEB_PG_STATEMENT_TIMEOUT_MS") or "").strip()
+_WEB_STATEMENT_TIMEOUT_DEFAULT_MS = 30_000
+_WEB_IDLE_TX_TIMEOUT_DEFAULT_MS = 60_000
+
+
+def _env_ms(name: str, default: int) -> int:
+    """Milliseconds from ``name``: unset or unparsable -> ``default``; 0 or less -> 0 (off)."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
     try:
-        v = int(float(raw)) if raw else 0
+        v = int(float(raw))
     except ValueError:
-        return 0
+        return default
     return v if v > 0 else 0
+
+
+def web_statement_timeout_ms() -> int:
+    """``WEB_PG_STATEMENT_TIMEOUT_MS`` (default 30000), or 0 (off)."""
+    return _env_ms("WEB_PG_STATEMENT_TIMEOUT_MS", _WEB_STATEMENT_TIMEOUT_DEFAULT_MS)
+
+
+def web_idle_tx_timeout_ms() -> int:
+    """``WEB_PG_IDLE_TX_TIMEOUT_MS`` (default 60000), or 0 (off)."""
+    return _env_ms("WEB_PG_IDLE_TX_TIMEOUT_MS", _WEB_IDLE_TX_TIMEOUT_DEFAULT_MS)
 
 
 def _web_request_connect_options(dsn: str) -> str | None:
     """libpq ``options`` for a connection opened inside a web request scope, or None."""
     if getattr(_request_scope, "active", False) is not True:
         return None
+    parts = []
     ms = web_statement_timeout_ms()
-    if not ms:
+    if ms:
+        parts.append(f"-c statement_timeout={ms}")
+    idle_ms = web_idle_tx_timeout_ms()
+    if idle_ms:
+        parts.append(f"-c idle_in_transaction_session_timeout={idle_ms}")
+    if not parts:
         return None
-    extra = f"-c statement_timeout={ms}"
+    extra = " ".join(parts)
     try:
         from psycopg.conninfo import conninfo_to_dict
 
