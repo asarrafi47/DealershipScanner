@@ -1137,6 +1137,8 @@ def test_an_approved_code_sets_the_recognised_device_cookie_and_the_next_start_s
         line = _set_cookie_line(rv, known_device.COOKIE_NAME)
         assert line is not None
         assert "HttpOnly" in line and "SameSite=Lax" in line and "Max-Age=" in line
+        # 90-day window plus the 31-day issue month: 121 days (the 400 days belong to sc_dev).
+        assert f"Max-Age={121 * 86400}" in line.split("; ")
         value = c.get_cookie(known_device.COOKIE_NAME).value
         assert E164 not in value and DIGITS not in value and numbers.hash_phone(E164) not in value
         device = stub.kwargs("check")["device"]

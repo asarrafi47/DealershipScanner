@@ -78,3 +78,11 @@ def test_renewing_replaces_the_older_tag_of_the_same_pair_and_drops_stale_tags()
     out = kd.parse(kd.updated((old, stale, other), PH, DEV, NOW))
     assert out == (kd.tag_for(PH, DEV, NOW), other)
     assert kd.known_device_days() == 90
+
+
+def test_the_cookie_lifetime_is_the_window_plus_one_issue_month(monkeypatch):
+    monkeypatch.delenv("AUTH_PHONE_KNOWN_DEVICE_DAYS", raising=False)
+    assert kd.known_device_days() == 90
+    assert kd.cookie_max_age_seconds() == 121 * 24 * 60 * 60
+    monkeypatch.setenv("AUTH_PHONE_KNOWN_DEVICE_DAYS", "30")
+    assert kd.cookie_max_age_seconds() == 61 * 24 * 60 * 60
