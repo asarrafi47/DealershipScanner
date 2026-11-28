@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.5.68] - 2026-11-28
+
+- **Scanner data correctness.** No migration.
+  - Recipe replay: a pagination walk cut short after page 1 (timeout, 408, 429, 5xx, 401/403) returns the cars it saw with a `truncated` reason (`replay_out`); the full and delta scans carry it as `feed_truncated`, and inventory reconcile skips that run (`skipped_reason=truncated_feed(...)`) so unseen cars stay active. A walk ending on 400/404/410, on an empty page, or on any error right after a page shorter than the first is still a normal end; complete replays are unchanged.
+  - Upsert stores VINs stripped and upper-cased (`storage_vin`), so a lower-case VIN updates the existing row. Existing lower-case rows are not rewritten.
+  - Scanner lock (`backend/scanner/scan_lock.py`): the PID file is written to a temp file and linked into place, so it is never empty; stale reclaim and release run under a lock on `<lock>.guard` and the reclaim swaps the file with one `os.replace`. Without hard links the create runs under that guard, an empty lock file younger than 5 s counts as held, and a guard that cannot be locked (e.g. over NFS) logs a warning and runs unguarded instead of failing. Temp files left by dead processes are removed on reclaim.
+  - Search parser: over / at least / from a money amount (`$`, `k`, `m`, `million`, `dollars`) give `min_price` (new filter in `search_cars`, hybrid search and chat; "over 500 hp" sets nothing), `A-B` / `between A and B` give both bounds when the high side is money and neither side is a year, `mi` / `miles` / `km` amounts are mileage, `m` / `million` scale prices. Phrases that parsed correctly before give the same output.
+  - Web boot: `migrate --exit-code-on-apply-failure 3` (default stays 1); the entrypoint stops the boot with an ERROR line when a migration file failed and was rolled back. Other migrate exit codes still warn and boot, and `MIGRATE_ON_BOOT=0` still skips it.
+  - Tests: `test_recipe_partial_replay.py`, `test_upsert_vin_case.py`, `test_scan_lock_races.py`, `test_query_parser_price_bounds.py`, `test_web_boot_migrate_failure.py`.
+
 ## [1.5.67] - 2026-11-28
 
 - **Input handling updates.** No migration; sign-in redirects, recipe proposals and replays, vision image fetches and the inventory CSV export keep working.
