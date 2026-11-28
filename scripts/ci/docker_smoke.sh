@@ -12,7 +12,7 @@
 # Each kind is checked twice:
 #   1. started as root (Docker's default, which is how Railway starts it) with a root-owned volume at
 #      /data that already holds a root-owned file from an "earlier deploy": the process must end up as
-#      uid 10001 and be able to write the old file and new ones;
+#      uid 10001 with no_new_privs set and be able to write the old file and new ones;
 #   2. started with --user 10001 directly and no volume: the image's own dirs must be enough.
 # What each kind must do on top:
 #   web        gunicorn answers GET /health with 200, every process in the container is uid 10001,
@@ -69,6 +69,10 @@ probe_user='
   touch "$HOME/.smoke" && rm "$HOME/.smoke"
   t="$(mktemp)" && rm "$t"
 '
+# Root start only: the wrapper's setpriv sets no_new_privs, so no setuid binary can raise privileges.
+probe_nnp='
+  grep -q "^NoNewPrivs:[[:space:]]*1" /proc/self/status || { echo "no_new_privs is not set" >&2; exit 1; }
+'
 probe_volume='
   echo more >> /data/seed-from-an-old-deploy
   echo new > /data/smoke-new
@@ -105,7 +109,7 @@ case "$kind" in
     )
 
     step "root start, root-owned volume: user, volume, uploads and logs"
-    run_wrapped -v "$vol:/data" -- "$probe_user $probe_volume
+    run_wrapped -v "$vol:/data" -- "$probe_user $probe_nnp $probe_volume
       touch /app/uploads/.w /app/comment_uploads/.w /app/logs/.w /opt/pgeocode/.w
       ! touch /app/backend/.w 2>/dev/null" || fail "root start probe"
 
@@ -182,7 +186,7 @@ print(\"scan lock ok\")"
     '
     step "root start, root-owned volume: import sweep, workspace link, scan lock"
     docker run --rm --network none -v "$vol:/data" -e KMAC_VAULT_AUTO=0 "$image" \
-      sh -c "$probe_user $probe_volume $scanner_probe" || fail "root start probe"
+      sh -c "$probe_user $probe_nnp $probe_volume $scanner_probe" || fail "root start probe"
 
     step "root start: the default command runs (idle without SCAN_FLEET) as $APP_UID"
     out="$(docker run --rm --network none -v "$vol:/data" -e KMAC_VAULT_AUTO=0 -e SCAN_FLEET=0 "$image" 2>&1)" \
@@ -258,10 +262,13 @@ PY
     # Docker's default seccomp profile refuses the unprivileged user namespace Chromium's sandbox
     # needs, so the sandboxed launches run with seccomp=unconfined (what a host that allows user
     # namespaces looks like). Under the default profile the launch must fail loudly, never fall back.
-    userns=(--security-opt seccomp=unconfined)
+    # apparmor=unconfined too: on Ubuntu 23.10+ hosts (GitHub's ubuntu-latest runners) AppArmor can
+    # also refuse unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1);
+    # where AppArmor is off, Docker ignores the option. The default-profile checks below keep both.
+    userns=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined)
 
     step "root start, root-owned volume, host allows user namespaces: sandboxed Chromium as $APP_UID"
-    run_wrapped -v "$vol:/data" "${userns[@]}" -- "$probe_user $probe_volume $dirs_probe $(browser_probe sandbox)" \
+    run_wrapped -v "$vol:/data" "${userns[@]}" -- "$probe_user $probe_nnp $probe_volume $dirs_probe $(browser_probe sandbox)" \
       || fail "root start sandbox probe"
 
     step "--user $APP_UID, host allows user namespaces: sandboxed Chromium"

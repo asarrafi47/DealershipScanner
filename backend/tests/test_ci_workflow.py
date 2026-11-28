@@ -360,3 +360,15 @@ def test_docker_smoke_script_is_executable_and_offline():
     assert "--network none" in body and "network create --internal" in body
     for kind in IMAGES:
         assert f"  {kind})" in body, kind
+
+
+def test_docker_job_lifts_the_runner_userns_restriction_before_the_discovery_smoke(docker_job):
+    lift = _run_index(docker_job, "kernel.apparmor_restrict_unprivileged_userns=0")
+    smoke = _run_index(docker_job, "scripts/ci/docker_smoke.sh discovery ")
+    assert lift < smoke
+    run = _steps(docker_job)[lift]["run"]
+    assert run.startswith("sudo sysctl -w ") and run.rstrip().endswith("|| true")
+    body = (REPO_ROOT / "scripts" / "ci" / "docker_smoke.sh").read_text(encoding="utf-8")
+    assert "userns=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined)" in body
+    # The default-profile checks run without those options and expect a loud refusal.
+    assert 'run_wrapped -- "$probe_user $(browser_probe refused)"' in body

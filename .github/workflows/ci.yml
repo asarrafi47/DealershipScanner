@@ -340,6 +340,13 @@ jobs:
       - name: Build discovery image
         run: docker build -f Dockerfile.discovery -t ds-discovery:ci .
 
+      # Ubuntu 24.04 runners set kernel.apparmor_restrict_unprivileged_userns=1, which can refuse the
+      # user namespace Chromium's sandbox needs even with seccomp=unconfined. Lift it on this
+      # ephemeral runner only (the smoke also passes apparmor=unconfined to the sandboxed checks);
+      # the smoke still checks that Docker's default profiles refuse the sandboxed launch loudly.
+      - name: Allow unprivileged user namespaces on the runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
       - name: Smoke-test discovery image
         run: scripts/ci/docker_smoke.sh discovery ds-discovery:ci
 
