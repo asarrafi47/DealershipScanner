@@ -15,7 +15,8 @@
 #   2. with APP_LINK_WORKSPACE=1 (the scanner image), points /app/workspace at
 #      $SCAN_DATA_DIR/workspace (default /data/workspace), as scripts/railway_scan_fleet.sh expects;
 #   3. runs the command as app through setpriv (util-linux, part of the Debian base image), with
-#      HOME=/home/app and no inheritable capabilities.
+#      HOME=/home/app, no inheritable capabilities and no_new_privs set (no setuid binary can raise
+#      privileges again; Chromium's namespace sandbox works with it).
 # Started as any other user (`docker run --user 10001`, or a platform that already dropped root),
 # it runs the command unchanged.
 #
@@ -70,4 +71,4 @@ case "${HOME:-/root}" in
 esac
 export USER=app LOGNAME=app
 
-exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups --inh-caps=-all -- "$@"
+exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups --inh-caps=-all --no-new-privs -- "$@"

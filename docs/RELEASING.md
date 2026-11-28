@@ -382,7 +382,7 @@ build time.
   `scripts/docker-entrypoint-app-user.sh`: started as root (Railway), it makes `/data` and
   everything under it that `app` does not own yet belong to `app` (scanner: also points
   `/app/workspace` at `$SCAN_DATA_DIR/workspace`), then runs the command as `app` through
-  `setpriv`. Started as another user it runs the command unchanged. The code under `/app`
+  `setpriv` with `no_new_privs` set. Started as another user it runs the command unchanged. The code under `/app`
   stays root-owned and read-only to `app`.
 - **Chromium sandbox (discovery).** Discovery launches Chromium with its sandbox
   (`backend/scanner/browser_gate.py`). The sandbox needs unprivileged user namespaces, which

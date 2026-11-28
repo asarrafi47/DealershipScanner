@@ -124,7 +124,7 @@ def test_scanner_keeps_the_fleet_command_and_links_the_workspace_onto_the_volume
 def test_wrapper_drops_to_app_with_setpriv_and_only_when_root():
     text = (ROOT / "scripts" / "docker-entrypoint-app-user.sh").read_text(encoding="utf-8")
     assert 'if [ "$(id -u)" != 0 ]; then\n  exec "$@"\nfi' in text
-    assert 'exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups --inh-caps=-all -- "$@"' in text
+    assert 'exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups --inh-caps=-all --no-new-privs -- "$@"' in text
     assert "APP_UID=10001" in text and "APP_GID=10001" in text
     # Only what app does not own yet is chowned, and symlinks are never followed.
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
