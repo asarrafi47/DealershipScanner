@@ -53,8 +53,64 @@ def require_browser(caller: str) -> None:
         )
 
 
+# Chromium sandbox (discovery image). Playwright adds --no-sandbox unless the launch passes
+# chromium_sandbox=True, so every scanner launch site splats chromium_sandbox_kwargs(). The sandbox
+# needs a non-root user (Dockerfile.discovery runs the worker as `app`) and a host that lets it create
+# its user namespace. DISCOVERY_CHROMIUM_NO_SANDBOX=1 is the operator's explicit opt-out for a host
+# where it cannot start; there is no silent fallback.
+NO_SANDBOX_ENV = "DISCOVERY_CHROMIUM_NO_SANDBOX"
+
+
+class BrowserSandboxError(RuntimeError):
+    """Chromium could not start with its sandbox on."""
+
+
+def chromium_sandbox_enabled() -> bool:
+    return (os.environ.get(NO_SANDBOX_ENV) or "").strip().lower() not in _TRUTHY
+
+
+def chromium_sandbox_kwargs() -> dict[str, bool]:
+    """Keyword arguments for ``chromium.launch(**...)``: the sandbox stays on unless opted out."""
+    enabled = chromium_sandbox_enabled()
+    if not enabled:
+        logger.warning("%s=1: Chromium runs WITHOUT its sandbox (operator opt-out)", NO_SANDBOX_ENV)
+    return {"chromium_sandbox": enabled}
+
+
+def sandbox_launch_error(caller: str, exc: BaseException) -> BaseException:
+    """The error to raise when a launch failed: with the sandbox on, a BrowserSandboxError that
+    names the opt-out (its ``__cause__`` is ``exc``); with the sandbox off, ``exc`` itself."""
+    if not chromium_sandbox_enabled():
+        return exc
+    root = hasattr(os, "geteuid") and os.geteuid() == 0
+    hint = (
+        "the process runs as root, and Chromium refuses to sandbox root: run it as a non-root user "
+        "(the discovery image's entrypoint drops to `app`)"
+        if root
+        else "the host may not allow the user namespaces the sandbox needs (seccomp profile, "
+        "kernel.unprivileged_userns_clone, a gVisor-style runtime)"
+    )
+    err = BrowserSandboxError(
+        f"{caller}: Chromium failed to launch with its sandbox on ({hint}). Fix the host, or set "
+        f"{NO_SANDBOX_ENV}=1 to run this host without the sandbox on purpose. Launch error: {str(exc)[:400]}"
+    )
+    err.__cause__ = exc
+    return err
+
+
 def describe() -> str:
     return "browser: allowed (discovery)" if browser_allowed() else "browser: forbidden (HTTP-only scan)"
 
 
-__all__ = ["BrowserForbidden", "browser_allowed", "http_only", "require_browser", "describe"]
+__all__ = [
+    "NO_SANDBOX_ENV",
+    "BrowserForbidden",
+    "BrowserSandboxError",
+    "browser_allowed",
+    "chromium_sandbox_enabled",
+    "chromium_sandbox_kwargs",
+    "describe",
+    "http_only",
+    "require_browser",
+    "sandbox_launch_error",
+]

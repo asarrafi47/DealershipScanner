@@ -7,8 +7,9 @@
 #
 #   git       core.hooksPath=scripts/git-hooks, so the pre-push VERSION rule runs in a fresh
 #             clone, and a local origin/main, which that hook needs for a new branch
-#   python    a Python 3.12 venv outside the clone, CPU-only torch FIRST, then
-#             requirements.txt + requirements-test.txt (the CI order, D-TC5), pinned ruff
+#   python    a Python 3.12 venv outside the clone, CPU-only torch FIRST, then the hashed
+#             lock requirements/ci.lock (requirements.txt + requirements-test.txt + the same
+#             torch), installed with CI's own command (D-TC5), pinned ruff
 #   pgeocode  the US postal table; backend/db/geo.py loads it at import, and a cold cache
 #             downloads from hosts the default cloud network policy blocks
 #   node      Node 20 at /opt/node20 (CI's version; the VM puts 22 first on PATH). Missing, it is
@@ -337,19 +338,34 @@ torch_install() {
   if "$VENV/bin/python" -c 'import importlib.metadata as m; m.version("torch")' >/dev/null 2>&1; then
     pip_run uninstall -y torch || true  # a non-CPU build is in the way
   fi
-  if pip_run install --retries 2 --timeout 30 --no-cache-dir torch --index-url "$TORCH_INDEX"; then return 0; fi
+  # The locked CPU torch (requirements/ci.lock, hashes included), so the requirements step
+  # finds the very wheel CI and the web image install.
+  local lock_torch="$TMP_ROOT/ds-cloud-torch.$$.txt"
+  awk '/^torch==/ { on = 1 } on { print; if ($0 !~ /\\$/) exit }' "$ROOT/requirements/ci.lock" >"$lock_torch"
+  if [ -s "$lock_torch" ] && pip_run install --retries 2 --timeout 30 --no-cache-dir \
+    --require-hashes --no-deps --only-binary :all: --index-url "$TORCH_INDEX" -r "$lock_torch"; then
+    rm -f "$lock_torch"
+    return 0
+  fi
+  rm -f "$lock_torch"
   FIXERR="CPU torch install failed. download.pytorch.org and download-r2.pytorch.org must be allowed (docs/CLOUD.md, Network access); see $STEP_LOG"
   return 1
 }
 
-reqs_digest() {  # what the pip install depends on: every requirements*.txt plus the torch index
-  { cat "$ROOT"/requirements*.txt; printf '%s\n' "$TORCH_INDEX"; } | sha256_stdin
+reqs_digest() {  # what the pip install depends on: every requirements*.txt, the locks, the torch index
+  local f
+  {
+    for f in "$ROOT"/requirements*.txt "$ROOT"/requirements/*.lock; do
+      if [ -f "$f" ]; then cat "$f"; fi
+    done
+    printf '%s\n' "$TORCH_INDEX"
+  } | sha256_stdin
 }
 
 reqs_ok() {
   local want have_digest
-  if [ ! -f "$ROOT/requirements.txt" ] || [ ! -f "$ROOT/requirements-test.txt" ]; then
-    DETAIL="requirements.txt or requirements-test.txt not found under $ROOT"
+  if [ ! -f "$ROOT/requirements/ci.lock" ]; then
+    DETAIL="requirements/ci.lock not found under $ROOT"
     return 1
   fi
   # CPU torch comes first, and a requirements install must not have replaced it with the CUDA build.
@@ -357,7 +373,7 @@ reqs_ok() {
   want="$(reqs_digest)"
   have_digest="$(cat "$VENV/.ds-requirements.sha256" 2>/dev/null || true)"
   if [ "$FORCE" = 0 ] && [ "$want" = "$have_digest" ]; then
-    DETAIL="requirements.txt + requirements-test.txt installed (digest ${want:0:8})"
+    DETAIL="requirements/ci.lock installed (digest ${want:0:8})"
     return 0
   fi
   if [ "$FORCE" = 1 ]; then DETAIL="--force"; else DETAIL="requirements changed since the last install, or none yet"; fi
@@ -371,8 +387,9 @@ reqs_install() {
     return 1
   fi
   if ! pip_run install --retries 3 --timeout 60 --no-cache-dir \
-    -r "$ROOT/requirements.txt" -r "$ROOT/requirements-test.txt"; then
-    FIXERR="pip install -r requirements.txt -r requirements-test.txt failed; see $STEP_LOG"
+    --require-hashes --no-deps --only-binary :all: --extra-index-url "$TORCH_INDEX" \
+    -r "$ROOT/requirements/ci.lock"; then
+    FIXERR="pip install --require-hashes -r requirements/ci.lock failed; see $STEP_LOG"
     return 1
   fi
   reqs_digest >"$VENV/.ds-requirements.sha256"

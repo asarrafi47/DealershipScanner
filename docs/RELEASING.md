@@ -329,6 +329,52 @@ Verify: `python -m pytest backend/tests/test_secret_scan.py -q -p no:cacheprovid
 (scratch repositories, no network), and `python3 scripts/secret_scan.py --all` prints
 `secret_scan: OK`.
 
+## Dependencies and base images
+
+The images and CI install exactly what is locked, checked by hash. Nothing is resolved at
+build time.
+
+- **Python locks.** `requirements*.txt` stay the edited inputs (floors and caps). The locks
+  in `requirements/` are generated from them by `scripts/lock_requirements.sh` (uv, CPython
+  3.12, Linux x86_64; every file of each pinned version is hashed, so aarch64 Linux installs
+  them too): `web.lock` (Dockerfile.web), `scanner.lock` (Dockerfile.scanner),
+  `discovery.lock` (Dockerfile.discovery), `ci.lock` (the CI test jobs) and `pip-audit.lock`
+  (CI's audit tool). Everything installs with
+  `pip install --require-hashes --no-deps --only-binary :all: -r requirements/<x>.lock`.
+  After editing a `requirements*.txt`, run `scripts/lock_requirements.sh` and commit the
+  locks in the same commit; `backend/tests/test_requirements_locks.py` fails otherwise. To
+  move everything to the newest allowed versions, run `scripts/lock_requirements.sh --upgrade`.
+- **torch.** The one torch pin is `requirements/torch-cpu.in` (the CPU build, from
+  `https://download.pytorch.org/whl/cpu`). The web image and CI install the same wheel from
+  `web.lock` and `ci.lock`, so CI's pip install line carries `--extra-index-url` for that
+  index; the hashes decide which file is accepted from either index.
+- **Audit.** CI runs `scripts/ci/audit_locks.sh`, which audits every lock with pip-audit
+  `--strict`, torch included (it strips the `+cpu` suffix in a scratch copy, because the
+  advisory data knows only the public version). A finding is fixed by raising the floor and
+  relocking. An advisory no floor can fix goes into `AUDIT_IGNORES` in that script with a
+  reason, and `test_requirements_hygiene.py` must list it too.
+- **Base images.** All three Dockerfiles use one `python:3.12.N-slim-<debian>@sha256:<digest>`,
+  where the digest is the multi-arch index's (media type
+  `application/vnd.oci.image.index.v1+json`), not one platform's manifest. To bump it, read
+  the top-level `Digest:` of `docker buildx imagetools inspect python:3.12-slim` (or of the
+  new patch tag; `curl -s https://hub.docker.com/v2/repositories/library/python/tags/<tag>`
+  shows the same `digest`), and change the tag, the comment and the digest in all three
+  files; `backend/tests/test_dockerfiles.py` fails when they differ. CI's Postgres service and
+  `scripts/ci/docker_smoke.sh` pin `pgvector/pgvector:0.8.1-pg18` the same way.
+- **Runtime user.** Every image has user `app` (uid/gid 10001) and enters through
+  `scripts/docker-entrypoint-app-user.sh`: started as root (Railway), it makes `/data` and
+  everything under it that `app` does not own yet belong to `app` (scanner: also points
+  `/app/workspace` at `$SCAN_DATA_DIR/workspace`), then runs the command as `app` through
+  `setpriv`. Started as another user it runs the command unchanged. The code under `/app`
+  stays root-owned and read-only to `app`.
+- **Chromium sandbox (discovery).** Discovery launches Chromium with its sandbox
+  (`backend/scanner/browser_gate.py`). The sandbox needs unprivileged user namespaces, which
+  Docker's default seccomp profile refuses; a host that cannot start it makes the launch fail
+  with an error naming `DISCOVERY_CHROMIUM_NO_SANDBOX`. Setting that variable to `1` is the
+  operator's explicit, logged opt-out; there is no silent fallback.
+- **CI image check.** The `docker-images` job builds the three images and runs
+  `scripts/ci/docker_smoke.sh <web|scanner|discovery> <image>`, which also runs locally.
+
 ## CI runs per release
 
 A branch with an open PR to `main` runs CI twice per push: once as `push` (concurrency

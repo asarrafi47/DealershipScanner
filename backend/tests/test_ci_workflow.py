@@ -10,9 +10,12 @@ module pins the parts later phases rely on:
   on main from P2B.5), ``needs: lint``, the timeouts, and no job-level ``if:``
   on them (a skipped job reports success and would mask a red run);
 - the exact ruff pin;
-- the install: CPU torch first (D-TC5), then requirements.txt plus
-  requirements-test.txt;
-- the offline selection, the network guard, node, and the junit artifact.
+- the install: the hashed lock requirements/ci.lock (requirements.txt plus
+  requirements-test.txt plus the CPU torch of D-TC5), with --require-hashes,
+  --no-deps and the PyTorch CPU index;
+- the offline selection, the network guard, node, and the junit artifact;
+- the docker-images job (needs lint, read-only, no secrets, actions pinned by
+  SHA) that builds the three images and runs scripts/ci/docker_smoke.sh.
 
 PyYAML parses the bare key ``on`` as the boolean ``True`` (YAML 1.1), hence
 ``d.get("on", d.get(True))``. pyyaml is declared in requirements-test.txt, so
@@ -41,6 +44,9 @@ TIMEOUT_MINUTES = {"lint": 5, "pytest": 30, "pytest-pg": 15}
 OFFLINE_SELECTION = "not integration and not slow and not pg"
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 JUNIT_PATH = "reports/offline.xml"
+CI_LOCK = "requirements/ci.lock"
+DOCKER_JOB = "docker-images"
+IMAGES = ("web", "scanner", "discovery")
 
 
 @pytest.fixture(scope="module")
@@ -179,29 +185,36 @@ def test_ruff_is_pinned_exactly(jobs):
 
 
 @pytest.mark.parametrize("job_id", ["pytest", "pytest-pg"])
-def test_cpu_torch_installs_before_the_requirements(jobs, job_id):
+def test_jobs_install_the_hashed_ci_lock_with_cpu_torch(jobs, job_id):
     job = jobs[job_id]
-    torch_i = _run_index(job, "pip install torch")
-    torch_argv = shlex.split(_steps(job)[torch_i]["run"])
-    assert _opt(torch_argv, "--index-url") == CPU_TORCH_INDEX
+    i = _run_index(job, "-r " + CI_LOCK)
+    argv = shlex.split(_steps(job)[i]["run"])
+    assert argv[:2] == ["pip", "install"]
+    files = [argv[k + 1] for k, a in enumerate(argv) if a == "-r"]
+    assert files == [CI_LOCK], argv
+    for flag in ("--require-hashes", "--no-deps", "--only-binary"):
+        assert flag in argv, (flag, argv)
+    # The CPU torch wheel lives only on the PyTorch index; the hashes pin which file is taken.
+    assert _opt(argv, "--extra-index-url") == CPU_TORCH_INDEX
+    # Nothing installs project packages any other way (an unhashed torch or requirements install).
+    for k, step in enumerate(_steps(job)):
+        run = step.get("run") or ""
+        if k == i:
+            continue
+        assert not re.search(r"pip install[^\n]*(\btorch\b|-r requirements[\w-]*\.txt)", run), run
 
-    req_i = _run_index(job, "-r requirements.txt")
-    req_argv = shlex.split(_steps(job)[req_i]["run"])
-    assert req_argv[:2] == ["pip", "install"]
-    files = [req_argv[i + 1] for i, a in enumerate(req_argv) if a == "-r"]
-    assert files == ["requirements.txt", "requirements-test.txt"], req_argv
-    # Torch first, or pip resolves sentence-transformers to the CUDA wheel.
-    assert torch_i < req_i
+
+def test_pytest_job_runs_pip_check_after_the_install(jobs):
+    job = jobs["pytest"]
+    assert _run_index(job, "pip check") > _run_index(job, "-r " + CI_LOCK)
 
 
 @pytest.mark.parametrize("job_id", ["pytest", "pytest-pg"])
-def test_pip_cache_covers_every_requirements_file(jobs, job_id):
+def test_pip_cache_is_keyed_on_the_locks(jobs, job_id):
     job = jobs[job_id]
     cfg = _steps(job)[_uses_index(job, "actions/setup-python")]["with"]
     assert cfg["cache"] == "pip"
-    pattern = cfg["cache-dependency-path"]
-    for name in ("requirements.txt", "requirements-test.txt"):
-        assert fnmatch.fnmatch(name, pattern), (name, pattern)
+    assert fnmatch.fnmatch(CI_LOCK, cfg["cache-dependency-path"]), cfg
 
 
 def test_requirements_test_pins_exact_versions():
@@ -271,7 +284,10 @@ def test_pg_job_uses_a_pgvector_service_at_prods_major(jobs):
     job = jobs["pytest-pg"]
     svc = job["services"]["postgres"]
     # D-TC3: prod's major (18) with a pinned pgvector 0.8.x; a plain postgres image has no vector.
-    assert re.fullmatch(r"pgvector/pgvector:0\.8\.\d+-pg18", svc["image"]), svc["image"]
+    # Pinned by index digest, the same pin the docker smoke uses.
+    assert re.fullmatch(r"pgvector/pgvector:0\.8\.\d+-pg18@sha256:[0-9a-f]{64}", svc["image"]), svc["image"]
+    smoke = (REPO_ROOT / "scripts" / "ci" / "docker_smoke.sh").read_text(encoding="utf-8")
+    assert svc["image"] in smoke
     assert svc["env"]["POSTGRES_PASSWORD"] == "postgres"
     assert "pg_isready" in svc["options"]
     assert "5432:5432" in [str(p) for p in svc["ports"]]
@@ -291,3 +307,56 @@ def test_pg_job_uploads_its_junit_report_even_when_tests_fail(jobs):
     assert step.get("if") == "always()"
     assert step["with"]["path"] == "reports/pg.xml"
     assert _opt(_pytest_args(job), "--junitxml") == "reports/pg.xml"
+
+
+# --- docker-images ------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def docker_job(jobs) -> dict:
+    assert DOCKER_JOB in jobs, f"{DOCKER_JOB} job missing"
+    return jobs[DOCKER_JOB]
+
+
+def test_docker_job_needs_lint_and_has_a_timeout(docker_job):
+    assert _needs(docker_job) == ["lint"]
+    assert docker_job["timeout-minutes"] == 45
+    assert "if" not in docker_job
+
+
+def test_docker_job_holds_no_secrets_and_pushes_nothing(docker_job):
+    text = yaml.safe_dump(docker_job)
+    assert "secrets." not in text
+    assert "permissions" not in docker_job or docker_job["permissions"] == {"contents": "read"}
+    for run in _runs(docker_job):
+        assert not re.search(r"docker\s+(push|login)|--push\b", run), run
+
+
+def test_every_action_in_the_workflow_is_pinned_by_sha(jobs):
+    for job_id, job in jobs.items():
+        for step in _steps(job):
+            uses = step.get("uses")
+            if uses:
+                assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), (job_id, uses)
+
+
+@pytest.mark.parametrize("image", IMAGES)
+def test_docker_job_builds_and_smokes_each_image(docker_job, image):
+    build = _run_index(docker_job, f"-f Dockerfile.{image} ")
+    argv = shlex.split(_steps(docker_job)[build]["run"])
+    assert argv[:2] == ["docker", "build"], argv
+    tag = _opt(argv, "-t")
+    smoke = _run_index(docker_job, f"scripts/ci/docker_smoke.sh {image} ")
+    assert shlex.split(_steps(docker_job)[smoke]["run"]) == ["scripts/ci/docker_smoke.sh", image, tag]
+    assert smoke > build
+
+
+def test_docker_smoke_script_is_executable_and_offline():
+    smoke = REPO_ROOT / "scripts" / "ci" / "docker_smoke.sh"
+    import os
+
+    assert os.access(smoke, os.X_OK)
+    body = smoke.read_text(encoding="utf-8")
+    assert "--network none" in body and "network create --internal" in body
+    for kind in IMAGES:
+        assert f"  {kind})" in body, kind

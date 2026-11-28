@@ -1,24 +1,31 @@
-FROM python:3.12-slim
+# Base image, pinned by digest: python:3.12.16-slim-trixie, which python:3.12-slim pointed at on
+# 2026-11-28. The digest is the multi-arch image INDEX (media type application/vnd.oci.image.index.v1+json),
+# not one platform's manifest, so amd64 (Railway) and arm64 hosts resolve the same pin. To bump, read the
+# top-level "Digest:" of `docker buildx imagetools inspect python:3.12-slim` (or of the new patch tag) and
+# change the tag and digest in Dockerfile.web, Dockerfile.scanner and Dockerfile.discovery together;
+# backend/tests/test_dockerfiles.py fails when the three differ.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
-# System packages: fetch/TLS tools and build deps. No browser and none of
-# Chromium's system libraries (P3.8, D-SEC1 (a)).
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl wget ca-certificates gnupg git \
-    # Build deps for some Python packages
-    gcc g++ libffi-dev \
-    && rm -rf /var/lib/apt/lists/*
+# No compilers or fetch tools (git, curl, wget, gnupg): every locked package installs from a wheel
+# (--only-binary below), and nothing at runtime shells out to them. ca-certificates is already in the
+# base image. No browser and none of Chromium's system libraries (P3.8, D-SEC1 (a)).
+
+# Runtime user (uid/gid 10001). The image does not switch to it with USER: Railway starts the
+# container as root with a root-owned volume at /data, so scripts/docker-entrypoint-app-user.sh
+# (the ENTRYPOINT) makes /data writable for app and then runs the command as app.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/app --create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
-# Install Python deps first (layer cache)
-COPY requirements*.txt ./
-# CPU-only torch first (P15B.4, D-TC5): web only embeds with sentence-transformers on CPU, and
-# the default PyPI linux wheel drags in the multi-GB nvidia-* CUDA stack. With torch already
-# satisfied from the CPU index, the next install skips it. Pinned to the version the dev venv
-# and sentence-transformers>=2.2 are exercised against; bump it together with CI's torch step.
-ARG TORCH_VERSION=2.12.1
-RUN pip install --no-cache-dir "torch==${TORCH_VERSION}" --index-url https://download.pytorch.org/whl/cpu
-RUN pip install --no-cache-dir gunicorn[gthread] -r requirements-web.txt
+# Python deps from the hashed lock (scripts/lock_requirements.sh): exact versions, every file checked
+# against its sha256, nothing resolved at build time, no source builds. The lock pins the CPU-only torch
+# wheel (P15B.4, D-TC5; the one torch pin is requirements/torch-cpu.in), which only the PyTorch CPU index
+# serves; the hashes keep a same-named package on either index from being installed instead.
+COPY requirements/web.lock requirements/web.lock
+RUN pip install --no-cache-dir --require-hashes --no-deps --only-binary :all: \
+        --extra-index-url https://download.pytorch.org/whl/cpu -r requirements/web.lock \
+    && pip check
 
 # Bake the pgeocode US postal table (~5.6 MB from GeoNames) into the image.
 # backend/db/geo.py builds pgeocode.Nominatim("us") at import, and pgeocode
@@ -30,7 +37,8 @@ RUN pip install --no-cache-dir gunicorn[gthread] -r requirements-web.txt
 # before (downloads on first geocode, errors if the cache dir is read-only).
 ENV PGEOCODE_DATA_DIR=/opt/pgeocode
 RUN python -c "import pgeocode; pgeocode.Nominatim('us')" \
-    || echo "pgeocode cache bake failed; runtime will fetch on first geocode"
+    || echo "pgeocode cache bake failed; runtime will fetch on first geocode"; \
+    mkdir -p /opt/pgeocode && chown -R app:app /opt/pgeocode
 
 # Bake the embedding model (P15B.3) at the pinned revision, so web never fetches from
 # huggingface.co at start. backend/vector/embedding_model.py is stdlib-only and is loaded by
@@ -69,9 +77,14 @@ COPY . .
 # then precompressed .gz/.br siblings for /static (served by backend/web/static.py::_static_view).
 RUN python scripts/build_static_compressed.py --quiet
 
+# The code stays root-owned (read-only to app). app writes only /data (the volume: user SQLite files),
+# the upload dirs (DEALER_UPLOAD_ROOT and COMMENT_UPLOAD_DIR default to these) and logs/.
+RUN install -d -o app -g app /data /app/uploads /app/comment_uploads /app/logs \
+    && chmod +x /app/scripts/docker-entrypoint-app-user.sh /app/scripts/docker-entrypoint-web.sh
+
 EXPOSE 8000
 
-RUN chmod +x /app/scripts/docker-entrypoint-web.sh
-
-# Shell entrypoint expands $PORT (Railway) and preloads kmac vault when reachable.
-ENTRYPOINT ["/app/scripts/docker-entrypoint-web.sh"]
+# The app-user wrapper drops root, then the web entrypoint expands $PORT (Railway), preloads the kmac
+# vault when reachable, migrates and starts gunicorn. A command appended by Railway (web-cards' start
+# command) or `docker run IMAGE cmd` reaches the web entrypoint as arguments and runs as app too.
+ENTRYPOINT ["/app/scripts/docker-entrypoint-app-user.sh", "/app/scripts/docker-entrypoint-web.sh"]

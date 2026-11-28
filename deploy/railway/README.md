@@ -256,7 +256,12 @@ DEALER_PORTAL_DB_PATH=/data/dealer_portal.db
 SCANNER_VDP_DOWNLOAD_IMAGES=0
 ```
 
-The volume holds databases only. Vehicle photos are served from the dealer's own CDN via the
+The container runs as user `app` (uid/gid 10001), not root. Railway starts it as root with
+the volume root-owned; `scripts/docker-entrypoint-app-user.sh` (every image's ENTRYPOINT)
+then gives `app` `/data` and every file under it that `app` does not own yet (users.db and
+its WAL/SHM files from earlier root-run deploys included), and runs the web entrypoint as
+`app`. A file a root shell later creates there (`railway ssh` runs as root) is fixed on the
+next boot. The volume holds databases only. Vehicle photos are served from the dealer's own CDN via the
 URLs in `cars.gallery`, so the scanner does not save image bytes. If an earlier deploy set
 `SCANNER_VDP_IMAGE_DOWNLOAD_DIR` or `INVENTORY_DB_PATH`, delete those variables — nothing
 reads them.

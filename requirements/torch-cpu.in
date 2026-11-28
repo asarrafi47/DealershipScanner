@@ -1,0 +1,4 @@
+# The one torch pin (CPU build). scripts/lock_requirements.sh resolves it from
+# https://download.pytorch.org/whl/cpu into requirements/web.lock and requirements/ci.lock,
+# so the web image and CI install the same wheel. Bump it here, then rerun the script.
+torch==2.15.0
