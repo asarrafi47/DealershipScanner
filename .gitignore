@@ -187,3 +187,21 @@ frontend/static/**/*.gz
 frontend/static/**/*.br
 # Concatenated site stylesheet (backend/web/css_bundle.py); rebuilt by build_static_compressed.py and on demand.
 frontend/static/css/site.bundle.css
+
+# Secrets and secret-shaped files (supply-chain hardening; scripts/secret_scan.py blocks them too).
+# Env files: every .env variant except the committed template.
+.env.*
+!.env.example
+*.env
+prod.env
+# Keys, certificates and credential bundles
+*.pem
+*.p8
+*.key
+# Database dumps (plain and encrypted) and browser network captures
+*.dump
+*.dump.enc
+*.sql.gz
+*.har
+# IDE project files (local per developer)
+.idea/

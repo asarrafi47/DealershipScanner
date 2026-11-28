@@ -11,14 +11,83 @@
 # is the sha the remote itself reported for main ($remote_sha), never the local
 # origin/main, which may be stale. CI's release-guard job runs the same script.
 #
+# Every pushed ref, main and tags included, first gets the secret scan:
+# scripts/secret_scan.py --range <remote sha>..<local sha> refuses when a blob
+# the pushed commits add holds a provider key, a private key, a JWT, a password
+# hash, a database URL with a real password or a secret assignment, when it
+# holds a value of this clone's own .env files (--local-env), or when its path
+# is a SQLite file, a run artifact under workspace/, a HAR, an env file, a key
+# or credential file, a dump or a bundle. A new ref, or a remote sha this clone
+# has not fetched, is scanned as "the commits on no remote-tracking ref".
+# Deletions publish nothing and are skipped. Benign fixtures are allowlisted in
+# scripts/secret_scan_allowlist.txt. CI's secret-scan job scans the pushed range
+# again.
+#
+# git push --no-verify is the only bypass, and it skips every check in this hook.
+#
+# Trusted copies: the branch being pushed must not supply the code that judges it. So the
+# secret scan and the release guard run from this remote's main as last fetched
+# (refs/remotes/<remote>/main, e.g. origin/main), extracted to a temporary directory, not from
+# the work tree. Only when that main has no copy of a script yet (the release that adds it),
+# or this clone has no remote-tracking main, does the work-tree copy run, with a WARN line
+# naming it. `git fetch` keeps the trusted copies current. The hook file itself is still the
+# work tree's while core.hooksPath is scripts/git-hooks; scripts/install_git_hooks.sh installs
+# the hooks from origin/main into a directory outside the work tree instead
+# (docs/RELEASING.md, "One-time setup").
+#
 # Install once per clone:  git config core.hooksPath scripts/git-hooks
+#                      or: scripts/install_git_hooks.sh   (hooks from origin/main)
 # Bump:                     scripts/bump_version.sh patch|minor|major
 remote="$1"
 zero=0000000000000000000000000000000000000000
-guard="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/release_guard.py"
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+
+trusted_dir="$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")" || exit 1
+trap 'rm -rf "$trusted_dir"' EXIT
+trusted_ref=""
+for ref in "refs/remotes/$remote/main" refs/remotes/origin/main; do
+  if git rev-parse --verify -q "$ref^{commit}" >/dev/null 2>&1; then
+    trusted_ref="$ref"
+    break
+  fi
+done
+
+# trusted_copy <repo path>: print the path of the copy to run (trusted, or the work tree's with a WARN).
+trusted_copy() {
+  name="$(basename "$1")"
+  if [ -n "$trusted_ref" ] && git cat-file -e "$trusted_ref:$1" 2>/dev/null \
+    && git show "$trusted_ref:$1" >"$trusted_dir/$name" 2>/dev/null; then
+    printf '%s\n' "$trusted_dir/$name"
+    return 0
+  fi
+  echo "pre-push: WARN: running the work tree's $1 (${trusted_ref:-no remote-tracking main} has no copy); it comes from the branch being pushed." >&2
+  printf '%s\n' "$top/$1"
+}
+
+scan="$(trusted_copy scripts/secret_scan.py)"
+guard="$(trusted_copy scripts/release_guard.py)"
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue            # deleting a remote ref
+
+  # Secret scan, for every ref that publishes commits.
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "pre-push: python3 not found; cannot run $scan." >&2
+    exit 1
+  fi
+  if [ ! -f "$scan" ]; then
+    echo "pre-push: $scan is missing; refusing the push." >&2
+    exit 1
+  fi
+  old="$remote_sha"
+  if [ "$old" != "$zero" ] && ! git cat-file -e "$old^{commit}" 2>/dev/null; then
+    old="$zero"                                     # remote moved since our last fetch
+  fi
+  # </dev/null: the ref list on stdin belongs to this loop, not to the scan.
+  if ! python3 "$scan" --range "$old..$local_sha" --local-env </dev/null; then
+    echo "pre-push: refused the push of $local_ref to $remote (secret scan above)." >&2
+    exit 1
+  fi
 
   # Main: VERSION must rise and CHANGELOG.md needs the section. Checked before
   # the tag skip, so `git push origin <tag>:main` is judged too.

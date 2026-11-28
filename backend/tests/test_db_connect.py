@@ -434,14 +434,25 @@ def test_guard_detects_the_legacy_shape() -> None:
     assert _violations("url = re.search(\n    r'^INVENTORY_DATABASE_URL=(.+)$', open('.env').read())\n")
 
 
+# Scripts that read .env for something other than a DSN. Each entry needs a reason.
+_DOTENV_READERS = {
+    # --local-env: collects the clone's own .env values only to refuse pushing them; it is
+    # stdlib-only (the pre-push hook runs it from a temporary copy) and never connects anywhere.
+    "scripts/secret_scan.py",
+}
+
+
 def test_no_script_defines_dsn_or_parses_dotenv() -> None:
     files = _script_files()
     assert len(files) > 50  # the scan actually saw the scripts
-    bad = {
-        str(p.relative_to(REPO_ROOT)): v
-        for p in files
-        if (v := _violations(p.read_text(encoding="utf-8", errors="replace")))
-    }
+    bad = {}
+    for p in files:
+        rel = str(p.relative_to(REPO_ROOT))
+        v = _violations(p.read_text(encoding="utf-8", errors="replace"))
+        if rel in _DOTENV_READERS:
+            v = [x for x in v if not x.startswith("opens .env by path")]
+        if v:
+            bad[rel] = v
     assert bad == {}, (
         "use backend.db.connect.inventory_dsn()/connect() instead of a private DSN "
         f"helper or a hand-rolled .env parser: {bad}"
