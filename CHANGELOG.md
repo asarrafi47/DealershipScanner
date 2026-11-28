@@ -4,8 +4,6 @@
 
 ## [1.5.67] - 2026-11-28
 
-- test only, no runtime change: `backend/tests/test_admin_owner_and_review_flag.py` seeds cars through the shared `sqlite_inventory` fixture and gets its users store from `app_factory`, so it adds no new SQLite constructs (`test_no_new_sqlite_beyond_allowlist`).
-
 - **Input handling updates.** No migration; sign-in redirects, recipe proposals and replays, vision image fetches and the inventory CSV export keep working.
   - Redirect target validation: `/dev/login` and `/dev/manifest/login` share one `next=` check (`backend/utils/redirect_target.py`). Control characters, whitespace and backslashes are refused, and the value that is returned must have an empty scheme and netloc. The login redirect percent-encodes the original path, so paths with spaces still come back after sign-in.
   - Outbound address check (`backend/utils/outbound_url.py`: `vet_destination`, `guarded_request`, `guarded_curl_request`), used by recipe replay (requests and curl_cffi paths, so proposal validation too), the enrichment image fetch and the vision image fetch. Every hop, redirects included, is resolved once and refused when any address is non-global, and the connection goes to the vetted address (TLS still checks the original name). Recipe headers stay on the recipe's host, and Host and hop-by-hop names are refused in recipe `auth_headers`. Replay follows at most 10 redirects.
@@ -14,6 +12,8 @@
   - Owner admin protection: only the env-configured owner admin (`APP_ADMIN_*`) can reset its own password, change its email or username, or suspend itself. Delete and demote stay blocked.
   - Review flag: a car with `marked_for_review` is kept off every public car route and list (car page, `/api/cars/<id>`, compare, saved, home lists). Admin views still show it, and only site admins can change the flag.
   - Tests: `backend/tests/test_redirect_target.py`, `test_outbound_guarded_request.py`, `test_csv_cells.py`, `test_admin_owner_and_review_flag.py`.
+- test only, no runtime change: `backend/tests/test_admin_owner_and_review_flag.py` seeds cars through the shared `sqlite_inventory` fixture and gets its users store from `app_factory`, so it adds no new SQLite constructs (`test_no_new_sqlite_beyond_allowlist`).
+- Comment, docstring and test-name wording only, no runtime change: `backend/utils/redirect_target.py`, `backend/utils/outbound_url.py` and their tests state the rules directly (refuse control characters, whitespace and backslashes; a redirect target must be a same-site path; each outbound hop is resolved once and its vetted address is the one used).
 
 ## [1.5.66] - 2026-11-28
 
