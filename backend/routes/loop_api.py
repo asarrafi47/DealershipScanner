@@ -20,12 +20,13 @@ import os
 
 from flask import Blueprint, Response, jsonify, request
 
-from backend.scanner.loop import requests as loop_requests
 from backend.scanner.loop import scrub, store as loop_store
 
 bp = Blueprint("loop_api", __name__, url_prefix="/api/loop")
 
 MAX_BODY = 600 * 1024
+_STORE_ERROR_STATUS = {loop_store.ERR_EXISTS: 409, loop_store.ERR_TOO_MANY_REQUESTS: 429,
+                       loop_store.ERR_CLOUD_FULL: 507, loop_store.ERR_FULL: 507}
 _store_override = None
 
 
@@ -122,22 +123,18 @@ def submit():
     if not loop_store.path_ok(path):
         return _deny(400, "bad path")
     store = get_store()
-    exists = store.exists(path)
-    if path.startswith("requests/") and not exists:
-        pending = [e for e in store.list("requests/") if e.path.endswith(".json") and not e.path.endswith(".status.json")
-                   and not store.exists(e.path[:-5] + ".status.json")]
-        if len(pending) >= loop_requests.MAX_UNPROCESSED:
-            return _deny(429, "too many unprocessed requests")
     if path.startswith(("workspace/", "findings/")):
         text, _counts = scrub.scrub_text(text, os.environ)
     data = text.encode("utf-8")
     try:
-        loop_store.submit_check(path, data, exists)
+        # Content rules first; "new file only", the unprocessed-request limit and the quotas are decided by the
+        # store in the same lock or transaction as the write, so two concurrent submits cannot both pass them.
+        loop_store.submit_check(path, data, False)
         scrub.assert_clean({path: data}, os.environ)
-        changed = store.put(path, data, "cloud")
+        changed = store.submit(path, data)
     except loop_store.StoreError as exc:
         message = str(exc)
-        return _deny(409 if message == "exists" else 400, message)
+        return _deny(_STORE_ERROR_STATUS.get(message, 400), message)
     except ValueError:
         return _deny(400, "content failed the secret check")
     resp = jsonify({"path": path, "stored": changed})

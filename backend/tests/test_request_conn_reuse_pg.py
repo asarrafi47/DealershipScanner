@@ -79,4 +79,15 @@ def test_statement_timeout_is_web_request_only(scope, monkeypatch):
     inventory_pg.end_request_scope()
     with db_conn() as conn:  # outside the scope: the scanner's and jobs' connections
         assert conn.execute("SHOW statement_timeout").fetchone()[0] == "0"
+        assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone()[0] == "0"
     inventory_pg.begin_request_scope()
+
+
+def test_web_request_connections_get_default_timeouts(scope, monkeypatch):
+    monkeypatch.delenv("WEB_PG_STATEMENT_TIMEOUT_MS", raising=False)
+    monkeypatch.delenv("WEB_PG_IDLE_TX_TIMEOUT_MS", raising=False)
+    inventory_pg.end_request_scope()
+    inventory_pg.begin_request_scope()
+    with db_conn() as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone()[0] == "30s"
+        assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone()[0] == "1min"

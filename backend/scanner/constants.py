@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = Path(os.environ.get("DEALERS_MANIFEST_PATH") or (ROOT / "dealers.json"))
 DEBUG_DIR = ROOT / "debug"
 WORKSPACE_DEBUG_DIR = ROOT / "workspace" / "debug"
+# Per-run JSONL scan logs (backend/scanner/scan_log.py); fleet_scan reads them from here.
+SCAN_LOG_DIR = ROOT / "workspace" / "scanlogs"
 
 SCANNER_HYDRATION_SELECTORS = '[data-vin], a[href*="/inventory/"]'
 

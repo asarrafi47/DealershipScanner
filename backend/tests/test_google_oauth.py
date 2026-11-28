@@ -88,7 +88,7 @@ def test_google_callback_creates_user_and_logs_in(
     assert "/premium" in r.headers.get("Location", "")
     with client.session_transaction() as sess:
         assert sess.get("user_id")
-        assert sess.get("user_email") == "newuser@example.com"
+        assert "user_email" not in sess  # the email stays server-side
 
     from backend.db.users_db import get_user_by_google_sub
 

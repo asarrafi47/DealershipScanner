@@ -9,7 +9,9 @@ name: CI
 # backend/tests/test_ci_workflow.py pins the triggers, permissions, job ids,
 # `needs: lint`, timeouts, install order and the offline selection. Change both
 # together. The release-guard job (P2A.4) runs only for pushes and PRs to main;
-# backend/tests/test_release_tooling.py pins it.
+# backend/tests/test_release_tooling.py pins it. The secret-scan job runs on
+# every event; backend/tests/test_secret_scan.py pins it. The docker-images job
+# builds and smoke-tests the three images; test_ci_workflow.py pins it too.
 on:
   push:
     branches: ["**"]
@@ -67,41 +69,39 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: requirements/*.lock
 
-      # D-TC5: the CPU-only torch wheel goes in first, so sentence-transformers
-      # finds torch already satisfied and pip skips the multi-GB CUDA build.
-      # Prod installs the default (CUDA) torch, so this is not image parity;
-      # no test imports torch.
-      - name: Install CPU-only torch
-        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      # The hashed lock (scripts/lock_requirements.sh): requirements.txt + requirements-test.txt
+      # + the CPU-only torch (D-TC5) that Dockerfile.web installs, the same wheel, from the PyTorch
+      # CPU index. --require-hashes checks every file, --no-deps installs exactly the lock and
+      # --only-binary :all: builds nothing; pip check then proves the set is consistent.
+      # backend/tests/test_ci_workflow.py pins this step.
+      - name: Install locked dependencies
+        run: >-
+          pip install --require-hashes --no-deps --only-binary :all:
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          -r requirements/ci.lock
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt -r requirements-test.txt
+      - name: Check installed dependencies
+        run: pip check
 
       # P15B.7 (security-17): known-vulnerable pins fail the build. A finding is
-      # fixed by raising the floor, not waved through; the only ignores are the
-      # two named below, which no floor can fix.
-      # The environment audit covers what the job just installed (web side);
-      # the scanner file is a light -r audit, because a separate job would
-      # rebuild torch for nothing. pip-audit is installed AFTER the project
-      # requirements and pinned here, not in any requirements file, so it
-      # cannot move a project pin or reach a deploy image.
+      # fixed by raising the floor and relocking, not waved through.
+      # scripts/ci/audit_locks.sh audits every lock in requirements/ (web, scanner,
+      # discovery, CI, pip-audit's own) with --strict, torch included: it strips the
+      # +cpu local suffix in a scratch copy, which the advisory data needs. pip-audit
+      # runs from its own venv, installed from its own hashed lock, so it cannot move
+      # a project pin or reach a deploy image. AUDIT_IGNORES in that script is the
+      # only place an advisory may be ignored (empty today; torch no longer caps
+      # setuptools, so the two old setuptools ignores are gone).
       # backend/tests/test_requirements_hygiene.py pins this step.
       - name: Install pip-audit
-        run: pip install pip-audit==2.9.0
+        run: |
+          python -m venv "$RUNNER_TEMP/pip-audit"
+          "$RUNNER_TEMP/pip-audit/bin/pip" install --require-hashes --no-deps --only-binary :all: -r requirements/pip-audit.lock
 
-      # Two setuptools advisories are ignored by id, because torch requires
-      # setuptools<82 and their fixes are 83.0.0 and 84.1.0: PYSEC-2026-3447
-      # (sdist MANIFEST.in exclusion on macOS file systems, a build-time issue)
-      # and GHSA-xmj3-9gf7-h52w (Windows-only legacy wheel install path). Neither
-      # applies to Linux CI or the Linux images. Drop the ids once torch lifts
-      # its cap; AUDIT_IGNORES in test_requirements_hygiene.py pins this list.
-      - name: Audit installed packages
-        run: pip-audit --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w
-
-      - name: Audit scanner requirements
-        run: pip-audit -r requirements-scanner.txt
+      - name: Audit the lock files
+        run: PIP_AUDIT="$RUNNER_TEMP/pip-audit/bin/pip-audit" scripts/ci/audit_locks.sh
 
       # backend/tests/test_js_unit.py runs the frontend helper tests under node
       # and skips when node is missing; pin the version so it really runs.
@@ -162,7 +162,8 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:0.8.1-pg18
+        # Pinned by the digest of its multi-arch index; scripts/ci/docker_smoke.sh uses the same pin.
+        image: pgvector/pgvector:0.8.1-pg18@sha256:508c5290cda481d4f5f846446a26e9c1b804766828a394a5861de1b348a18b4c
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -183,14 +184,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: requirements/*.lock
 
-      # Same install as the pytest job (D-TC5).
-      - name: Install CPU-only torch
-        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt -r requirements-test.txt
+      # Same install as the pytest job.
+      - name: Install locked dependencies
+        run: >-
+          pip install --require-hashes --no-deps --only-binary :all:
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          -r requirements/ci.lock
 
       - name: Run Postgres tier
         run: >-
@@ -253,3 +254,108 @@ jobs:
             git fetch --no-tags --depth=1 origin "$base"
           fi
           python3 scripts/release_guard.py --base "$base"
+
+  # Secret scan: scripts/secret_scan.py, the same scanner the pre-push hook runs
+  # for every pushed ref, on what this event publishes. It refuses provider keys,
+  # private keys, JWTs, password hashes, password-bearing DB URLs, secret
+  # assignments and sensitive paths (SQLite files, workspace/, HAR, env files),
+  # minus the fixtures in scripts/secret_scan_allowlist.txt. An allowlist entry
+  # the range itself adds is refused unless a commit message in the range
+  # acknowledges it (Secret-Scan-Allowlist: <digest hex>; docs/RELEASING.md,
+  # "Secret scan"), so a branch cannot wave its own secret through. It runs on every
+  # event (no `if:`), so a `git push --no-verify` past the hook still goes red
+  # here. Not a required check yet: the owner adds `secret-scan` to the main
+  # ruleset when ready.
+  #
+  # The range is what the event adds:
+  #   - pull_request: the PR's own commits, base.sha..head.sha;
+  #   - push: github.event.before..github.sha. A new branch (before is all
+  #     zeros) or a force push whose old tip cannot be fetched any more is
+  #     scanned as origin/main..github.sha, a superset of what it publishes;
+  #   - workflow_dispatch: the whole tree (--all).
+  # The checkout is the full history without blobs (fetch-depth 0, filter
+  # blob:none): commits and trees for the range, the checked-out tree's blobs,
+  # and every other blob fetched on demand. A blob that cannot be read fails the
+  # job (exit 2); it is never skipped. python3 is the runner's own: the script
+  # is stdlib-only and 3.9-compatible, so the job downloads nothing.
+  #
+  # backend/tests/test_secret_scan.py pins this job (id, no if/needs, checkout,
+  # range selection) and replays its run step. Change both together.
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Scan what this push or pull request adds
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          case "$EVENT_NAME" in
+            pull_request)
+              python3 scripts/secret_scan.py --range "$PR_BASE_SHA..$PR_HEAD_SHA" ;;
+            push)
+              if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "$zero" ] && {
+                git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null ||
+                git fetch --no-tags -q origin "$BEFORE_SHA"; }; then
+                python3 scripts/secret_scan.py --range "$BEFORE_SHA..$GITHUB_SHA"
+              else
+                python3 scripts/secret_scan.py --range "origin/main..$GITHUB_SHA"
+              fi ;;
+            *)
+              python3 scripts/secret_scan.py --all ;;
+          esac
+
+  # Build the three images and smoke-test each as its runtime user (uid 10001):
+  # scripts/ci/docker_smoke.sh starts every container the way Railway does (as
+  # root, with a root-owned volume at /data that already holds root-owned files)
+  # and with --user 10001, with --network none or an internal network and
+  # throwaway secrets made in the script. Web must answer /health (against a
+  # throwaway pgvector container), scanner must pass its import sweep and take the
+  # scan lock on the volume, discovery must launch Chromium with its sandbox. No
+  # registry login, no push, no secrets: the images stay on the runner. The base
+  # images are pinned by digest in the Dockerfiles. The web build fetches the
+  # locked wheels, the embedding model and the pgeocode table, hence the timeout.
+  # backend/tests/test_ci_workflow.py pins this job.
+  docker-images:
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build scanner image
+        run: docker build -f Dockerfile.scanner -t ds-scanner:ci .
+
+      - name: Smoke-test scanner image
+        run: scripts/ci/docker_smoke.sh scanner ds-scanner:ci
+
+      - name: Build discovery image
+        run: docker build -f Dockerfile.discovery -t ds-discovery:ci .
+
+      # Ubuntu 24.04 runners set kernel.apparmor_restrict_unprivileged_userns=1, which can refuse the
+      # user namespace Chromium's sandbox needs even with seccomp=unconfined. Lift it on this
+      # ephemeral runner only (the smoke also passes apparmor=unconfined to the sandboxed checks);
+      # the smoke still checks that Docker's default profiles refuse the sandboxed launch loudly.
+      - name: Allow unprivileged user namespaces on the runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Smoke-test discovery image
+        run: scripts/ci/docker_smoke.sh discovery ds-discovery:ci
+
+      # The web image is the big one (torch, the baked model): make room first.
+      - name: Free disk for the web build
+        run: docker image rm ds-scanner:ci ds-discovery:ci && docker builder prune -af
+
+      - name: Build web image
+        run: docker build -f Dockerfile.web -t ds-web:ci .
+
+      - name: Smoke-test web image
+        run: scripts/ci/docker_smoke.sh web ds-web:ci

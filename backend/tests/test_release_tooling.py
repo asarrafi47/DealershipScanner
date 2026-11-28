@@ -2,9 +2,11 @@
 
 Everything runs against throwaway git repositories under ``tmp_path``: a work
 clone holding copies of the real ``scripts/bump_version.sh``,
-``scripts/git-hooks/pre-push`` and ``scripts/release_guard.py`` (the layout the
-real repo has, so the hook finds the guard the same way), plus a bare
-"origin" reached over ``file://``. No network, no real remote.
+``scripts/git-hooks/pre-push``, ``scripts/release_guard.py`` and
+``scripts/secret_scan.py`` (the layout the real repo has, so the hook finds the
+guard and the secret scan the same way; the hook refuses a push when the scan
+is missing), plus a bare "origin" reached over ``file://``. No network, no real
+remote. The secret scan itself is covered by backend/tests/test_secret_scan.py.
 
 git runs with an empty global/system config (``GIT_CONFIG_GLOBAL=/dev/null``,
 ``GIT_CONFIG_NOSYSTEM=1``) and a local ``user.name``/``user.email``: the CI
@@ -48,6 +50,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BUMP = REPO_ROOT / "scripts" / "bump_version.sh"
 HOOK = REPO_ROOT / "scripts" / "git-hooks" / "pre-push"
 GUARD = REPO_ROOT / "scripts" / "release_guard.py"
+SECRET_SCAN = REPO_ROOT / "scripts" / "secret_scan.py"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 ZERO = "0" * 40
@@ -155,6 +158,7 @@ def init_repo(path: Path, env: dict, version: str = "1.5.3", notes: str = "- Fir
     shutil.copy2(BUMP, path / "scripts" / "bump_version.sh")
     shutil.copy2(HOOK, path / "scripts" / "git-hooks" / "pre-push")
     shutil.copy2(GUARD, path / "scripts" / "release_guard.py")
+    shutil.copy2(SECRET_SCAN, path / "scripts" / "secret_scan.py")
     repo.commit(
         "initial",
         {
@@ -827,3 +831,45 @@ def test_release_guard_job_on_dispatch_checks_only_the_section(tmp_path, git_env
     proc = _replay(guard_job, ci.path, git_env, "workflow_dispatch")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "no earlier main to compare with" in proc.stdout
+
+
+# --- trusted hook copies -----------------------------------------------------------
+
+
+def test_hook_runs_the_trusted_release_guard_not_the_branch_s_copy(pushed):
+    # A branch that swaps the guard for a no-op must still be judged by origin/main's guard.
+    repo = pushed
+    repo.git("checkout", "-q", "-b", "feat")
+    repo.commit("no-op guard", {"scripts/release_guard.py": "import sys\nsys.exit(0)\n", "app.py": "x = 1\n"})
+    proc = repo.git("push", "origin", "feat:main", check=False)
+    assert proc.returncode != 0, proc.stderr
+    assert "refused the push to main" in proc.stderr
+    assert "WARN: running the work tree's scripts/release_guard.py" not in proc.stderr
+
+
+def test_hook_warns_when_it_has_to_run_the_work_tree_s_guard(pushed):
+    repo = pushed
+    repo.git("update-ref", "-d", "refs/remotes/origin/main")
+    repo.git("checkout", "-q", "-b", "feat")
+    repo.commit("change", {"app.py": "x = 1\n"})
+    proc = repo.git("push", "origin", "feat:main", check=False)
+    assert proc.returncode != 0
+    assert "WARN: running the work tree's scripts/release_guard.py" in proc.stderr
+
+
+def test_install_git_hooks_copies_the_hooks_from_origin_main_outside_the_work_tree(pushed):
+    repo = pushed
+    shutil.copy2(REPO_ROOT / "scripts" / "install_git_hooks.sh", repo.path / "scripts" / "install_git_hooks.sh")
+    repo.git("fetch", "-q", "origin")
+    # The checked-out branch carries a different hook; the installer must take origin/main's.
+    repo.git("checkout", "-q", "-b", "feat")
+    repo.commit("hook edit", {"scripts/git-hooks/pre-push": "#!/bin/sh\nexit 0\n"})
+    repo.run("sh", str(repo.path / "scripts" / "install_git_hooks.sh"))
+    hooks_path = repo.git("config", "--get", "core.hooksPath").stdout.strip()
+    installed = Path(hooks_path) / "pre-push"
+    assert Path(hooks_path).name == "trusted-hooks" and not Path(hooks_path).is_relative_to(repo.path / "scripts")
+    assert installed.read_text(encoding="utf-8") == repo.git("show", "origin/main:scripts/git-hooks/pre-push").stdout
+    assert os.access(installed, os.X_OK)
+    # And it is the hook that runs: an unbumped branch push is refused even though the branch's hook says exit 0.
+    proc = repo.push("feat")
+    assert proc.returncode != 0 and "VERSION is still" in proc.stderr

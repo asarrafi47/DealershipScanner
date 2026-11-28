@@ -327,14 +327,117 @@ def test_service_config_from_env_keeps_a_malformed_allow_list_closed(monkeypatch
 
 
 def test_phone_limit_trips_at_exactly_two_in_fifteen_minutes(env):
+    # The same device from three addresses: the per-number limit follows the device.
     s, prov, clock = make()
     assert start(s, 17, nonce="n1", ip="10.1.0.1").ok
     clock.tick(seconds=1)
-    assert start(s, 17, nonce="n2", ip="10.2.0.1", device="b").ok
+    assert start(s, 17, nonce="n2", ip="10.2.0.1").ok
     clock.tick(seconds=1)
-    third = start(s, 17, nonce="n3", ip="10.3.0.1", device="c")
+    third = start(s, 17, nonce="n3", ip="10.3.0.1")
     assert third.reason == svc_mod.R_LIMIT and len(prov.outbox) == 2
     assert rows()[-1][0] == "blocked_limit"
+
+
+def test_sends_from_another_source_do_not_use_up_the_holders_allowance(env):
+    # Someone else's device and address ask for three codes to the number; the holder, on its own
+    # device and address, still gets a code.
+    s, prov, clock = make(limits=replace(lim.Limits(), new_pool_prefix_per_day=100))
+    for k in range(3):
+        assert start(s, 18, nonce="s%d" % k, ip="198.51.100.20", device="other").ok
+        clock.tick(minutes=16)
+    assert start(s, 18, nonce="s9", ip="198.51.100.20", device="other").reason == svc_mod.R_LIMIT
+    clock.tick(minutes=5)
+    holder = start(s, 18, nonce="h1", ip="203.0.113.10", device="holder")
+    assert holder.ok and len(prov.outbox) == 4
+
+
+_WIDE = dict(ip_per_hour=100, ip_per_day=100, prefix_per_day=100, device_per_day=100, new_pool_prefix_per_day=100)
+
+
+def _tags(i: int, device: str) -> tuple[str, ...]:
+    from backend.auth.phone import known_device
+
+    return (known_device.tag_for(numbers.hash_phone(num(i)), numbers.hash_device(device + str(i))),)
+
+
+def _fill_from_strangers(s, i, clock):
+    for k in range(6):
+        assert start(s, i, nonce="x%d" % k, ip="10.%d.9.1" % (100 + k), device="s%d" % k).ok
+        clock.tick(minutes=16)
+    assert start(s, i, nonce="x9", ip="10.200.9.1", device="s9").reason == svc_mod.R_LIMIT
+
+
+def test_the_holders_recognised_device_gets_a_code_after_strangers_filled_the_ceiling(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), **_WIDE))
+    _fill_from_strangers(s, 21, clock)
+    holder = dict(ip="203.0.113.10", device="holder", device_tags=_tags(21, "holder"))
+    assert start(s, 21, nonce="h1", **holder).ok
+    # still bound by its own limits: 3 a day from this device
+    for k in (2, 3):
+        clock.tick(minutes=16)
+        assert start(s, 21, nonce="h%d" % k, **holder).ok
+    clock.tick(minutes=16)
+    assert start(s, 21, nonce="h4", **holder).reason == svc_mod.R_LIMIT
+
+
+def test_an_unrecognised_or_copied_tag_is_held_at_the_ceiling(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), **_WIDE))
+    _fill_from_strangers(s, 23, clock)
+    # no cookie, a tag made for another device (copied), a tag for another number, a made-up tag
+    for nonce, tags in (("a", ()), ("b", _tags(23, "holder")), ("c", _tags(24, "other")), ("d", ("A" * 22,))):
+        out = start(s, 23, nonce=nonce, ip="203.0.113.12", device="other", device_tags=tags)
+        assert out.reason == svc_mod.R_LIMIT, nonce
+
+
+def test_a_recognised_device_is_not_held_by_the_phone_wide_wrong_code_lock(env):
+    s, prov, clock = make()
+    ph = numbers.hash_phone(num(25))
+    for _ in range(lim.PHONE_WIDE_MAX_WRONG):  # strangers' wrong codes lock the number everywhere
+        repo.add_wrong_try(ph, now=clock(), max_tries=lim.PHONE_WIDE_MAX_WRONG,
+                           lock_minutes=lim.PHONE_WIDE_LOCK_MINUTES)
+    assert start(s, 25, nonce="u1", ip="203.0.113.20", device="holder").reason == svc_mod.R_LIMIT
+    holder = dict(ip="203.0.113.20", device="holder", device_tags=_tags(25, "holder"))
+    out = start(s, 25, nonce="h1", **holder)
+    assert out.ok
+    hdev = numbers.hash_device("holder25")
+    ok = s.check(out.public_id, "h1", FAKE_CODE, device_hash=hdev, device_tags=_tags(25, "holder"))
+    assert ok.approved
+    # a copied tag on another browser is not recognised
+    assert start(s, 25, nonce="o1", ip="203.0.113.21", device="other",
+                 device_tags=_tags(25, "holder")).reason == svc_mod.R_LIMIT
+
+
+def test_a_recognised_device_is_still_held_by_its_own_browser_lock(env):
+    s, prov, clock = make()
+    out = start(s, 26, nonce="h1", ip="203.0.113.30", device="holder", device_tags=_tags(26, "holder"))
+    hdev = numbers.hash_device("holder26")
+    for _ in range(5):
+        s.check(out.public_id, "h1", WRONG, device_hash=hdev, device_tags=_tags(26, "holder"))
+    clock.tick(minutes=2)
+    again = start(s, 26, nonce="h2", ip="203.0.113.30", device="holder", device_tags=_tags(26, "holder"))
+    assert again.reason == svc_mod.R_LIMIT
+
+
+def test_admit_is_asked_after_turnstile_and_a_no_sends_nothing(env):
+    s, prov, clock = make()
+    asked = []
+    out = start(s, 27, nonce="a", turnstile_token="fail", admit=lambda: asked.append(1) or True)
+    assert out.reason == svc_mod.R_TURNSTILE and asked == []
+    out = start(s, 27, nonce="b", admit=lambda: asked.append(1) or False)
+    assert out.reason == svc_mod.R_SERVER_BUSY and out.sentence == svc_mod.TRY_AGAIN and asked == [1]
+    assert prov.outbox == [] and [r[0] for r in rows()] == ["blocked_turnstile"]
+    assert start(s, 27, nonce="c", admit=lambda: True).ok
+
+
+def test_a_number_gets_at_most_six_texts_a_day_from_every_source_together(env):
+    s, prov, clock = make(limits=replace(lim.Limits(), ip_per_hour=100, ip_per_day=100, prefix_per_day=100,
+                                         device_per_day=100, new_pool_prefix_per_day=100))
+    got = []
+    for k in range(8):
+        got.append(start(s, 19, nonce="r%d" % k, ip="10.%d.7.1" % (100 + k), device="d%d" % k).ok)
+        clock.tick(minutes=16)
+    assert got == [True] * 6 + [False, False]
+    assert len(prov.outbox) == 6
 
 
 def test_one_address_group_cannot_pass_six_sends(env):
@@ -491,9 +594,9 @@ def test_a_start_that_may_have_sent_is_a_provider_error_at_full_cost_and_counts_
     s, prov, clock = make()
     prov.fail_next_start("unavailable", times=2, maybe_sent=True)
     assert start(s, 80, nonce="a", ip="10.80.0.1").sentence == svc_mod.UNAVAILABLE
-    assert start(s, 80, nonce="b", ip="10.81.0.1", device="x").sentence == svc_mod.UNAVAILABLE
+    assert start(s, 80, nonce="b", ip="10.81.0.1").sentence == svc_mod.UNAVAILABLE
     assert [(r[0], r[2]) for r in rows()] == [("provider_error", 6), ("provider_error", 6)]
-    third = start(s, 80, nonce="c", ip="10.82.0.1", device="y")
+    third = start(s, 80, nonce="c", ip="10.82.0.1")
     assert third.reason == svc_mod.R_LIMIT and prov.outbox == []
 
 

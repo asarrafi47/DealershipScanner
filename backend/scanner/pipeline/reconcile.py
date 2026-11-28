@@ -1,7 +1,7 @@
 """reconcile_dealer: retire the active rows an accepted, full run did not return.
 
 The one place the pipeline WRITES to cars (UPDATE listing_active = 0). Guarded by the
-verdict, an absolute row floor, RECONCILE_MIN_SHARE of the baseline and, per condition
+verdict, the scan's truncated-replay flag (``feed_truncated``), an absolute row floor, RECONCILE_MIN_SHARE of the baseline and, per condition
 bucket (P1A.1), the same share of that bucket's own baseline. Moved verbatim from
 backend/scripts/dealer_pipeline.py (audit F11)."""
 from __future__ import annotations
@@ -44,7 +44,7 @@ def bucket_counts(conn, dealer_id: str, *, since_iso: str | None = None, before_
 
 def reconcile_dealer(conn, dealer_id: str, since_iso: str, baseline: int, rows_this_run: int, verdict: str,
                      *, dry_run: bool = False, baseline_buckets: dict[str, int] | None = None,
-                     rows_buckets: dict[str, int] | None = None) -> dict[str, Any]:
+                     rows_buckets: dict[str, int] | None = None, feed_truncated: str | None = None) -> dict[str, Any]:
     """Retire the dealer's active rows this run did not return.
 
     The scanner has never done this (``listing_removed_at`` was NULL on all
@@ -61,10 +61,21 @@ def reconcile_dealer(conn, dealer_id: str, since_iso: str, baseline: int, rows_t
     on the per-bucket guard (P1A.1): see :func:`_retire_by_bucket`. Every
     production call site passes both; a call with neither keeps the whole-lot
     behaviour of 2026-09-26 for callers that predate condition buckets.
+
+    *feed_truncated* is the scan's ``feed_truncated`` (assess reads it from the
+    run's ``scan_runs.summary_json``): the recipe replay stopped paginating on a
+    transient failure, so the rows it returned are real but the lot is not
+    whole. Such a run retires nothing, whatever share of the baseline it
+    reached; the reason is ``truncated_feed(<why>)``, the same text the
+    scanner's own reconcile reports as its ``skipped_reason``.
     """
     out = {"eligible": False, "stale": 0, "retired": 0, "reason": ""}
     if verdict not in ("ok", "thin", "inaccurate"):
         out["reason"] = f"verdict {verdict}"
+        return out
+    if feed_truncated:
+        out["reason"] = f"truncated_feed({feed_truncated})"
+        out["feed_truncated"] = feed_truncated
         return out
     # The 30-day baseline is 0 for a dealer nobody scanned lately, and a
     # share-of-zero guard passes anything: on 2026-09-26 an 8-row run retired

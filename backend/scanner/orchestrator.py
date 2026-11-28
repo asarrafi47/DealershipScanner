@@ -16,7 +16,7 @@ import signal
 import time
 from typing import Any
 
-from backend.scanner.constants import DEBUG_DIR, MANIFEST_PATH
+from backend.scanner.constants import DEBUG_DIR, MANIFEST_PATH, SCAN_LOG_DIR
 from backend.scanner import scan_log
 from backend.scanner.manifest import filter_oem_manufacturers, load_manifest
 from backend.scanner.inventory_write import InventoryWriteCoordinator, default_max_dealer_concurrency
@@ -283,7 +283,7 @@ async def _main_impl(
     from datetime import datetime, timezone
     from pathlib import Path
     _ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    _log_path = Path(MANIFEST_PATH).parent.parent / "workspace" / "scanlogs" / f"scan_{_ts}.jsonl"
+    _log_path = SCAN_LOG_DIR / f"scan_{_ts}.jsonl"
     scan_log.init_scan_log(_log_path)
     logger.info("Scan log: %s", _log_path)
 
@@ -297,18 +297,28 @@ async def _main_impl(
     shutdown_skipped_dealer_ids: list[str] = []
 
     async def run_dealers_with_browser(p) -> list[Any]:
-        from backend.scanner.browser_gate import browser_allowed, describe, require_browser
+        from backend.scanner.browser_gate import (
+            browser_allowed,
+            chromium_sandbox_kwargs,
+            describe,
+            require_browser,
+            sandbox_launch_error,
+        )
         from backend.scanner.http_fetch import playwright_proxy_kwargs
 
         logger.info("Scanner: %s", describe())
         browser = None
         if p is not None and browser_allowed():
             require_browser("orchestrator.chromium.launch")
-            browser = await p.chromium.launch(
-                headless=True,
-                args=["--disable-blink-features=AutomationControlled"],
-                **playwright_proxy_kwargs(),
-            )
+            try:
+                browser = await p.chromium.launch(
+                    headless=True,
+                    args=["--disable-blink-features=AutomationControlled"],
+                    **chromium_sandbox_kwargs(),
+                    **playwright_proxy_kwargs(),
+                )
+            except Exception as exc:
+                raise sandbox_launch_error("orchestrator.chromium.launch", exc)
 
         async def one_dealer(dealer: dict) -> dict[str, Any]:
             did = dealer.get("dealer_id", "")

@@ -43,7 +43,11 @@ if FLASK_ENV=production python -c "import backend.main" 2>/dev/null; then
   echo "FAIL: production import without SECRET_KEY should raise"
   exit 1
 fi
-FLASK_ENV=production SECRET_KEY=test-secret ADMIN_PASSWORD=test-admin \
+if FLASK_ENV=production SECRET_KEY=short-secret python -c "import backend.main" 2>/dev/null; then
+  echo "FAIL: production import with a short SECRET_KEY should raise"
+  exit 1
+fi
+FLASK_ENV=production SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')" ADMIN_PASSWORD=test-admin \
   USERS_DB_ENCRYPTION_KEY="$(python -c 'print("x"*32)')" \
   DEV_USERS_DB_ENCRYPTION_KEY="$(python -c 'print("y"*32)')" \
   USERS_DB_PATH="$(mktemp -u).db" \

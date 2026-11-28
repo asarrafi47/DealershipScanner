@@ -1348,6 +1348,8 @@ document.addEventListener("DOMContentLoaded", () => {
                             );
                         } else if (res.data && res.data.error === "not_logged_in") {
                             window.location.href = "/login";
+                        } else if (res.data && res.data.error === "limit_reached" && res.data.message) {
+                            showStatus(res.data.message);
                         } else {
                             showStatus("Could not save this search — try again.");
                         }

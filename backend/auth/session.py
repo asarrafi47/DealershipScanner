@@ -90,7 +90,7 @@ def finalize_app_session(user_id: int, auth_method: str = "password") -> bool:
     session.permanent = True
     session["user_id"] = int(u["id"])
     session["username"] = u["username"]
-    session["user_email"] = public_email((u.get("email") or "").strip())
+    session.pop("user_email", None)  # the email is read from the users row, never kept in the cookie
     session["user_role"] = normalize_role(u.get("role"))
     session["user_dealer_id"] = (u.get("dealer_id") or "").strip()
     rid = u.get("dealership_registry_id")
@@ -479,13 +479,24 @@ def _check_app_session(now: float) -> str | None:
 
 
 def _scrub_placeholder_email() -> None:
-    """A phone account's session carries an empty email (card S7), whatever wrote it."""
-    raw = session.get("user_email")
-    if raw:
-        from backend.auth.phone.accounts import is_placeholder_email
+    """The session cookie carries no email: a cookie written before that rule loses it here."""
+    if "user_email" in session:
+        session.pop("user_email", None)
 
-        if is_placeholder_email(str(raw)):
-            session["user_email"] = ""
+
+def session_user_email() -> str:
+    """The signed-in account's email, read from the users row (empty for none or a placeholder)."""
+    try:
+        uid = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if uid <= 0:
+        return ""
+    try:
+        u = _load_user(uid) or {}
+    except Exception:
+        return ""
+    return public_email((u.get("email") or "").strip())
 
 
 def _touch_phone_login(uid: int, now: float) -> None:

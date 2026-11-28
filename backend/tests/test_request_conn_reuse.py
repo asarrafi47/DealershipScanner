@@ -213,6 +213,7 @@ def captured_connect(monkeypatch):
 
 def test_statement_timeout_only_inside_the_scope(captured_connect, monkeypatch):
     monkeypatch.setenv("WEB_PG_STATEMENT_TIMEOUT_MS", "8000")
+    monkeypatch.setenv("WEB_PG_IDLE_TX_TIMEOUT_MS", "0")
     inventory_pg.pg_connect()
     assert "options" not in captured_connect[-1]  # scanner / jobs / scripts
     inventory_pg.begin_request_scope()
@@ -223,9 +224,32 @@ def test_statement_timeout_only_inside_the_scope(captured_connect, monkeypatch):
     assert "options" not in captured_connect[-1]
 
 
-@pytest.mark.parametrize("value", ["", "0", "-5", "junk"])
-def test_statement_timeout_is_opt_in(captured_connect, monkeypatch, value):
+def test_web_timeouts_have_defaults(captured_connect, monkeypatch):
+    monkeypatch.delenv("WEB_PG_STATEMENT_TIMEOUT_MS", raising=False)
+    monkeypatch.delenv("WEB_PG_IDLE_TX_TIMEOUT_MS", raising=False)
+    inventory_pg.pg_connect()
+    assert "options" not in captured_connect[-1]  # outside a request: unchanged
+    inventory_pg.begin_request_scope()
+    inventory_pg.pg_connect()
+    assert captured_connect[-1]["options"] == (
+        "-c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000"
+    )
+
+
+@pytest.mark.parametrize("value", ["", "junk"])
+def test_web_timeouts_fall_back_to_default(captured_connect, monkeypatch, value):
     monkeypatch.setenv("WEB_PG_STATEMENT_TIMEOUT_MS", value)
+    monkeypatch.setenv("WEB_PG_IDLE_TX_TIMEOUT_MS", value)
+    inventory_pg.begin_request_scope()
+    inventory_pg.pg_connect()
+    assert "statement_timeout=30000" in captured_connect[-1]["options"]
+    assert "idle_in_transaction_session_timeout=60000" in captured_connect[-1]["options"]
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_web_timeouts_can_be_turned_off(captured_connect, monkeypatch, value):
+    monkeypatch.setenv("WEB_PG_STATEMENT_TIMEOUT_MS", value)
+    monkeypatch.setenv("WEB_PG_IDLE_TX_TIMEOUT_MS", value)
     inventory_pg.begin_request_scope()
     inventory_pg.pg_connect()
     assert "options" not in captured_connect[-1]
@@ -236,6 +260,7 @@ def test_statement_timeout_keeps_dsn_options(captured_connect, monkeypatch):
         "INVENTORY_DATABASE_URL", "postgresql://u:p@127.0.0.1:5/db?options=-c%20search_path%3Dpublic"
     )
     monkeypatch.setenv("WEB_PG_STATEMENT_TIMEOUT_MS", "500")
+    monkeypatch.setenv("WEB_PG_IDLE_TX_TIMEOUT_MS", "0")
     inventory_pg.begin_request_scope()
     inventory_pg.pg_connect()
     assert captured_connect[-1]["options"] == "-c search_path=public -c statement_timeout=500"

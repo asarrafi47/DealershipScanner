@@ -693,17 +693,44 @@
         return data.window_sticker_status === "fetching";
     }
 
-    function startEnsure(attempt) {
+    // The server answers "busy" when its fetch workers are all in use or this visitor started
+    // many fetches in the last minute; it then says whether, and after how long, asking again
+    // can help. Retry a few times, then settle on what the panel already has.
+    const STICKER_BUSY_MAX_RETRIES = 3;
+
+    function serverSaysBusyRetry(data) {
+        return !!data && data.window_sticker_ensure_outcome === "busy"
+            && data.window_sticker_should_retry === true;
+    }
+
+    function busyRetryDelayMs(data) {
+        const s = Number(data && data.window_sticker_retry_after_seconds);
+        const secs = isFinite(s) && s > 0 ? s : 10;
+        return Math.min(30000, Math.max(2000, secs * 1000));
+    }
+
+    function startEnsure(attempt, busyAttempt) {
         const tries = attempt || 0;
+        const busyTries = busyAttempt || 0;
         runEnsure()
             .then(function (wrapped) {
                 const data = wrapped.data || {};
+                if (wrapped.ok && serverSaysBusyRetry(data) && busyTries < STICKER_BUSY_MAX_RETRIES) {
+                    if (stickerLoading) {
+                        stickerLoading.textContent = "The sticker service is busy, trying again shortly…";
+                        stickerLoading.hidden = false;
+                    }
+                    setTimeout(function () {
+                        startEnsure(tries, busyTries + 1);
+                    }, busyRetryDelayMs(data));
+                    return;
+                }
                 if (wrapped.ok && serverSaysFetchInFlight(data)) {
                     if (tries < STICKER_POLL_DELAYS_MS.length) {
                         // Keep the loading state up rather than rendering an "unavailable"
                         // that the next poll would contradict.
                         setTimeout(function () {
-                            startEnsure(tries + 1);
+                            startEnsure(tries + 1, busyTries);
                         }, STICKER_POLL_DELAYS_MS[tries]);
                         return;
                     }

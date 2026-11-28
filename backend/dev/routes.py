@@ -10,6 +10,7 @@ import json
 import logging
 import os
 
+from backend.utils.redirect_target import request_next_path
 from backend.config import Config
 import posixpath
 import re
@@ -232,14 +233,9 @@ def _finalize_dev_session(*, user_id: int, username: str) -> bool:
 
 def _safe_dev_next_url(next_url: str, *, default_endpoint: str = "dev.dev_dashboard") -> str:
     """Post-login redirect: same-origin ``/dev`` paths only (SEC-021)."""
-    default = url_for(default_endpoint)
-    raw = (next_url or "").strip()
-    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
-        return default
-    path = posixpath.normpath(urlparse(raw).path or "/")
-    if path != "/dev" and not path.startswith("/dev/"):
-        return default
-    return raw
+    from backend.utils.redirect_target import safe_local_redirect_path
+
+    return safe_local_redirect_path(next_url, prefix="/dev") or url_for(default_endpoint)
 
 
 def _dev_client_ip_allowed(req) -> bool:
@@ -312,7 +308,7 @@ def _dev_require_admin() -> Any:
         return None
     if request.path.startswith("/dev/api"):
         return jsonify({"ok": False, "error": "unauthorized", "login_url": "/dev/login"}), 401
-    return redirect(url_for("dev.admin_login", next=request.full_path))
+    return redirect(url_for("dev.admin_login", next=request_next_path(request.path, request.query_string)))
 
 
 def _json_body_no_token(data: dict[str, Any] | None) -> dict[str, Any]:
@@ -827,6 +823,8 @@ def api_incomplete_cars_log_issue():
     from backend.dealer.admin.incomplete_listings_api import export_incomplete_issue
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     issue = str(payload.get("issue") or "").strip()
     return export_incomplete_issue(issue)
 
@@ -1191,6 +1189,8 @@ def api_car_spec_backfill(car_id: int):
     from backend.enrichment.spec_backfill import run_spec_backfill_for_car
 
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     dry = bool(data.get("dry_run"))
     use_vdp = bool(data.get("use_vdp", True))
     use_search = bool(data.get("use_search", True))
@@ -1230,6 +1230,8 @@ def api_dev_enrich_all():
     JSON body (optional): ``{"limit": 10, "vision_only": false, "workers": 4}``
     """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
     limit = data.get("limit")
     if limit is not None:
         try:
