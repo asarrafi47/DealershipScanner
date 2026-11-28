@@ -1,0 +1,51 @@
+{
+  "_doc": "Third-party files vendored under frontend/static/vendor/, copied unmodified from the npm tarball named here (its dist.integrity was checked against the registry when the copy was made). backend/tests/test_vendored_static.py checks every file's sha256 and the version in its header. To update a library: download the tarball, verify `openssl dgst -sha512 -binary <tgz> | base64` against `dist.integrity` from https://registry.npmjs.org/<name>/<version>, copy the files, then update version, tarball, integrity and every sha256 here.",
+  "libraries": {
+    "pannellum": {
+      "version": "2.5.7",
+      "license": "MIT",
+      "homepage": "https://github.com/mpetroff/pannellum",
+      "tarball": "https://registry.npmjs.org/pannellum/-/pannellum-2.5.7.tgz",
+      "integrity": "sha512-AHMRYdLPxetwhBg4lO5EgoZ55C/e+wrJF2WaFQIQA18HSVcvLvsdXEjDL7WpD8MPIFwNnH9qoUDsUqP8cF4pgA==",
+      "files": {
+        "pannellum/pannellum.js": {
+          "from": "package/build/pannellum.js",
+          "sha256": "51b8df674333612adbd807b6f47940d4d7aa07317d949d3f1314f84de965fc3c"
+        },
+        "pannellum/pannellum.css": {
+          "from": "package/build/pannellum.css",
+          "sha256": "da0906e704524cca414ce6160c7be218048dcdd0c13fafa84184f6ea0b084785"
+        }
+      }
+    },
+    "leaflet": {
+      "version": "1.9.4",
+      "license": "BSD-2-Clause",
+      "homepage": "https://leafletjs.com",
+      "tarball": "https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz",
+      "integrity": "sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==",
+      "files": {
+        "leaflet/leaflet.js": {
+          "from": "package/dist/leaflet.js",
+          "sha256": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a"
+        },
+        "leaflet/leaflet.css": {
+          "from": "package/dist/leaflet.css",
+          "sha256": "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6"
+        },
+        "leaflet/images/marker-icon.png": {
+          "from": "package/dist/images/marker-icon.png",
+          "sha256": "574c3a5cca85f4114085b6841596d62f00d7c892c7b03f28cbfa301deb1dc437"
+        },
+        "leaflet/images/marker-icon-2x.png": {
+          "from": "package/dist/images/marker-icon-2x.png",
+          "sha256": "00179c4c1ee830d3a108412ae0d294f55776cfeb085c60129a39aa6fc4ae2528"
+        },
+        "leaflet/images/marker-shadow.png": {
+          "from": "package/dist/images/marker-shadow.png",
+          "sha256": "264f5c640339f042dd729062cfc04c17f8ea0f29882b538e3848ed8f10edb4da"
+        }
+      }
+    }
+  }
+}

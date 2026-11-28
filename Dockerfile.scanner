@@ -10,20 +10,45 @@
 # Default command: scripts/railway_scan_fleet.sh (sharded dealer_pipeline, then
 # compute_market_stats and build_listings_grid_cards). Idle unless SCAN_FLEET=1
 # or SCAN_DEALERS is set, so a deploy never starts a fleet scan by itself.
-FROM python:3.12-slim
+#
+# Base image, pinned by digest: python:3.12.16-slim-trixie, which python:3.12-slim pointed at on
+# 2026-11-28. The digest is the multi-arch image INDEX (media type application/vnd.oci.image.index.v1+json),
+# not one platform's manifest, so amd64 (Railway) and arm64 hosts resolve the same pin. To bump, read the
+# top-level "Digest:" of `docker buildx imagetools inspect python:3.12-slim` (or of the new patch tag) and
+# change the tag and digest in Dockerfile.web, Dockerfile.scanner and Dockerfile.discovery together;
+# backend/tests/test_dockerfiles.py fails when the three differ.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git procps \
     && rm -rf /var/lib/apt/lists/*
+
+# Runtime user (uid/gid 10001). The image does not switch to it with USER: Railway starts the
+# container as root with a root-owned volume at /data, so scripts/docker-entrypoint-app-user.sh
+# (the ENTRYPOINT) makes /data writable for app and then runs the command as app.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/app --create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app
 
-COPY requirements*.txt ./
-RUN pip install --no-cache-dir -r requirements-scanner.txt
+# Hashed lock (scripts/lock_requirements.sh): exact versions, sha256-checked, wheels only.
+COPY requirements/scanner.lock requirements/scanner.lock
+RUN pip install --no-cache-dir --require-hashes --no-deps --only-binary :all: -r requirements/scanner.lock \
+    && pip check
 
 COPY . .
 
-RUN chmod +x /app/scripts/railway_scan_fleet.sh
+# The code stays root-owned (read-only to app). Everything the scan writes lives under workspace/
+# (dealer logs, recipe cache, pipeline run dirs, scanner.lock): /app/workspace is a symlink onto the
+# volume, /data/workspace. Built in here so `docker run --user 10001` works without a root start; a root
+# start (Railway) gets the wrapper to chown the volume and repoint the link at $SCAN_DATA_DIR/workspace
+# (APP_LINK_WORKSPACE=1). debug/ and logs/ take the occasional debug capture.
+RUN install -d -o app -g app /data /data/workspace /app/debug /app/logs \
+    && ln -s /data/workspace /app/workspace \
+    && chmod +x /app/scripts/railway_scan_fleet.sh /app/scripts/docker-entrypoint-app-user.sh
 
+ENV APP_LINK_WORKSPACE=1
+# Drops root (scripts/docker-entrypoint-app-user.sh), then runs the CMD as app.
+ENTRYPOINT ["/app/scripts/docker-entrypoint-app-user.sh"]
 CMD ["/app/scripts/railway_scan_fleet.sh"]

@@ -96,7 +96,11 @@ def test_start_command_names_a_real_module_with_a_main_and_the_done_line() -> No
 
 def test_start_command_is_not_what_the_web_image_runs_by_default() -> None:
     assert "gunicorn" not in START
-    assert 'ENTRYPOINT ["/app/scripts/docker-entrypoint-web.sh"]' in (REPO / "Dockerfile.web").read_text(encoding="utf-8")
+    # The app-user wrapper drops root first; the web entrypoint then gets the start command as arguments.
+    assert (
+        'ENTRYPOINT ["/app/scripts/docker-entrypoint-app-user.sh", "/app/scripts/docker-entrypoint-web.sh"]'
+        in (REPO / "Dockerfile.web").read_text(encoding="utf-8")
+    )
 
 
 # ── the entrypoint runs a command instead of the web server ─────────────────────────

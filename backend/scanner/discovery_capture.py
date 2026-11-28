@@ -66,7 +66,7 @@ async def capture_endpoints(
 ) -> dict[str, Any]:
     """Open the SRP(s) in a headless browser, capture inventory endpoints, promote recipes."""
     os.environ["SCANNER_ALLOW_BROWSER"] = "1"
-    from backend.scanner.browser_gate import describe, require_browser
+    from backend.scanner.browser_gate import chromium_sandbox_kwargs, describe, require_browser, sandbox_launch_error
     from backend.scanner.http_fetch import playwright_proxy_kwargs
     from backend.scanner.phases.inventory_scrape import scrape_inventory_path
     from backend.scanner.phases.nav import get_rotating_ua, inventory_wait_ms, pagination_response_wait_ms
@@ -104,7 +104,15 @@ async def capture_endpoints(
         pw_cm = async_playwright()
     endpoints: list[Any] = []
     async with pw_cm as p:
-        browser = await p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"], **playwright_proxy_kwargs())
+        try:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"],
+                **chromium_sandbox_kwargs(),
+                **playwright_proxy_kwargs(),
+            )
+        except Exception as exc:
+            raise sandbox_launch_error("discovery_capture", exc)
         context = None
         try:
             context = await browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent=get_rotating_ua())

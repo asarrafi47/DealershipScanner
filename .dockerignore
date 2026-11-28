@@ -4,7 +4,20 @@
 .agents
 .cursor
 .env
+# `*.env` does not match `.env.production` and friends; `.env.*` does. .env.example is a template
+# with placeholder values, kept out too (nothing in an image reads it).
 *.env
+.env.*
+prod.env
+# Keys, certificates, dumps and network captures never belong in an image.
+*.pem
+*.p8
+*.key
+*.dump
+*.dump.enc
+*.sql.gz
+*.har
+.idea/
 
 # Runtime DBs (mounted from PVC in k8s; not baked into image)
 *.db

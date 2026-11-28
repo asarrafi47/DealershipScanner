@@ -69,7 +69,10 @@ def _function(name: str) -> str:
 
 
 def _ci_runs() -> str:
-    return "\n".join(re.findall(r"^\s+run:\s*(.+)$", _text(CI_YML), re.M))
+    import yaml
+
+    jobs = yaml.safe_load(_text(CI_YML))["jobs"]
+    return "\n".join(s["run"] for job in jobs.values() for s in job.get("steps") or [] if "run" in s)
 
 
 def _run(argv, env, cwd=None, timeout=60, input=None):
@@ -169,10 +172,13 @@ def test_python_is_312_like_ci():
 
 
 def test_cpu_torch_index_is_the_one_ci_uses():
-    ci = re.search(r"pip install torch --index-url (\S+)", _ci_runs())
-    assert ci, "CI no longer installs CPU torch from an index"
+    ci = re.search(r"--extra-index-url (\S+)\s+-r requirements/ci\.lock", _ci_runs())
+    assert ci, "CI no longer installs the locked CPU torch from an index"
     assert _const("TORCH_INDEX") == ci.group(1) == "https://download.pytorch.org/whl/cpu"
-    assert 'torch --index-url "$TORCH_INDEX"' in _function("torch_install")
+    body = _function("torch_install")
+    # The locked torch line (with its hashes) from requirements/ci.lock, from the CPU index only.
+    assert '--index-url "$TORCH_INDEX"' in body and "--require-hashes" in body
+    assert "requirements/ci.lock" in body
 
 
 def test_torch_comes_before_the_requirements_and_gates_them():
@@ -184,12 +190,15 @@ def test_torch_comes_before_the_requirements_and_gates_them():
 
 
 def test_requirements_install_is_the_ci_command():
-    ci = re.search(r"pip install ((?:-r \S+ ?)+)", _ci_runs())
-    assert ci
+    ci = re.search(r"pip install (--require-hashes[^\n]*?-r requirements/ci\.lock)", _ci_runs())
+    assert ci, "CI no longer installs requirements/ci.lock"
     ci_files = re.findall(r"-r (\S+)", ci.group(1))
-    assert ci_files == ["requirements.txt", "requirements-test.txt"]
-    ours = re.findall(r'-r "\$ROOT/([^"]+)"', _function("reqs_install"))
+    assert ci_files == ["requirements/ci.lock"]
+    body = _function("reqs_install")
+    ours = re.findall(r'-r "\$ROOT/([^"]+)"', body)
     assert ours == ci_files
+    for flag in ("--require-hashes", "--no-deps", "--only-binary :all:", '--extra-index-url "$TORCH_INDEX"'):
+        assert flag in body and flag.split()[0] in ci.group(1), flag
 
 
 def test_ruff_pin_is_the_one_ci_uses():
@@ -200,7 +209,7 @@ def test_ruff_pin_is_the_one_ci_uses():
 
 def test_requirements_digest_covers_every_requirements_file_and_the_index():
     body = _function("reqs_digest")
-    assert '"$ROOT"/requirements*.txt' in body and "$TORCH_INDEX" in body
+    assert '"$ROOT"/requirements*.txt' in body and '"$ROOT"/requirements/*.lock' in body and "$TORCH_INDEX" in body
 
 
 def test_node_check_expects_node_20_like_ci():

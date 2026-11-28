@@ -188,7 +188,7 @@ else
   rm -rf "$SRC"
   if ! git clone --quiet --depth 1 --filter=blob:none --sparse --branch "$REF" \
          https://github.com/asarrafi47/DealershipScanner.git "$SRC" \
-     || ! git -C "$SRC" sparse-checkout set scripts; then
+     || ! git -C "$SRC" sparse-checkout set scripts requirements; then
     echo "could not fetch $REF: the SessionStart hook will do the setup"
     SRC=""
   fi
@@ -299,9 +299,11 @@ The same 36 or so asset-gated and environment-gated skips as in CI appear (broch
 catalog database, the dev inventory). `PYTHONHASHSEED=0` turns on the six car-detail golden tests
 CI skips.
 
-When you change requirements: `pip install pip-audit==2.9.0` then
-`pip-audit --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w` and
-`pip-audit -r requirements-scanner.txt`, as the CI `pytest` job does.
+When you change requirements: run `scripts/lock_requirements.sh` (it needs `uv`) and commit the
+updated `requirements/*.lock` with the change, then audit them the way the CI `pytest` job does:
+`python3.12 -m venv /tmp/pip-audit && /tmp/pip-audit/bin/pip install --require-hashes --no-deps
+--only-binary :all: -r requirements/pip-audit.lock` and
+`PIP_AUDIT=/tmp/pip-audit/bin/pip-audit scripts/ci/audit_locks.sh`.
 
 `scripts/cloud/with_pg.sh` exists because `initdb` and `pg_ctl` refuse to run as root and a cloud
 session is root. It starts the cluster of `scripts/pg_test_up.sh` as the `postgres` user, runs your
@@ -459,8 +461,8 @@ were not run on 16.)
   image's PostgreSQL 16 stands in for it. Everything else keeps working without Postgres.
 - **A changed setup script** reaches a session only when its VM is rebuilt. Start a new session, or
   run `scripts/cloud/setup.sh` by hand in the old one.
-- **Requirements changed on a branch:** the hook notices (the digest of `requirements*.txt`
-  differs) and re-syncs; it takes a minute or two.
+- **Requirements changed on a branch:** the hook notices (the digest of `requirements*.txt` and
+  `requirements/*.lock` differs) and re-syncs from `requirements/ci.lock`; it takes a minute or two.
 - **Keep this file true.** `backend/tests/test_cloud_setup.py` pins the Python minor, the torch index,
   the ruff pin and the Postgres major against `.github/workflows/ci.yml`, the hook's remote-only
   guard, and that this guide names nothing private. When CI moves one of them, move the script and

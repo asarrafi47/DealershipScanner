@@ -92,7 +92,7 @@ DECLARED_NOT_IMPORTED: dict[str, str] = {
     "idna": "security floor (SEC-076): requests, httpx, anyio and yarl require it",
     "pygments": "security floor (SEC-076): rich (transformers -> typer) and pytest require it",
     "lxml": "requirements-scanner.txt floor >=6.1.0 (PYSEC-2026-87); every BeautifulSoup call names html.parser",
-    "setuptools": "security floor >=78.1.1 (PYSEC-2025-49); torch requires it (capped <82), nothing here imports it",
+    "setuptools": "security floor >=78.1.1 (PYSEC-2025-49); torch requires it, nothing here imports it",
 }
 
 # D-DEP1 orphans that P15B.1 removed (2026-10-18): nothing imports them, and
@@ -632,6 +632,14 @@ def test_floor_parser(requirement, floor):
 
 
 # --- pip-audit in CI (P15B.7, security-17) ---------------------------------
+#
+# CI audits the hashed locks (requirements/*.lock) with scripts/ci/audit_locks.sh, not the installed
+# env: that covers every image's lock plus CI's own, and torch too (the script strips the +cpu local
+# suffix the advisory data cannot match). pip-audit itself runs from its own venv, installed from
+# requirements/pip-audit.lock.
+
+AUDIT_SCRIPT = REPO_ROOT / "scripts" / "ci" / "audit_locks.sh"
+PIP_AUDIT_LOCK = "requirements/pip-audit.lock"
 
 
 def _ci_pytest_runs() -> list[str]:
@@ -641,15 +649,18 @@ def _ci_pytest_runs() -> list[str]:
     return [s["run"] for s in wf["jobs"]["pytest"]["steps"] if "run" in s]
 
 
-# Advisories the CI environment audit ignores, by id. The rule stays "a finding is fixed by raising
-# the floor": an entry is allowed only when no floor can fix it. Both fixes (setuptools 83.0.0 and
-# 84.1.0) are blocked by torch's ``setuptools<82`` requirement, and neither advisory applies to
-# Linux CI or the Linux images. Drop an entry once torch lifts its cap; every id used in ci.yml must
-# be listed here and every entry must still be used.
-AUDIT_IGNORES: dict[str, str] = {
-    "PYSEC-2026-3447": "setuptools <83.0.0: sdist MANIFEST.in exclusion bypass on macOS file systems (build time)",
-    "GHSA-xmj3-9gf7-h52w": "setuptools <84.1.0: Windows-only path escape in legacy wheel install",
-}
+# Advisories the lock audit ignores, by id. The rule stays "a finding is fixed by raising the floor":
+# an entry is allowed only when no floor can fix it. Empty since torch 2.13 dropped its setuptools<82
+# cap, which had blocked the setuptools fixes for PYSEC-2026-3447 and GHSA-xmj3-9gf7-h52w (the locks
+# now hold setuptools 84.x). Every id in AUDIT_IGNORES=(...) of scripts/ci/audit_locks.sh must be
+# listed here with its reason, and every entry here must still be used there.
+AUDIT_IGNORES: dict[str, str] = {}
+
+
+def _script_ignored_ids() -> list[str]:
+    m = re.search(r"^AUDIT_IGNORES=\(([^)]*)\)", AUDIT_SCRIPT.read_text("utf-8"), re.M)
+    assert m, "AUDIT_IGNORES=(...) missing from scripts/ci/audit_locks.sh"
+    return m.group(1).split()
 
 
 def _audit_ignored_ids(run: str) -> list[str]:
@@ -657,33 +668,42 @@ def _audit_ignored_ids(run: str) -> list[str]:
     return [tokens[i + 1] for i, t in enumerate(tokens[:-1]) if t == "--ignore-vuln"]
 
 
-def _is_audit_run(run: str) -> bool:
-    return run.split()[:1] == ["pip-audit"]
-
-
-def test_ci_pytest_job_runs_pip_audit_after_install_with_only_the_named_ignores():
+def test_ci_pytest_job_audits_the_locks_after_the_install():
     runs = _ci_pytest_runs()
-    install = next(i for i, r in enumerate(runs) if "-r requirements.txt" in r)
-    audits = [(i, r) for i, r in enumerate(runs) if _is_audit_run(r)]
-    env_audit = [i for i, r in audits if "-r" not in r.split()]
-    scanner_audit = [i for i, r in audits if r.split()[-2:] == ["-r", "requirements-scanner.txt"]]
-    assert env_audit and scanner_audit, runs
-    assert min(env_audit + scanner_audit) > install
-    for _i, r in audits:
-        # every ignore is the named form, and the scanner audit ignores nothing
-        assert "--ignore " not in r + " " and "--ignore=" not in r, r
-        assert all(vid in AUDIT_IGNORES for vid in _audit_ignored_ids(r)), r
-        if "-r" in r.split():
-            assert not _audit_ignored_ids(r), r
+    install = next(i for i, r in enumerate(runs) if "-r requirements/ci.lock" in r)
+    tool = next(i for i, r in enumerate(runs) if f"-r {PIP_AUDIT_LOCK}" in r)
+    audit = next(i for i, r in enumerate(runs) if "scripts/ci/audit_locks.sh" in r)
+    assert install < tool < audit, runs
+    # The tool goes into its own venv, hash-checked, and nothing ignores advisories in the workflow.
+    assert "python -m venv" in runs[tool] and "--require-hashes" in runs[tool], runs[tool]
+    for r in runs:
+        assert "--ignore-vuln" not in r and "--ignore " not in r + " ", r
 
 
-def test_audit_ignores_are_exactly_the_ones_ci_uses():
-    used = {vid for r in _ci_pytest_runs() if _is_audit_run(r) for vid in _audit_ignored_ids(r)}
-    assert used == set(AUDIT_IGNORES), f"ci.yml ignores {sorted(used)}; AUDIT_IGNORES lists {sorted(AUDIT_IGNORES)}"
+def test_audit_script_audits_every_lock_strictly_with_torch_stripped_of_its_local_suffix():
+    body = AUDIT_SCRIPT.read_text("utf-8")
+    assert '"$ROOT"/requirements/*.lock' in body
+    for flag in ("--require-hashes", "--disable-pip", "--strict"):
+        assert flag in body, flag
+    sed = re.search(r"sed -E '([^']+)'", body)
+    assert sed, "the +cpu strip is missing"
+    expr = sed.group(1)
+    # Replay the sed expression on a lock line: torch must come out as its public version.
+    m = re.fullmatch(r"s/(.+)/(.+)/", expr)
+    assert m, expr
+    # sed -E and Python's re read this ERE the same way (a backslash-plus is a literal plus).
+    line = "torch==2.15.0+cpu \\\n"
+    out = re.sub(m.group(1), m.group(2).replace("\\1", "\\g<1>"), line)
+    assert out.startswith("torch==2.15.0 "), out
 
 
-def test_setuptools_floor_closes_the_one_fixable_advisory():
-    # PYSEC-2025-49 is fixed in 78.1.1, inside torch's <82 cap, so it gets a floor, not an ignore.
+def test_audit_ignores_are_exactly_the_ones_the_script_uses():
+    used = set(_script_ignored_ids())
+    assert used == set(AUDIT_IGNORES), f"audit_locks.sh ignores {sorted(used)}; AUDIT_IGNORES lists {sorted(AUDIT_IGNORES)}"
+
+
+def test_setuptools_floor_closes_the_fixable_advisory():
+    # PYSEC-2025-49 is fixed in 78.1.1; the floor stays in the input file.
     line = declared_distributions().get("setuptools")
     assert line is not None, "setuptools floor missing from requirements-web.txt"
     assert (_floor(line) or (0,)) >= _release("78.1.1"), line
@@ -692,12 +712,13 @@ def test_setuptools_floor_closes_the_one_fixable_advisory():
 def test_audit_ignore_helpers():
     assert _audit_ignored_ids("pip-audit --ignore-vuln A-1 --ignore-vuln B-2") == ["A-1", "B-2"]
     assert _audit_ignored_ids("pip-audit") == []
-    assert _is_audit_run("pip-audit -r requirements-scanner.txt")
-    assert not _is_audit_run("pip install pip-audit==2.9.0")
 
 
-def test_pip_audit_is_pinned_in_ci_and_not_in_any_requirements_file():
-    runs = _ci_pytest_runs()
-    assert any(re.search(r"pip install pip-audit==\d+\.\d+\.\d+\s*$", r.strip()) for r in runs), runs
+def test_pip_audit_is_pinned_in_its_own_lock_and_not_in_any_requirements_file():
+    pin = (REPO_ROOT / "requirements" / "pip-audit.in").read_text("utf-8")
+    assert re.search(r"^pip-audit==\d+\.\d+\.\d+$", pin, re.M), pin
+    assert re.search(r"^pip-audit==\d+\.\d+\.\d+ \\$", (REPO_ROOT / PIP_AUDIT_LOCK).read_text("utf-8"), re.M)
     for path in ALL_REQUIREMENTS + (REPO_ROOT / "requirements-web.txt", REPO_ROOT / "requirements-browser.txt"):
         assert "pip-audit" not in path.read_text("utf-8").lower(), path.name
+    for lock in ("web", "scanner", "discovery", "ci"):
+        assert "pip-audit" not in (REPO_ROOT / "requirements" / f"{lock}.lock").read_text("utf-8"), lock
