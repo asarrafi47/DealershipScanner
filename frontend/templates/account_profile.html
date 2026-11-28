@@ -185,6 +185,30 @@
             </ul>
         </section>
 
+        <section class="hub-section db-reveal" id="your-data" aria-labelledby="profile-data-heading">
+            <h2 id="profile-data-heading" class="hub-section__title">Your data</h2>
+            <p class="hub-section__sub">Download a copy of what we keep for your account: profile, saved cars and searches, history, hidden dealerships, comments and reviews.</p>
+            <p><a class="primary-button" href="{{ url_for('account_export') }}">Download my data</a></p>
+
+            <h3 class="hub-section__title" id="delete-account">Delete my account</h3>
+            <p class="hub-section__sub">This deletes your account and everything linked to it: saved cars and searches, history, hidden dealerships, comments, photos and reviews. It cannot be undone.</p>
+            {% if delete_error %}
+            <div class="error-box" role="alert">{{ delete_error }}</div>
+            {% endif %}
+            <form method="POST" action="{{ url_for('account_delete') }}" class="auth-form account-profile__form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                {%- if not phone_account %}
+                {% from '_password_field.html' import password_field %}
+                {{ password_field('current_password', id='delete-current-password', label='Current password (Google or Apple accounts: sign in again first)', required=false, autocomplete='current-password') }}
+                {%- endif %}
+                <div class="field-group">
+                    <label for="delete-confirm">Type DELETE to confirm</label>
+                    <input id="delete-confirm" type="text" name="confirm_delete" required autocomplete="off">
+                </div>
+                <button type="submit" class="primary-button">Delete my account</button>
+            </form>
+        </section>
+
     </main>
 
 </div>

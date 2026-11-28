@@ -895,7 +895,7 @@ def test_a_good_code_signs_in_as_a_phone_session(on, stub, caplog):
         assert rv.status_code == 302 and rv.headers["Location"].endswith("/home")
         sess = session_dump(c)
         assert sess["user_id"] == uid and sess["auth_method"] == "phone" and sess["auth_role"] == "shopper"
-        assert sess["user_role"] == "general_user" and sess["user_email"] == ""
+        assert sess["user_role"] == "general_user" and "user_email" not in sess
         assert sess["mfa_ok"] is True and isinstance(sess["auth_at"], float)
         assert not [k for k in sess if k.startswith("phone_")], "the challenge is gone after sign-in"
         kw = stub.kwargs("check")

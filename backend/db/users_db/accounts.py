@@ -1,3 +1,4 @@
+import logging
 import secrets
 import sqlite3
 import time
@@ -454,36 +455,56 @@ def delete_user_by_email(email: str) -> bool:
     e = (email or "").strip().lower()
     if not e or "@" not in e:
         return False
-    from backend.db import dealer_portal_db as ddb
+    return _delete_user(email=e)
 
+
+def delete_user_row_and_data(user_id: int) -> bool:
+    """Remove the app user with this id and every row linked to it (see delete_user_by_email)."""
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    return _delete_user(user_id=uid)
+
+
+def _delete_user(*, email: str | None = None, user_id: int | None = None) -> bool:
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(users)")
     ucols = {r[1] for r in cursor.fetchall()}
-    if "org_id" in ucols:
-        cursor.execute("SELECT id, org_id FROM users WHERE lower(email) = ? LIMIT 1", (e,))
+    sel = "SELECT id, org_id FROM users" if "org_id" in ucols else "SELECT id FROM users"
+    if user_id is not None:
+        cursor.execute(f"{sel} WHERE id = ?", (int(user_id),))
     else:
-        cursor.execute("SELECT id FROM users WHERE lower(email) = ? LIMIT 1", (e,))
+        cursor.execute(f"{sel} WHERE lower(email) = ? LIMIT 1", (email,))
     row = cursor.fetchone()
     if not row:
         conn.close()
         return False
     uid = int(row[0])
     org_id = int(row[1]) if len(row) > 1 and row[1] is not None else None
-    ddb.delete_vehicles_for_user(uid)
-    from backend.dealer.portal_sync import retire_portal_listings_for_user
+    from backend.db import user_data_lifecycle as lifecycle
 
-    retire_portal_listings_for_user(uid)
+    # Every row keyed by the account id goes with it (backend/db/user_data_lifecycle.py). The
+    # inventory and portal rows go first: if that store cannot be reached the account stays, and
+    # the deletion can be run again.
     try:
-        cursor.execute("DELETE FROM org_invites WHERE used_by_user_id = ?", (uid,))
-    except sqlite3.Error:
-        pass
+        _, photo_keys = lifecycle.purge_user_data_outside_users_store(uid)
+    except BaseException as exc:  # noqa: BLE001 - a missing inventory DSN is a SystemExit
+        if isinstance(exc, (KeyboardInterrupt, GeneratorExit)):
+            raise
+        logging.getLogger(__name__).warning("event=user_delete_purge_failed err=%s", type(exc).__name__)
+        conn.close()
+        return False
     for attempt in range(8):
         try:
             try:
                 conn.execute("PRAGMA busy_timeout=10000")
             except sqlite3.Error:
                 pass
+            lifecycle.purge_users_store(conn, uid)
             cursor.execute("DELETE FROM users WHERE id = ?", (uid,))
             if cursor.rowcount < 1:
                 conn.close()
@@ -505,6 +526,7 @@ def delete_user_by_email(email: str) -> bool:
         except sqlite3.Error:
             pass
         return False
+    lifecycle.finish_user_purge(uid, photo_keys)
     if org_id and org_id > 0:
         conn2 = get_conn()
         c2 = conn2.cursor()

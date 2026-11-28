@@ -144,7 +144,7 @@ def test_a_new_number_signs_up_and_the_second_visit_signs_in_as_the_same_account
     first_id = me["user"]["id"]
     with first.session_transaction() as sess:
         assert sess["auth_method"] == "phone" and sess["auth_role"] == "shopper"
-        assert sess["user_email"] == "" and sess["user_id"] == first_id
+        assert "user_email" not in sess and sess["user_id"] == first_id
         assert "phone_cid" not in sess  # the challenge died with the session
 
     rows = _identities(pg_db)
@@ -481,15 +481,18 @@ def test_deleting_the_account_frees_the_number_for_a_new_one(phone_app, pg_db):
     assert [(r[1], r[3]) for r in _identities(pg_db)] == [(new_id, "active")]
 
 
-def test_a_number_whose_account_vanished_signs_in_as_a_new_account(phone_app, pg_db, caplog):
+def test_a_number_whose_account_vanished_signs_in_as_a_new_account(phone_app, pg_db, caplog, monkeypatch):
     """The purge after a delete can fail, or the process can die between the two steps: the number then
     points at a users row that is gone. The next sign-in releases that identity and makes a fresh account."""
+    from backend.db import user_data_lifecycle
     from backend.db.users_db import delete_user_by_id, get_user_profile
 
     first = _client(phone_app.app)
     _sign_in(first)
     old_id = _me(first).get_json()["user"]["id"]
-    ok, err = delete_user_by_id(old_id)  # the users row only: no admin hub, so the identity stays
+    # The Postgres step of the deletion fails (it is best effort once the users row is gone).
+    monkeypatch.setattr(user_data_lifecycle, "purge_postgres_store", lambda uid: {"postgres.error": 1})
+    ok, err = delete_user_by_id(old_id)  # the users row goes, the identity stays
     assert ok, err
     assert get_user_profile(old_id) is None
     assert [(r[1], r[3]) for r in _identities(pg_db)] == [(old_id, "active")]  # the orphan

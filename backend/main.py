@@ -237,6 +237,10 @@ from backend.utils.device_id import register_device_cookie  # noqa: E402
 
 register_device_cookie(app)
 
+from backend.maintenance import register_maintenance  # noqa: E402
+
+register_maintenance(app)  # hourly retention purges, off under pytest (backend/maintenance.py)
+
 
 # Auth pages + /api/auth/* + MFA stubs, then account pages (bare endpoint names kept).
 from backend.auth import pages as _auth_pages  # noqa: E402

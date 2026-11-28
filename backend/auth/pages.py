@@ -281,12 +281,18 @@ def reset_password_page():
     return render_template("reset_password.html", token=token)
 
 
+LOGOUT_CLEAR_SITE_DATA = '"storage"'
+
+
 def logout_page():
     from backend.auth.session import revoke_current_sessions
 
     revoke_current_sessions()
     session.clear()
-    return redirect(url_for("login_page"))
+    resp = redirect(url_for("login_page"))
+    # Removes what this site stored in the browser (the assistant transcript among it).
+    resp.headers["Clear-Site-Data"] = LOGOUT_CLEAR_SITE_DATA
+    return resp
 
 
 def _auth_user_payload(u: dict) -> dict:
@@ -397,7 +403,9 @@ def api_auth_logout():
 
     revoke_current_sessions()
     session.clear()
-    return jsonify({"ok": True})
+    resp = jsonify({"ok": True})
+    resp.headers["Clear-Site-Data"] = LOGOUT_CLEAR_SITE_DATA
+    return resp
 
 
 

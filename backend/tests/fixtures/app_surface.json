@@ -22,6 +22,20 @@
    ]
   ],
   [
+   "/account/delete",
+   "account_delete",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/account/export",
+   "account_export",
+   [
+    "GET"
+   ]
+  ],
+  [
    "/account/password",
    "account_password_page",
    [
@@ -1593,6 +1607,7 @@
     "_csrf_mutating_requests",
     "_billing_gate_paid_routes",
     "_device_cookie_before",
+    "_web_maintenance_tick",
     "_no_server_timing"
    ]
   },

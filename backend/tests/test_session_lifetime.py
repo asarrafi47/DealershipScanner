@@ -736,7 +736,12 @@ def test_session_epoch_has_one_reader_and_one_writer():
         text=True,
         check=False,
     ).stdout.split()
-    allowed = {"backend/auth/phone/session_epoch.py", "backend/db/repositories/auth_phone_repo.py"}
+    allowed = {
+        "backend/auth/phone/session_epoch.py",
+        "backend/db/repositories/auth_phone_repo.py",
+        # Names the table in its registry only; its one write goes through revoke_user_sessions.
+        "backend/db/user_data_lifecycle.py",
+    }
     offenders = [p for p in out if not p.startswith("backend/tests/") and p not in allowed]
     assert offenders == []
 

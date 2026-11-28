@@ -5,6 +5,7 @@ from typing import Any
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, session, url_for
 
+from backend.auth.session import session_user_email
 from backend.billing.checkout_service import create_plan_checkout_session, verify_plan_checkout_session
 from backend.billing.access import invalidate_access, is_site_admin
 from backend.billing.catalog import LEGACY_PREMIUM_PLAN_ID, get_plan, plan_display_list
@@ -82,10 +83,7 @@ def billing_checkout():
     org_id = _session_org_id()
     if not org_id:
         return redirect(url_for("app_home"))
-    user_email = (session.get("user_email") or "").strip() or ""
-    if not user_email:
-        # get_user_by_login returns email, but we don't store it in session currently
-        user_email = ""
+    user_email = session_user_email()
     try:
         cs = create_checkout_session(request=request, org_id=org_id, user_id=uid, user_email=user_email)
         return redirect(cs["url"])
@@ -186,7 +184,7 @@ def premium_checkout():
     uid = _require_app_login()
     if not uid:
         return redirect(url_for("login_page") + "?next=/premium")
-    user_email = (session.get("user_email") or "").strip()
+    user_email = session_user_email()
     try:
         cs = create_premium_checkout_session(request=request, user_id=uid, user_email=user_email)
         return redirect(cs["url"])
@@ -328,7 +326,7 @@ def plan_checkout():
     plan = get_plan(plan_id)
     if not plan or plan.monthly_cents <= 0:
         return redirect(url_for("premium_page"))
-    user_email = (session.get("user_email") or "").strip()
+    user_email = session_user_email()
     try:
         cs = create_plan_checkout_session(
             request=request,

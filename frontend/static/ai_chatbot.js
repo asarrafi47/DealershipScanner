@@ -1,11 +1,56 @@
 /* Sidebar AI assistant. Show/hide persists across page loads (localStorage), and
    when the current page is a car detail (body[data-car-id]) the assistant sends
-   that id so answers are about the car in view. */
+   that id so answers are about the car in view.
+
+   The conversation is kept in sessionStorage (this tab only), tagged with a digest
+   of the sign-in session's CSRF token: a new sign-in gets a new token, so the next
+   account on the same browser never sees the previous transcript. It is removed
+   when the logout form is submitted, and the logout response also sends
+   Clear-Site-Data. Older builds kept it in localStorage; that copy is deleted. */
 (function () {
     "use strict";
     var OPEN_KEY = "ds_ai_chat_open";
     var HIST_KEY = "ds_ai_chat_history";
     var HIST_MAX = 24;
+
+    // Pure helpers, exposed for backend/tests/js/ai_chat_history.test.js.
+    var History = {
+        KEY: HIST_KEY,
+        MAX: HIST_MAX,
+        ownerRef: function (token) {
+            var s = String(token || "");
+            var h = 5381;
+            for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+            return s ? "o" + h.toString(36) : "";
+        },
+        load: function (store, owner) {
+            if (!store || !owner) return [];
+            try {
+                var rec = JSON.parse(store.getItem(HIST_KEY) || "null");
+                if (!rec || rec.owner !== owner || !Array.isArray(rec.msgs)) {
+                    store.removeItem(HIST_KEY);
+                    return [];
+                }
+                return rec.msgs.slice(-HIST_MAX);
+            } catch (e) { return []; }
+        },
+        save: function (store, owner, msgs) {
+            if (!store || !owner) return;
+            try {
+                store.setItem(HIST_KEY, JSON.stringify({ owner: owner, msgs: (msgs || []).slice(-HIST_MAX) }));
+            } catch (e) {}
+        },
+        clear: function () {
+            for (var i = 0; i < arguments.length; i++) {
+                try { if (arguments[i]) arguments[i].removeItem(HIST_KEY); } catch (e) {}
+            }
+        }
+    };
+    window.DSChatHistory = History;
+
+    function storeOf(name) {
+        try { return window[name] || null; } catch (e) { return null; }
+    }
 
     function ready(fn) {
         if (document.readyState !== "loading") fn();
@@ -87,14 +132,21 @@
             if (e.key === "Escape" && !panel.hidden) setOpen(false);
         });
 
-        // Conversation persists across page navigation (full-page loads).
+        // Conversation persists across page navigation in this tab, for this sign-in only.
+        var tabStore = storeOf("sessionStorage");
+        var owner = History.ownerRef(window.DS && window.DS.csrfToken ? window.DS.csrfToken() : "");
+        History.clear(storeOf("localStorage"));  // copy left by older builds
+        document.querySelectorAll("form.dev-logout-form").forEach(function (f) {
+            f.addEventListener("submit", function () { History.clear(tabStore, storeOf("localStorage")); });
+        });
+
         function saveHistory() {
             try {
                 var msgs = [];
                 log.querySelectorAll(".ai-chat-msg--user, .ai-chat-msg--bot").forEach(function (el) {
                     msgs.push({ t: el.textContent, u: el.classList.contains("ai-chat-msg--user") });
                 });
-                localStorage.setItem(HIST_KEY, JSON.stringify(msgs.slice(-HIST_MAX)));
+                History.save(tabStore, owner, msgs);
             } catch (e) {}
         }
 
@@ -110,7 +162,7 @@
 
         // Restore prior conversation (skip the seeded greeting if we have history).
         try {
-            var hist = JSON.parse(localStorage.getItem(HIST_KEY) || "[]");
+            var hist = History.load(tabStore, owner);
             if (hist.length) {
                 log.innerHTML = "";
                 hist.forEach(function (m) { addMsg(m.t, m.u ? "user" : "bot", false); });
