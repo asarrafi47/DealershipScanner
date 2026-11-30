@@ -8,6 +8,7 @@
     {% include "_head_meta.html" %}
     {# Page-specific admin CSS: prod CSP blocks inline style elements, so it lives in 16-admin-pages.css. #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/16-admin-pages.css') }}?v={{ static_cache_ver }}">
+    <link rel="stylesheet" media="(max-width: 1023px)" href="{{ url_for('static', filename='css/23-mobile-admin.css') }}?v={{ static_cache_ver }}">
     {% block extra_head %}{% endblock %}
 </head>
 <body class="admin-shell-body app-layout-body{% block body_class %}{% endblock %}">

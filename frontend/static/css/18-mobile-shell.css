@@ -1,0 +1,8 @@
+/* Mobile browser stylesheet — Shell: the navigation, banners, footer, global type, forms, buttons and tap targets every page shares.
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ */

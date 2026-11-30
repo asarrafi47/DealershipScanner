@@ -9,6 +9,7 @@
     {% include "_head_meta.html" %}
     {% include "_head_perf.html" %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/16-admin-pages.css') }}?v={{ static_cache_ver }}">
+    <link rel="stylesheet" media="(max-width: 1023px)" href="{{ url_for('static', filename='css/23-mobile-admin.css') }}?v={{ static_cache_ver }}">
 </head>
 <body class="app-layout-body dealer-inv-body">
 <div class="page page--app-layout">
