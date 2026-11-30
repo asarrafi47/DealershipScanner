@@ -30,7 +30,7 @@
         --shell-gap: 20px;
         --shell-gutter: 16px;
         --shell-tap: 44px;
-        --shell-foot-h: 60px;
+        --shell-foot-h: calc(60px + env(safe-area-inset-bottom, 0px)); /* the footer line's own height: 8 + 44 + 8, plus the home bar */
     }
 
     /* ---- base type and touch behaviour ---- */
@@ -197,6 +197,27 @@
         padding: 8px 0;
         font-size: 14px;
         line-height: 1.4;
+    }
+
+    /* The links inside the sentence ("create a free account", "Go Premium") get a 44px-high tap area without moving
+       a pixel of text: the vertical padding and the equal negative margin cancel out in the line box. */
+    .guest-banner-text a {
+        display: inline-block;
+        padding: 13px 4px;
+        margin: -13px -4px;
+    }
+
+    /* With the Premium sentence there are two links, and on a phone they sit on two lines 20px apart: a full-height area
+       would cover the other link's text. So each reaches out into the strip's free padding on its outer side only
+       (about 28px high instead of 44; the tablet block below restores 44 where both fit on one line). */
+    .guest-banner-text:has(a ~ a) a:first-of-type {
+        padding: 8px 6px 0;
+        margin: -8px -6px 0;
+    }
+
+    .guest-banner-text:has(a ~ a) a ~ a {
+        padding: 0 6px 8px;
+        margin: 0 -6px -8px;
     }
 
     .guest-banner-dismiss {
@@ -702,17 +723,41 @@
         bottom: calc(var(--shell-cta-h) + var(--shell-tray-h) + 16px + env(safe-area-inset-bottom, 0px)) !important;
     }
 
-    body:has(.ai-chat-toggle) .app-version-footer {
-        padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    /* ---- footer clearance: the last line of a page (v1.5.x · Terms · Privacy · Text messages, a legally required
+       link) always ends above whatever is pinned to the bottom edge.
+       --shell-foot-pad is the room under the footer line: 8px normally; 72px with the AI pill (16px edge gap +
+       48px pill + 8px air); the car page's "View listing" bar and the compare tray add their own heights. The
+       footer's own height (--shell-foot-h, which .page's min-height subtracts) follows it, so a short page still
+       fills exactly one screen instead of scrolling by the difference and parking the pill over the link. ---- */
+    body {
+        --shell-foot-pad: 8px;
+        --shell-foot-h: calc(52px + var(--shell-foot-pad) + env(safe-area-inset-bottom, 0px));
     }
 
-    /* the car page pins a "View listing" bar to the bottom edge: the footer line has to end above it (and above the pill) */
-    body:has(.car-mobile-cta) .app-version-footer {
-        padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    body:has(.ai-chat-toggle) {
+        --shell-foot-pad: 72px;
     }
 
-    body:has(.car-mobile-cta):has(.ai-chat-toggle) .app-version-footer {
-        padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
+    body:has(.car-mobile-cta) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + 10px);
+    }
+
+    body:has(.car-mobile-cta):has(.ai-chat-toggle) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + 72px);
+    }
+
+    /* the tray sits on top of the "View listing" bar on the car page (listings and dealership pages pad their own
+       bodies for it) */
+    body:has(.car-mobile-cta):has(.compare-tray:not([hidden])) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + var(--shell-tray-h) + 10px);
+    }
+
+    body:has(.car-mobile-cta):has(.compare-tray:not([hidden])):has(.ai-chat-toggle) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + var(--shell-tray-h) + 72px);
+    }
+
+    .app-version-footer {
+        padding-bottom: calc(var(--shell-foot-pad) + env(safe-area-inset-bottom, 0px));
     }
 
     /* ---- the compare tray (shared by listings, dealership and car pages): one 64px row, a thumb-sized Compare
@@ -944,6 +989,15 @@
     }
 }
 
+/* The compare tray on the car page: 09-components.css pads .car-detail by 140px so the page can scroll clear of the tray.
+   The footer line (which follows .car-detail) now carries that clearance (--shell-foot-pad above), so the padding goes
+   back to the car page's own value instead of leaving a 140px hole above the footer. */
+@media (max-width: 767px) {
+    body.compare-tray-open.car-detail-page .car-detail {
+        padding-bottom: 32px;
+    }
+}
+
 @media (max-width: 359px) {
     .topbar--marketing .logo {
         font-size: 13px;
@@ -1015,5 +1069,17 @@
         text-decoration-color: rgba(255, 252, 248, 0.85);
         text-decoration-thickness: 1px;
         text-underline-offset: 6px;
+    }
+
+    /* the whole sentence fits on one line here, so both links can have the full 44px */
+    .guest-banner-text:has(a ~ a) a:first-of-type,
+    .guest-banner-text:has(a ~ a) a ~ a {
+        padding: 13px 4px;
+        margin: -13px -4px;
+    }
+
+    /* the same, at the tablet's own car page padding */
+    body.compare-tray-open.car-detail-page .car-detail {
+        padding-bottom: 40px;
     }
 }

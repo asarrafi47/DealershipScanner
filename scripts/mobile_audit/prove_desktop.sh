@@ -41,7 +41,9 @@ curl -fsS -o /dev/null "http://127.0.0.1:$PORT_BASE/health" || { tail -20 "$STAT
 
 rm -rf "$OUT"
 JOBS="${AUDIT_JOBS:-2}"
-"$PY" "$ROOT/scripts/mobile_audit/audit.py" run --fixture "$STATE/fixture.json" --base-url "http://127.0.0.1:$PORT_BASE" --widths desktop --out "$OUT/base" --jobs "$JOBS" ${AUDIT_EXTRA:-}
-"$PY" "$ROOT/scripts/mobile_audit/audit.py" run --fixture "$STATE/fixture.json" --base-url "http://127.0.0.1:$PORT" --widths desktop --out "$OUT/after" --jobs "$JOBS" ${AUDIT_EXTRA:-}
+# the consoles print the directory they run from; the base copy lives elsewhere, so mask both roots
+MASK=(--mask-root "$TREE" --mask-root "$ROOT")
+"$PY" "$ROOT/scripts/mobile_audit/audit.py" run --fixture "$STATE/fixture.json" --base-url "http://127.0.0.1:$PORT_BASE" --widths desktop --out "$OUT/base" --jobs "$JOBS" "${MASK[@]}" ${AUDIT_EXTRA:-}
+"$PY" "$ROOT/scripts/mobile_audit/audit.py" run --fixture "$STATE/fixture.json" --base-url "http://127.0.0.1:$PORT" --widths desktop --out "$OUT/after" --jobs "$JOBS" "${MASK[@]}" ${AUDIT_EXTRA:-}
 echo
 "$PY" "$ROOT/scripts/mobile_audit/audit.py" compare "$OUT/base" "$OUT/after" --write-diffs && echo "DESKTOP PROOF: PASS (every screenshot identical)"

@@ -39,7 +39,9 @@ older responsive rules.
 
 - No bare rules and no other media queries at the top level (the test below fails them).
 - Do not edit the older partials (`00`-`17`, `15-dealership`, `16-admin-pages`) or the JavaScript to fix a phone
-  problem. If a rule there is the cause, override it from the mobile partial (it loads last).
+  problem. If a rule there is the cause, override it from the mobile partial (it loads last). The one exception so far:
+  `find_dealers.js` wraps the distance in `<span class="find-dealers-list-dist">` (no style on desktop, so no pixel
+  changes) so the phone layout can turn the result row into a chip row without losing the distance.
 - Template edits must be additive (a class hook, a `<link media>`, a `viewport` meta tag). Do not move or remove markup.
 - Inputs, selects and textareas are 16px on a phone, or iOS Safari zooms the page when one is focused.
 - Use `dvh`/`svh` (with a `vh` fallback) instead of a bare `100vh`; Safari's toolbar makes `100vh` taller than the screen.
@@ -100,4 +102,31 @@ test `backend/tests/test_mobile_css_guard.py` pins that ids are unique, and
 
 ## Known limits and follow-ups
 
-See the "Known gaps" list in the pull request that added this file; keep that list current here when it changes.
+Things the mobile CSS cannot fix, or that need a real device, kept here so they are not forgotten:
+
+- **Real iPhone / Safari.** The audit drives Chromium with an iPhone profile, not WebKit. `dvh`, the toolbar, input zoom
+  and the notch are covered by rules, not observed. The shell, footer, drawer and tray already pad with
+  `env(safe-area-inset-*)`, but no page sets `viewport-fit=cover`, so those insets are 0 today. Adding it is a
+  template change on every page (and in the iOS web views); do it deliberately and look at a notched iPhone first.
+- **Navigation drawer (`sidebar.js`).** After tapping a drawer link, Back on iOS (bfcache) can restore the page with the
+  drawer open; the drawer has no Escape key, no focus move and does not make the page behind it inert. JavaScript, so
+  out of scope here.
+- **Landscape phones wider than 900 px** (for example 932 x 430) still get the pinned 260 px desktop sidebar, because
+  the existing breakpoint is 900 px. 768-900 px gets the top bar.
+- **Maps.** The dealership and car-page maps ignore one-finger touches on touch devices (a swipe scrolls the page; the
+  zoom buttons and the OpenStreetMap credit still work), because Leaflet otherwise traps the swipe. The find-dealers map
+  is the page's purpose, so it still pans with one finger; it is shorter on phones so a strip of page stays swipeable.
+  Leaflet's attribution links (about 15 px tall) are required credit and are left small.
+- **Drawn by scripts, not CSS.** The label text in the canvas charts (`cp_canvas.js`) and the "Photo Coming Soon" text
+  inside `placeholder.svg` (about 9 px) cannot be restyled from a stylesheet.
+- **Dealer portal.** Every vehicle card shows its full 15-field edit form, so a lot of five cars is about 8,000 px tall
+  on a phone. Collapsing each form needs a `<details>` in the template.
+- **Dealerships filter** for guests and free accounts opens an empty panel (the list is premium data; existing behaviour).
+- **Dev consoles.** `/dev/*` (except the manifest login) keep their older text top bar instead of the hamburger bar.
+  `/dev/manifest` lists every dealer (about 22,000 rows) and is left out of the audit unless `--include-heavy` is given;
+  its `contain-intrinsic-size` is an estimate (290 px on phones, 230 px on tablets).
+- **Compare tray.** On phones the per-car chips are hidden (they were white on cream with 13 px remove buttons); a car is
+  removed with its Compare checkbox and the count is in the tray button.
+- **Audit coverage.** The audit cannot see states that need real accounts or data it does not seed (a real Turnstile or
+  Google widget, Stripe, a populated scan history). `scripts/mobile_audit/seed.py` seeds the cars, dealers, comments,
+  dealer-portal vehicles and attribution rows; extend it when a page needs more.

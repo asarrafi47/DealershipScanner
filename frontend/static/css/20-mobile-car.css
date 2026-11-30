@@ -142,6 +142,7 @@
     body.car-detail-page .car-detail-location-note {
         margin: -2px 0 10px;
         font-size: 13px;
+        color: var(--text-muted); /* the base colour, restated: test_last_checked_line wants one on every rule of this class */
     }
 
     body.car-detail-page .car-detail-title {
@@ -1070,12 +1071,6 @@
         display: inline-block;
         margin: -10px 0;
         padding: 10px 0;
-    }
-
-    /* a vertical swipe over the map scrolls the page; drag sideways to pan, pinch or use + / - to zoom */
-    body.car-detail-page .car-dealer-map.leaflet-container.leaflet-touch-drag.leaflet-touch-zoom,
-    body.car-detail-page .car-dealer-map.leaflet-container.leaflet-touch-drag {
-        touch-action: pan-y;
     }
 
     body.car-detail-page .car-dealer-map-actions {
@@ -2250,5 +2245,37 @@
     /* "Sign in to save" needs more room than "Compare": give the guest Save button the wider column */
     body.car-detail-page .car-detail-price-row:has(.save-btn--guest) {
         grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+}
+
+/* ============================================================================================
+   Touch devices (<= 1023px): the dealership map must not trap a scrolling thumb
+   ============================================================================================ */
+/* Leaflet pans on a one-finger drag and calls preventDefault on touchmove, so `touch-action: pan-y` does not help: a
+   swipe that began on the 240px map (320px on a tablet) moved the map and the page stayed put. The dealer is centred
+   and the Google/Apple/Waze buttons below are the real actions, so the map is a picture here: the container ignores
+   touches (they scroll the page) while Leaflet's controls (the 44px zoom buttons and the OpenStreetMap credit) keep
+   working. Same treatment as the dealership page (22-mobile-dealership.css). Only for a coarse primary pointer, so a
+   narrow desktop window with a mouse still drags the map. */
+@media (max-width: 1023px) and (pointer: coarse) {
+    body.car-detail-page .car-dealer-map {
+        pointer-events: none;
+    }
+
+    /* an interactive marker has its own `.leaflet-marker-icon.leaflet-interactive { pointer-events: auto }` in leaflet.css;
+       one more class than that wins, so a swipe that starts on the pin scrolls the page too */
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon,
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon.leaflet-interactive {
+        pointer-events: none;
+    }
+
+    body.car-detail-page .car-dealer-map .leaflet-control {
+        pointer-events: auto;
+    }
+
+    /* leaflet.css gives the container `touch-action: none`; a swipe that began on a zoom button or on the credit would
+       be swallowed with it. `.leaflet-container` is repeated to out-rank its three classes. */
+    body.car-detail-page .car-dealer-map.leaflet-container {
+        touch-action: auto;
     }
 }

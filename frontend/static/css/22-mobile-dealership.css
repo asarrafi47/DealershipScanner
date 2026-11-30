@@ -33,8 +33,12 @@
         margin-top: 40px;
     }
 
+    /* every section heading gets the same hairline under it (Inventory, Deals, Reviews, Location, Contact, Navigate); before, only the
+       sections whose first row happened to carry a border-top (deals placeholder, contact list, counts) were ruled */
     body.dealership-research-page .dealer-research__h2 {
-        margin: 0 0 12px;
+        margin: 0 0 14px;
+        padding: 0 0 10px;
+        border-bottom: 1px solid var(--border-light);
         font-size: 20px;
         font-weight: 650;
         line-height: 1.25;
@@ -152,8 +156,8 @@
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 0;
-        margin: 4px 0 18px;
-        border-top: 1px solid var(--border-light);
+        margin: 0 0 18px;
+        border-top: 0; /* the heading's rule is the top edge */
         border-bottom: 1px solid var(--border-light);
     }
 
@@ -190,6 +194,7 @@
         margin: 0 0 16px;
         font-size: 14px;
         line-height: 1.5;
+        color: var(--text-muted, #5b6474); /* the base colour, restated: test_last_checked_line wants one on every rule of this class */
     }
 
     body.dealership-research-page .dealer-research__empty,
@@ -201,7 +206,12 @@
     }
 
     body.dealership-research-page .dealer-research__placeholder {
-        padding: 16px 0;
+        padding: 2px 0 0;
+        border-top: 0; /* the heading's rule is the top edge */
+    }
+
+    body.dealership-research-page .dealer-research__placeholder p {
+        margin: 0;
     }
 
     /* ---- current deals and specials: one column, readable text, thumb-sized links ---- */
@@ -663,7 +673,9 @@
         border-bottom: 1px solid var(--border-light);
     }
 
-    /* a row per detail: a muted label, then the value as a 44px-tall target that ellipsises instead of overflowing */
+    /* a row per detail: a muted label, then the value as a 44px-tall target. The label and the value stay on one line
+       (nowrap) and the value shrinks to what is left and wraps inside its own column, so a long website address breaks onto
+       a second line beside the label instead of dropping the label onto a line of its own or being cut off with an ellipsis */
     body.dealership-research-page .dealer-research__contact > div {
         display: flex;
         flex-wrap: wrap;
@@ -674,6 +686,16 @@
         border-top: 1px solid var(--border-light);
         line-height: 1.45;
         color: var(--text-muted);
+    }
+
+    /* the heading's rule is the top edge of the first row */
+    body.dealership-research-page .dealer-research__contact > div:first-child {
+        border-top: 0;
+    }
+
+    body.dealership-research-page .dealer-research__contact > div:has(a) {
+        flex-wrap: nowrap;
+        align-items: baseline; /* the label lines up with the first line of the value, however many lines it takes */
     }
 
     body.dealership-research-page .dealer-research__contact > div:not(:has(a)) {
@@ -691,9 +713,10 @@
         line-height: 1.4;
         color: var(--navy);
         text-decoration-thickness: 1px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
     /* three across on a phone; a narrow column (a 961-1023px window) wraps them 2 + 1 instead of splitting "Google Maps" */
@@ -807,12 +830,24 @@
         padding: 12px 24px;
     }
 
-    body.dealership-research-page .dealer-research__counts {
-        max-width: 480px;
-    }
-
     body.dealership-research-page .dealer-research-map {
         height: 320px;
+    }
+
+    /* the page is one 720px column here: a review form that wide is a pair of long bars with the stars lost at the far
+       left, so its fields keep a comfortable measure, left-aligned with everything else (the form itself stays full width
+       so the rule above it matches the section rules), and its buttons size to their text */
+    body.dealership-research-page .dr-reviewform > *,
+    body.dealership-research-page .dr-reviewform__signin > * {
+        max-width: 560px;
+    }
+
+    body.dealership-research-page .dr-reviewform__submit,
+    body.dealership-research-page .dr-reviewform__signin a {
+        display: inline-flex;
+        width: auto;
+        min-width: 200px;
+        padding: 12px 36px;
     }
 }
 
@@ -859,5 +894,30 @@
 @media (max-width: 1023px) and (pointer: coarse) {
     body.dealership-research-page .dealer-research-map {
         pointer-events: none;
+    }
+
+    /* the container's pointer-events:none is inherited by the panes, but leaflet.css gives an interactive marker its own
+       `.leaflet-marker-icon.leaflet-interactive { pointer-events: auto }` (L.marker() is interactive by default), so the
+       25 x 41 pin in the dead centre of the map still took touches: a swipe that began on it panned the map instead of
+       scrolling the page, and a tap opened a popup that the (inert) map offers no way to close. One more class than
+       leaflet.css, so this wins. */
+    body.dealership-research-page .dealer-research-map .leaflet-marker-icon,
+    body.dealership-research-page .dealer-research-map .leaflet-marker-icon.leaflet-interactive {
+        pointer-events: none;
+    }
+
+    /* what must stay touchable: the zoom buttons and the attribution credit (leaflet.css gives .leaflet-control
+       pointer-events:auto; restated so a future change to the container rule cannot silence them) */
+    body.dealership-research-page .dealer-research-map .leaflet-control {
+        pointer-events: auto;
+    }
+
+    /* the controls and the credit take touches, but leaflet.css gives the container `touch-action: none`
+       (`.leaflet-container.leaflet-touch-drag.leaflet-touch-zoom`) and a child's effective touch-action is the intersection with
+       its ancestors', so a swipe that began on a zoom button or on the attribution strip (neither of which scrolls anything)
+       was swallowed: the page did not move. The container's own touches never reach it (pointer-events:none above), so letting
+       the browser handle them costs nothing. `.leaflet-container` is repeated to out-rank leaflet.css's three classes. */
+    body.dealership-research-page .dealer-research-map.leaflet-container {
+        touch-action: auto;
     }
 }

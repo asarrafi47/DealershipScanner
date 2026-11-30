@@ -210,13 +210,9 @@ def seed_users() -> dict[str, int]:
         existing = get_user_by_login(email)
         uid = int(existing["id"]) if existing else int(save_user(username, email, PASSWORD, role=role, org_id=None))
         if premium:
-            import sqlite3
-            from backend.db.users_sqlite import users_db_path
+            from backend.db.users_db import grant_user_premium
 
-            conn = sqlite3.connect(users_db_path(), timeout=30)
-            conn.execute("UPDATE users SET is_premium = 1 WHERE id = ?", (uid,))
-            conn.commit()
-            conn.close()
+            grant_user_premium(uid)
         out[username] = uid
     return out
 

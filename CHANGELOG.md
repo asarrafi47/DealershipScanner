@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.5.66] - 2026-11-30
+
+- **Phone and small-tablet browser layout (the macOS / PC look does not change).** Every page now has a designed layout at 375, 390 and 430 px and at 768 px (portrait iPad); the iOS app's car detail, compare and premium screens are the same pages in a web view and improve with it. No migration, no backend change.
+  - Mobile-only CSS in seven new partials, `css/18-mobile-shell.css` to `css/24-mobile-auth.css`, appended after every older rule (`backend/web/css_bundle.py`, plus media-gated `<link>`s for the dealership page, the admin and dealer-portal consoles). Each holds only `@media (max-width: 767px)` and `@media (min-width: 768px) and (max-width: 1023px)` blocks (a rule may also add `(pointer: coarse)`), so nothing applies at 1024 px or wider. `scripts/mobile_audit/desktop_guard.py` and `backend/tests/test_mobile_css_guard.py` fail otherwise; no older stylesheet changed.
+  - Shell: a fixed 56 px top bar with the menu button instead of a button floating over the first line of text, a finished slide-in drawer with scrim, 16 px form fields (no iOS zoom on focus), 44 px tap targets, a footer that clears the assistant button, a compare tray and a guest banner that fit.
+  - Pages: search results (toolbar, cards, filter sheet as a real full-height sheet), car page (gallery, price block, tabs, sticky "View listing" bar), compare, dealership, home, dashboard, account, premium and billing, find dealers (shorter map, chip rows), recalls, 404, sign in and sign up, legal pages, site admin, dealer inventory portal and the developer consoles (tables become labelled rows). Maps on the car and dealership pages no longer trap a scrolling thumb.
+  - Template edits are class hooks, attributes, viewport meta tags and media-gated stylesheet links only (listed in the pull request). One script change: `find_dealers.js` wraps the distance in a `<span>` so the phone layout can show it; the desktop pixels are identical.
+  - Repeatable audit: `scripts/mobile_audit/` (`stack.sh up`, `audit.py run`) draws every page and state (menu open, filters open, tabs) at phone, tablet and desktop widths on a throwaway Postgres with fictional data and no network, and flags sideways scroll, tap targets under 44 px, text under 12 px, inputs under 16 px, covered and clipped text; `prove_desktop.sh [BASE_REF]` draws the desktop widths from a pristine copy of the base branch and from this checkout and compares the screenshots with zero tolerance. How to use both, the rules for the partials and the known gaps: `docs/MOBILE_BROWSER.md`.
+  - Tests: `backend/tests/test_mobile_css_guard.py`.
+
 ## [1.5.65] - 2026-11-28
 
 - **Session and login updates.** No migration; password login at `/login` and `/staff/login`, phone sign-in (flag), Google/Apple OAuth and sign out everywhere keep working.

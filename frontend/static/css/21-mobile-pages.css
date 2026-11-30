@@ -1420,8 +1420,8 @@
     }
 
     .find-dealers-map-shell {
-        height: clamp(280px, 52vh, 420px);
-        height: clamp(280px, 52svh, 420px);
+        height: clamp(260px, 42vh, 380px);
+        height: clamp(260px, 42svh, 380px);
         min-height: 0;
     }
 
@@ -1490,16 +1490,47 @@
         line-height: 1.45;
     }
 
-    /* distance, listings, website, phone, directions: one running line of links. Taller lines and padding on the
-       (still inline) links give each one a 44px-tall hit area that fills its line without overlapping the next. */
-    .find-dealers-list-item__meta {
-        margin-top: 0;
-        line-height: 2.9;
+    /* distance, listings, "last scraped", website, phone, directions: a wrapped row of 44px chips, three short lines
+       (distance and listings / last scraped / website, phone, directions). find_dealers.js writes " · " text between
+       them; font-size:0 on the row hides the separators and every item puts its own size back, so nothing dangles at
+       the end of a line and "Last scraped · date · N cars" never breaks mid-phrase. */
+    body.find-dealers-page .find-dealers-list-item__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 2px;
+        margin: 2px 0 0 -10px;
+        font-size: 0;
+        line-height: 0;
     }
 
-    .find-dealers-list-item__meta a {
-        padding: 13px 4px;
-        margin: 0 -4px;
+    body.find-dealers-page .find-dealers-list-item__meta > * {
+        font-size: 15px;
+        line-height: 1.4;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta a,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-muted,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        white-space: nowrap;
+    }
+
+    /* "7.1 mi · " (the separator after the distance is part of this span, see find_dealers.js): the link chip that
+       follows brings its own left padding */
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        padding-right: 0;
+        color: var(--text-secondary, #4a5568);
+        font-weight: 600;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-scraped {
+        flex: 1 0 100%;
+        padding: 0 10px 6px;
+        font-size: 13px;
         white-space: nowrap;
     }
 
@@ -1871,13 +1902,45 @@
         font-size: 14px;
     }
 
-    .find-dealers-list-item__meta {
-        line-height: 3.2;
+    /* the same chip row as on phones (see the phone block for why the row is font-size:0) */
+    body.find-dealers-page .find-dealers-list-item__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 2px;
+        margin: 2px 0 0 -10px;
+        font-size: 0;
+        line-height: 0;
     }
 
-    .find-dealers-list-item__meta a {
-        padding: 14px 4px;
-        margin: 0 -4px;
+    body.find-dealers-page .find-dealers-list-item__meta > * {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta a,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-muted,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        white-space: nowrap;
+    }
+
+    /* "7.1 mi · " (the separator after the distance is part of this span, see find_dealers.js): the link chip that
+       follows brings its own left padding */
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        padding-right: 0;
+        color: var(--text-secondary, #4a5568);
+        font-weight: 600;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-scraped {
+        flex: 1 0 100%;
+        padding: 0 10px 6px;
+        font-size: 13px;
+        white-space: nowrap;
     }
 
     .find-dealers-marker {

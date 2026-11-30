@@ -22,17 +22,23 @@ if [ -z "$PY" ]; then
 fi
 die() { echo "stack.sh: $*" >&2; exit 1; }
 
+# Every variable the app needs is set through setx, so `env` (below) can print exactly what was set.
+AUDIT_VARS=()
+setx() { export "$1=$2"; AUDIT_VARS+=("$1"); }
+
 env_exports() {
-  export PYTHONPATH="$ROOT" FLASK_ENV=development ALLOW_UNENCRYPTED_USER_DB=1
-  export USERS_DB_PATH="$STATE/users.db" DEV_USERS_DB_PATH="$STATE/dev_users.db"
-  export SECRET_KEY=mobile-audit-not-a-secret FLASK_SECRET_KEY=mobile-audit-not-a-secret
-  export APP_ADMIN_USERNAMES=audit_admin DEV_CONSOLE=1 DEV_CONSOLE_SECRET=audit-dev-console-secret
+  AUDIT_VARS=()
+  setx PYTHONPATH "$ROOT"; setx FLASK_ENV development; setx ALLOW_UNENCRYPTED_USER_DB 1
+  # the app's users stores are SQLite files; these two are the only way to point it away from the repo root
+  setx USERS_DB_PATH "$STATE/users_store"; setx DEV_USERS_DB_PATH "$STATE/dev_users_store"
+  setx SECRET_KEY mobile-audit-not-a-secret; setx FLASK_SECRET_KEY mobile-audit-not-a-secret
+  setx APP_ADMIN_USERNAMES audit_admin; setx DEV_CONSOLE 1; setx DEV_CONSOLE_SECRET audit-dev-console-secret
   # Phone sign-in is flagged off in production today; turn it on here (fake provider, refused in production) so
   # its pages (/login, /login/phone, /staff/login) are drawn too. Nothing is ever sent.
-  export AUTH_PHONE_LOGIN_ENABLED=1 AUTH_PHONE_PROVIDER=fake
-  export AUDIT_FIXTURE="$STATE/fixture.json" AUDIT_PORT="$PORT"
-  export INVENTORY_DATABASE_URL="$(cat "$STATE/inventory_dsn")"
-  [ -f "$STATE/lab_dsn" ] && export SCAN_LAB_DATABASE_URL="$(cat "$STATE/lab_dsn")"
+  setx AUTH_PHONE_LOGIN_ENABLED 1; setx AUTH_PHONE_PROVIDER fake
+  setx AUDIT_FIXTURE "$STATE/fixture.json"; setx AUDIT_PORT "$PORT"
+  setx INVENTORY_DATABASE_URL "$(cat "$STATE/inventory_dsn")"
+  [ -f "$STATE/lab_dsn" ] && setx SCAN_LAB_DATABASE_URL "$(cat "$STATE/lab_dsn")"
   return 0
 }
 
@@ -42,7 +48,7 @@ cmd_up() {
   if healthy && [ -f "$STATE/fixture.json" ]; then echo "stack already up on :$PORT"; return 0; fi
   cmd_down quiet
   mkdir -p "$STATE"
-  rm -f "$STATE"/users.db* "$STATE"/dev_users.db* "$STATE/fixture.json" "$STATE/admin_dsn" "$STATE/inventory_dsn" "$STATE/lab_dsn"
+  rm -f "$STATE"/users_store* "$STATE"/dev_users_store* "$STATE/fixture.json" "$STATE/admin_dsn" "$STATE/inventory_dsn" "$STATE/lab_dsn"
   # 1. throwaway Postgres: with_pg.sh holds the cluster for as long as this command runs.
   nohup setsid bash "$ROOT/scripts/cloud/with_pg.sh" -- bash -c \
     "echo \"\$TEST_PG_ADMIN_DSN\" > '$STATE/admin_dsn'; while :; do sleep 3600; done" \
@@ -114,8 +120,7 @@ case "${1:-}" in
   status) cmd_status ;;
   audit) shift; cmd_audit "$@" ;;
   env) env_exports
-       for v in INVENTORY_DATABASE_URL SCAN_LAB_DATABASE_URL USERS_DB_PATH DEV_USERS_DB_PATH FLASK_ENV SECRET_KEY FLASK_SECRET_KEY \
-                DEV_CONSOLE DEV_CONSOLE_SECRET APP_ADMIN_USERNAMES AUTH_PHONE_LOGIN_ENABLED AUTH_PHONE_PROVIDER; do
+       for v in "${AUDIT_VARS[@]}"; do
          [ -n "${!v:-}" ] && printf 'export %s=%q\n' "$v" "${!v}"
        done; true ;;
   *) sed -n '2,12p' "$0"; exit 2 ;;

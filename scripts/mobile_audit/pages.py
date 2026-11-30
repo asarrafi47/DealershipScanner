@@ -53,6 +53,11 @@ def build(fx: dict) -> list[Page]:
                        {"name": "filters-open", "actions": [("click", "button:has-text('Filters')"), ("wait", 600)], "mobile_only": True}]),
         Page("listings-free", listings_q, "free", "account", wait=".result-card", actions=geo),
         Page("find-dealers", "/find-dealers", "guest", "dealer"),
+        # After a ZIP search the page draws the map and one list row per dealer (markup built in find_dealers.js).
+        Page("find-dealers-results", "/find-dealers", "guest", "dealer", wait=".find-dealers-list-item",
+             actions=[("click", "label.find-dealers-mode-tab:has(input[value=zip])"),
+                      ("fill", "#find-dealers-zip", z), ("click", "#find-dealers-submit"),
+                      ("wait_for", ".find-dealers-list-item"), ("wait", 800)]),
         Page("nhtsa-recalls", "/nhtsa-recalls", "guest", "public"),
         Page("premium", "/premium", "guest", "public"),
         Page("premium-free", "/premium", "free", "account"),

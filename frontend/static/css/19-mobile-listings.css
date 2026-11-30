@@ -122,7 +122,6 @@
     }
 
     /* labels over the geo and basics controls */
-    body.listings-page .listings-geo-bar--carmax .listings-geo-bar-label,
     body.listings-page .listings-geo-bar--carmax .pill-select-label,
     body.listings-page .filter-basics-row--carmax .pill-select-label,
     body.listings-page .listings-dealer-picker .pill-select-label {
@@ -130,6 +129,18 @@
         padding-left: 0;
         font-size: 13px;
         line-height: 1.3;
+    }
+
+    /* "Shop near" heads a group of fields (ZIP, Radius, Dealerships), so it is dressed like the other group headings of the
+       sheet (.listings-filter-group-label: 13px, bold, capitals, tracked, muted) and no longer looks like one more field label */
+    body.listings-page .listings-geo-bar--carmax .listings-geo-bar-label {
+        margin: 0 0 10px;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.3;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
     }
 
     body.listings-page .listings-geo-bar--carmax {
@@ -169,8 +180,27 @@
         font-size: 16px;
     }
 
+    /* the Dealerships button's chevron was an 8px, muted one next to the 10x6 navy chevrons of the selects around it:
+       same size, colour and stroke, and the same 12px from the edge (the button's padding is 14px) */
+    body.listings-page .listings-dealer-picker-btn .pill-chevron {
+        flex: none;
+        width: 10px;
+        height: 6px;
+        margin-right: -2px;
+        color: var(--text);
+    }
+
     body.listings-page .listings-dealer-picker-panel {
         border-radius: 10px;
+    }
+
+    /* The panel (z 120) opens over the sheet, and the sticky apply bar (z 2) sat under it: on a short screen the panel ran
+       to the bottom edge and covered "Clear all" and "Show results". The bar goes above the panel, so the panel scrolls
+       under it, and on a short screen (a phone on its side, 375px tall) the list is capped so a whole panel still fits between
+       the sheet's top strip and the bar; from 42vh up to 280px (09-components.css) it is unchanged. */
+    body.listings-page .listings-dealer-picker-list {
+        max-height: max(150px, min(280px, 42vh, calc(100vh - 300px)));
+        max-height: max(150px, min(280px, 42dvh, calc(100dvh - 300px)));
     }
 
     body.listings-page .listings-dealer-picker-toolbar {
@@ -201,11 +231,16 @@
         font-size: 13px;
     }
 
-    /* the screen-reader-only search hint hides by clipping, not by overflow, so it is not mistaken for cut-off text */
+    /* the screen-reader-only search hint hides by clipping, not by overflow:hidden, so it is not mistaken for cut-off text.
+       Its sentence is nowrap in a 1px box: left to overflow it was a 318px-wide scrollable area, and the sheet could be
+       dragged sideways by 13px on a 320px phone. `overflow: clip` keeps the overflow out of every ancestor's scroll area
+       (the first declaration is the fallback for a browser without `clip`; there the text wraps instead of running sideways). */
     body.listings-page .smart-search-hint--sr {
         overflow: visible;
+        overflow: clip;
         clip: auto;
         clip-path: inset(50%);
+        white-space: normal;
     }
 
     /* the accordion: 52px headers, a labelled group between runs of them */
@@ -331,6 +366,7 @@
 
     /* the apply bar: pinned to the true bottom edge of the sheet, with the home-bar inset inside it */
     body.listings-page .listings-filter-actions {
+        z-index: 130; /* above the open Dealerships panel (z 120, 09-components.css) so the panel scrolls under the bar */
         flex-wrap: nowrap;
         gap: 10px;
         margin: 8px calc(-1 * var(--shell-gutter, 16px)) 0;
@@ -580,10 +616,14 @@
         white-space: normal;
     }
 
-    /* Compare, photo count and the heart: all 44px high, the heart's icon lines up with the gutter */
+    /* Compare, photo count and the heart: all 44px high, the heart's icon lines up with the gutter.
+       The card is a flex column (02-listings.css) and a grid row stretches its cards to one height, so `margin-top: auto`
+       pins this row to the card's bottom: where two cards sit side by side (tablet, wide phones; the dealership page's
+       inventory too) a title or a "Location unconfirmed" note that wraps in one card no longer drops its Compare row
+       below its neighbour's. In a single column the card is as tall as its content and the margin is 0. */
     body.listings-page .result-card-actions {
         gap: 12px;
-        margin-top: 0;
+        margin-top: auto;
         padding-top: 0;
     }
 
@@ -833,6 +873,18 @@
     }
 }
 
+/* ---- Per page means nothing without a count ----
+   A returning visitor with a ZIP who has not started a search, and a "ZIP code not found" result, have an empty count
+   (.results-count is :empty, and 02-listings.css hides it): the toolbar's third row was then a lone right-aligned
+   "PER PAGE [24]" under Save and Saved. With nothing to page through the control goes too. From 961px the toolbar is
+   the desktop one and is left alone. */
+@media (max-width: 960px) {
+    body.listings-page:has(.listings-toolbar .results-count:empty) .listings-per-page-label,
+    body.listings-page:has(.listings-toolbar .results-count:empty) .listings-per-page-select {
+        display: none;
+    }
+}
+
 /* ============================================================================================
    3. Phones (<= 767px): page frame, toolbar, chip scroller, ZIP prompt, one column of cards
    ============================================================================================ */
@@ -842,6 +894,12 @@
         gap: 0;
     }
 
+    /* 07-dealer-admin.css gives a page with the nav column `padding-left: clamp(12px, 2vw, 24px)` (12px on a phone) from a
+       stronger selector, so the left gutter was 12px against a 16px right one. Same selectors, loaded later, one gutter. */
+    body.listings-page:has(.app-sidebar) .listings-layout,
+    body.listings-page .page:has(.app-sidebar) .listings-layout {
+        padding-left: var(--shell-gutter, 16px);
+    }
 }
 
 /* the toolbar grid is shared by phones and by 901-960px windows (a permanent nav column leaves the results column phone-narrow) */
@@ -1002,9 +1060,15 @@
         font-size: 13px;
     }
 
+    /* The count spans the 1fr track too: a count in the `auto` column alone sets that column's width, so "0 vehicles near 92618"
+       stretched the Filters button to 170px and squeezed Sort to "Best ...". Spanning keeps both fields the same size
+       whatever the count says. It never reaches the "Per page" label on a 350px+ phone; below that it takes a row of its own. */
     body.listings-page .listings-toolbar .results-count {
-        grid-column: 1;
+        grid-column: 1 / 3;
         grid-row: 3;
+        justify-self: start;
+        min-width: 0;
+        max-width: 100%;
         margin-top: 6px;
         font-size: 16px;
         white-space: nowrap;
@@ -1222,6 +1286,35 @@
     }
 }
 
+/* 360-374px: the long counts ("0 vehicles near 92618", "1,001-1,024 of 12,345", ~168px) crowd "PER PAGE" (a 1px gap at 360px).
+   A 72px Per-page select (the "24" and its chevron need 64) buys the label 8px of air. */
+@media (max-width: 374px) {
+    body.listings-page .listings-per-page-select {
+        width: 72px;
+        min-width: 72px;
+        padding-left: 12px;
+    }
+}
+
+/* 320-359px: the long counts leave no room for "PER PAGE" on one line (the two overlapped on 320 and 340px phones). The label
+   stacks over two lines ("PER" over "PAGE", a 38px column) beside a 64px select, which keeps the count and the control on
+   the same row instead of costing a row of their own. */
+@media (max-width: 359px) {
+    body.listings-page .listings-per-page-select {
+        width: 64px;
+        min-width: 64px;
+        padding-right: 26px;
+    }
+
+    body.listings-page .listings-per-page-label {
+        width: min-content;
+        justify-self: end;
+        line-height: 1.15;
+        text-align: right;
+        white-space: normal;
+    }
+}
+
 /* ============================================================================================
    4. Wherever the cards sit two or more across (wide phones, tablets): titles line up across a row
    ============================================================================================ */
@@ -1249,6 +1342,12 @@
     body.listings-page .listings-layout {
         padding: 20px 24px calc(40px + env(safe-area-inset-bottom, 0px));
         gap: 0;
+    }
+
+    /* the nav column's `clamp(12px, 2vw, 24px)` left padding (07-dealer-admin.css) left 15px on the left against 24px on the right */
+    body.listings-page:has(.app-sidebar) .listings-layout,
+    body.listings-page .page:has(.app-sidebar) .listings-layout {
+        padding-left: 24px;
     }
 
     body.listings-page .results-grid {
@@ -1308,6 +1407,8 @@
 
     body.listings-page .listings-toolbar .results-count {
         order: 2;
+        flex: 0 1 auto;
+        min-width: 0; /* a long count never sets a floor under the row: the Sort select keeps its place beside Per page */
         font-size: 16px;
         white-space: nowrap;
     }
@@ -1330,14 +1431,28 @@
         order: 4;
     }
 
+    /* Sort: the label stays for screen readers, as on phones; the select says what it is ("Best match"). A visible "SORT" was
+       stranded at the end of row 1 while its select dropped to a row of its own whenever the count was long
+       ("0 vehicles near 92618", "1,001-1,024 of 12,345" at 768-850px). The select now takes the room that is left (160px up
+       to 240px) instead of demanding 210px, so label-less it always fits beside Per page. */
     body.listings-page .listings-sort-label {
         order: 5;
-        font-size: 13px;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
     }
 
     body.listings-page .listings-sort-select {
         order: 6;
-        min-width: 210px;
+        flex: 1 1 160px;
+        min-width: 0;
+        max-width: 240px;
+        text-overflow: ellipsis;
     }
 
     body.listings-page .listings-per-page-select,
@@ -1365,8 +1480,42 @@
         font-size: 14px;
     }
 
+    /* The panel used to open at the group's left edge, under "Save this search", whichever button was tapped (the group is a
+       full-width row here). Fallback: full width under the row, as on phones. Where the browser supports CSS anchor
+       positioning it hangs from the "Saved searches" button instead, at its left edge. */
+    body.listings-page .listings-saved-search__panel {
+        left: 0;
+        right: 0;
+        min-width: 0;
+        max-width: none;
+        padding: 6px;
+        border-radius: 12px;
+        box-shadow: 0 12px 32px rgba(20, 36, 54, 0.18);
+    }
+
+    body.listings-page .listings-saved-search__empty {
+        margin: 0;
+        padding: 14px 10px;
+        font-size: 15px;
+    }
+
+    @supports (anchor-name: --listings-saved-btn) {
+        body.listings-page .listings-saved-search__list-btn {
+            anchor-name: --listings-saved-btn;
+        }
+
+        body.listings-page .listings-saved-search__panel {
+            position-anchor: --listings-saved-btn;
+            top: calc(anchor(bottom) + 6px);
+            left: anchor(left);
+            right: auto;
+            width: min(360px, calc(100vw - 48px));
+        }
+    }
+
     body.listings-page .listings-saved-search__item {
         min-height: 48px;
+        padding: 0 0 0 10px;
     }
 
     /* the search name is the row's tap target: as tall as the row, not just a 20px line of text */
@@ -1401,5 +1550,24 @@
     /* the label stays on one line ("PER / PAGE" wrapped in the narrow results column) */
     body.listings-page .listings-per-page-label {
         white-space: nowrap;
+    }
+}
+
+/* The count sits in the toolbar's first two tracks and "Per page" sits at the right. Below 390px the label starts about
+   170px after the left gutter, and the transient "Loading cars near you..." (187px) ran into it by 6-9px at 320, 360
+   and 375. A ceiling and an ellipsis keep every count text clear of the label ("0 vehicles near 92618" is 169px). */
+@media (max-width: 389px) {
+    body.listings-page .listings-toolbar .results-count {
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+/* a two-digit saved-search count ("Saved searches 12") sat flush against the button's right edge at 320px */
+@media (max-width: 359px) {
+    body.listings-page .listings-saved-search__list-btn {
+        padding-inline: 8px;
+        gap: 4px;
     }
 }
