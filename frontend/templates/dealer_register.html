@@ -32,12 +32,12 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <div class="field-group">
                         <label for="dealer-register-user">Username</label>
-                        <input id="dealer-register-user" type="text" name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
+                        <input id="dealer-register-user" type="text" name="username" required autocomplete="username" autocapitalize="none">
                     </div>
 
                     <div class="field-group">
                         <label for="dealer-register-email">Email</label>
-                        <input id="dealer-register-email" type="email" name="email" required autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false">
+                        <input id="dealer-register-email" type="email" name="email" required autocomplete="email" autocapitalize="none">
                     </div>
 
                     {% from '_password_field.html' import password_field %}

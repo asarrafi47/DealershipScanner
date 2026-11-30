@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.67] - 2026-11-30
+
+- Phone layout follow-up to 1.5.66: the username and email fields on sign in, register, dealer login and register and password reset carry only `autocapitalize="none"` (a touch-keyboard hint). The extra `autocorrect` and `spellcheck` hints from 1.5.66 are removed, because spell-check underlines on desktop would have changed. The desktop pixel proof (222 screenshots at 1280, 1440 and 1920 px against `dev`) passes on the final code.
+
 ## [1.5.66] - 2026-11-30
 
 - **Phone and small-tablet browser layout (the macOS / PC look does not change).** Every page now has a designed layout at 375, 390 and 430 px and at 768 px (portrait iPad); the iOS app's car detail, compare and premium screens are the same pages in a web view and improve with it. No migration, no backend change.

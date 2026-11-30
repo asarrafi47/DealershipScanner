@@ -32,7 +32,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <div class="field-group">
                         <label for="login-user">Username or Email</label>
-                        <input type="text" name="login" id="login-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                        <input type="text" name="login" id="login-user" autocomplete="username" autocapitalize="none" required>
                     </div>
 
                     {% from '_password_field.html' import password_field %}
