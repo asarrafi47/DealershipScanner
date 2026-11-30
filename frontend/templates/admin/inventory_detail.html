@@ -1,5 +1,6 @@
 {% extends "admin/base_admin.html" %}
 {% block title %}Unit {{ car.id }}{% endblock %}
+{% block body_class %} admin-page--unit{% endblock %}
 {% block content %}
 <section class="db-section">
     <p class="admin-back"><a href="{{ url_for('store_admin.admin_inventory') }}">← Back to inventory</a></p>

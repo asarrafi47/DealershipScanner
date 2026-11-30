@@ -56,6 +56,14 @@ CSS_BUNDLE_PARTS: tuple[str, ...] = (
     # Added 2026-11-20 (view transitions, click feedback, listings skeleton). Only its
     # own selectors and at-rules, so appending it changes no earlier cascade.
     "css/17-instant-nav.css",
+    # Added 2026-11-30 (phone-browser layout, docs/MOBILE_BROWSER.md). Each holds only @media blocks capped at
+    # max-width 1023px, so no desktop rule changes (backend/tests/test_mobile_css_guard.py). Dealership and
+    # admin phone rules (22, 23) are linked from their own templates, after the sheets they override.
+    "css/18-mobile-shell.css",
+    "css/19-mobile-listings.css",
+    "css/20-mobile-car.css",
+    "css/21-mobile-pages.css",
+    "css/24-mobile-auth.css",
 )
 
 CSS_BUNDLE_PATH = "css/site.bundle.css"

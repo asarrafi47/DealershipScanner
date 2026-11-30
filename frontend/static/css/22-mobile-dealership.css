@@ -1,0 +1,923 @@
+/* Mobile browser stylesheet — Dealership page. Linked from dealership.html after 15-dealership.css (media-gated).
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * HOW THE PAGE IS BUILT (read before editing)
+ *  - /dealership/<id> is the research header, then the inventory block (counts, toolbar, filter sidebar, result
+ *    cards: the same markup and the same `body.listings-page` rules as /listings, styled in 19-mobile-listings.css),
+ *    then a two-column area (deals and reviews | map, contact, navigation links) that is one column below 820px.
+ *  - 15-dealership.css overrides a few listings rules with `body.dealership-research-page ...` (same specificity as
+ *    the listings partial, loaded later), so those need restating here: the filter sheet's top edge and top padding,
+ *    and the inventory layout's side padding (the page already has its own 16px gutter).
+ *  - Every rule here is scoped with `body.dealership-research-page` so nothing leaks into /listings.
+ *  - 11.5px and 10.5px text, 14px tap rows and 25px map pins in the older sheet are fixed here: body 15px, secondary
+ *    13px, labels 12px, tap rows 44px+.
+ */
+
+/* ============================================================================================
+   1. Phones and small tablets together (<= 1023px): the page frame, header, counts, deals, reviews, map, contact
+   ============================================================================================ */
+@media (max-width: 1023px) {
+    /* ---- frame: the page's own gutter, one column that can never be pushed wide by a long word ---- */
+    body.dealership-research-page .dealer-research {
+        padding: var(--shell-gap, 20px) max(var(--shell-gutter, 16px), env(safe-area-inset-right, 0px)) calc(40px + env(safe-area-inset-bottom, 0px))
+            max(var(--shell-gutter, 16px), env(safe-area-inset-left, 0px));
+        overflow-wrap: break-word;
+    }
+
+    body.dealership-research-page .dealer-research section {
+        margin-top: 40px;
+    }
+
+    /* every section heading gets the same hairline under it (Inventory, Deals, Reviews, Location, Contact, Navigate); before, only the
+       sections whose first row happened to carry a border-top (deals placeholder, contact list, counts) were ruled */
+    body.dealership-research-page .dealer-research__h2 {
+        margin: 0 0 14px;
+        padding: 0 0 10px;
+        border-bottom: 1px solid var(--border-light);
+        font-size: 20px;
+        font-weight: 650;
+        line-height: 1.25;
+        letter-spacing: -0.005em;
+        color: var(--navy);
+    }
+
+    /* a grid track is `minmax(auto, 1fr)` by default, so one long unbroken word (a URL in a review, a fine-print token)
+       would widen the whole column and push the page sideways */
+    body.dealership-research-page .dealer-research__cols {
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    }
+
+    body.dealership-research-page .dealer-research__cols > * {
+        min-width: 0;
+    }
+
+    /* ---- header: eyebrow, name, brand and rating, then the (signed-in) hide button ---- */
+    body.dealership-research-page .dealer-research__hero {
+        display: block;
+        padding-bottom: 20px;
+    }
+
+    body.dealership-research-page .dealer-research__eyebrow {
+        margin: 0 0 8px;
+        font-size: 12px;
+        line-height: 1.3;
+        letter-spacing: 0.1em;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dealer-research__title {
+        margin: 0 0 12px;
+        font-size: clamp(26px, 7.4vw, 34px);
+        line-height: 1.15;
+        letter-spacing: -0.01em;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    /* brand and rating share a line and wrap as whole groups (the wrapper div has no class) */
+    body.dealership-research-page .dealer-research__hero > div:first-child > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 16px;
+    }
+
+    body.dealership-research-page .dealer-research__brand {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.3;
+        letter-spacing: 0.07em;
+    }
+
+    body.dealership-research-page .dealer-research__rating {
+        font-size: 15px;
+        line-height: 1.3;
+        font-weight: 600;
+        opacity: 1;
+        color: var(--text);
+    }
+
+    body.dealership-research-page .dealer-research__rating > span:not(.dealer-research__stars) {
+        font-size: 14px;
+        font-weight: 400;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dealer-research__stars {
+        font-size: 17px;
+        letter-spacing: 0;
+        vertical-align: -1px;
+    }
+
+    body.dealership-research-page .dealer-research__hero-actions {
+        align-items: stretch;
+        gap: 8px;
+        margin-top: 16px;
+    }
+
+    body.dealership-research-page .dealer-research__hide-btn {
+        width: 100%;
+        min-height: 48px;
+        padding: 12px 18px;
+        font-size: 15px;
+    }
+
+    body.dealership-research-page .dealer-research__hide-status {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 6px;
+        font-size: 13px;
+        line-height: 1.45;
+    }
+
+    body.dealership-research-page .dealer-research__hide-status:empty {
+        display: none;
+    }
+
+    body.dealership-research-page .dealer-research__hide-status a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    /* ---- inventory: three counts as one ruled strip ---- */
+    body.dealership-research-page .dealer-inventory {
+        margin-top: 28px;
+    }
+
+    body.dealership-research-page .dealer-research__counts {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0;
+        margin: 0 0 18px;
+        border-top: 0; /* the heading's rule is the top edge */
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    body.dealership-research-page .dealer-research__count {
+        min-width: 0;
+        padding: 14px 0 12px 14px;
+        border-left: 1px solid var(--border-light);
+    }
+
+    body.dealership-research-page .dealer-research__count:first-child {
+        padding-left: 0;
+        border-left: 0;
+    }
+
+    body.dealership-research-page .dealer-research__count b {
+        font-size: 26px;
+        line-height: 1;
+        color: var(--navy);
+        font-variant-numeric: tabular-nums;
+    }
+
+    body.dealership-research-page .dealer-research__count span {
+        display: block;
+        margin-top: 6px;
+        font-size: 12px;
+        line-height: 1.2;
+        letter-spacing: 0.06em;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dealer-inventory__unconfirmed {
+        max-width: none;
+        margin: 0 0 16px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--text-muted, #5b6474); /* the base colour, restated: test_last_checked_line wants one on every rule of this class */
+    }
+
+    body.dealership-research-page .dealer-research__empty,
+    body.dealership-research-page .dealer-research__placeholder {
+        font-size: 15px;
+        line-height: 1.55;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dealer-research__placeholder {
+        padding: 2px 0 0;
+        border-top: 0; /* the heading's rule is the top edge */
+    }
+
+    body.dealership-research-page .dealer-research__placeholder p {
+        margin: 0;
+    }
+
+    /* ---- current deals and specials: one column, readable text, thumb-sized links ---- */
+    body.dealership-research-page .dr-specials__updated {
+        margin: 0 0 4px;
+        font-size: 13px;
+        line-height: 1.4;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-specials__group {
+        margin-top: 20px;
+    }
+
+    body.dealership-research-page .dr-specials__group-h {
+        margin: 0 0 8px;
+        font-size: 13px;
+        line-height: 1.3;
+        letter-spacing: 0.08em;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-specials__list {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    body.dealership-research-page .dr-offer {
+        min-width: 0;
+        padding: 18px 0 20px;
+        gap: 6px;
+    }
+
+    body.dealership-research-page .dr-offer__kind {
+        font-size: 12px;
+        line-height: 1.2;
+        letter-spacing: 0.08em;
+    }
+
+    body.dealership-research-page .dr-offer__title {
+        font-size: 17px;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    body.dealership-research-page .dr-offer__vehicle {
+        font-size: 14px;
+        line-height: 1.4;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-offer__pay {
+        margin-top: 2px;
+        font-size: 24px;
+        line-height: 1.15;
+        color: var(--navy);
+    }
+
+    body.dealership-research-page .dr-offer__pay small {
+        font-size: 14px;
+        font-weight: 500;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-offer__terms {
+        gap: 4px 16px;
+        font-size: 14px;
+        line-height: 1.4;
+        opacity: 1;
+        color: var(--text);
+    }
+
+    body.dealership-research-page .dr-offer__expires {
+        font-size: 13px;
+        line-height: 1.4;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-offer__fine {
+        margin-top: 0;
+    }
+
+    body.dealership-research-page .dr-offer__fine summary {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        font-size: 14px;
+        opacity: 1;
+        color: var(--navy);
+        font-weight: 600;
+        list-style: none;
+    }
+
+    body.dealership-research-page .dr-offer__fine summary::-webkit-details-marker {
+        display: none;
+    }
+
+    /* display:flex drops the browser's disclosure triangle, so draw a chevron */
+    body.dealership-research-page .dr-offer__fine summary::after {
+        content: "";
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-right: 2px solid currentColor;
+        border-bottom: 2px solid currentColor;
+        transform: translateY(-2px) rotate(45deg);
+    }
+
+    body.dealership-research-page .dr-offer__fine[open] summary::after {
+        transform: translateY(2px) rotate(-135deg);
+    }
+
+    body.dealership-research-page .dr-offer__fine p {
+        margin: 0 0 8px;
+        font-size: 13px;
+        line-height: 1.5;
+        opacity: 1;
+        color: var(--text-muted);
+        overflow-wrap: anywhere;
+    }
+
+    body.dealership-research-page .dr-offer__src {
+        font-size: 14px;
+    }
+
+    body.dealership-research-page .dr-offer__src a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 600;
+        opacity: 1;
+        color: var(--navy);
+    }
+
+    body.dealership-research-page .dr-qual {
+        margin-top: 8px;
+        padding-top: 12px;
+    }
+
+    body.dealership-research-page .dr-qual__summary {
+        gap: 8px;
+        margin: 0 0 4px;
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.dealership-research-page .dr-qual__ai {
+        margin-top: 2px;
+        font-size: 12px;
+        letter-spacing: 0.06em;
+    }
+
+    body.dealership-research-page .dr-qual__car {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 2px;
+        min-height: 44px;
+        padding: 10px 0;
+    }
+
+    body.dealership-research-page .dr-qual__car-head {
+        gap: 12px;
+        font-size: 15px;
+        line-height: 1.35;
+    }
+
+    body.dealership-research-page .dr-qual__conf {
+        font-size: 12px;
+        line-height: 1.3;
+    }
+
+    body.dealership-research-page .dr-qual__note {
+        margin: 2px 0 0;
+        font-size: 13px;
+        line-height: 1.45;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-qual__none {
+        font-size: 13px;
+        line-height: 1.45;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    /* ---- reviews ---- */
+    body.dealership-research-page .dr-reviews {
+        margin-top: 40px;
+    }
+
+    body.dealership-research-page .dr-reviews__agg {
+        gap: 4px 10px;
+        margin: 0 0 8px;
+    }
+
+    body.dealership-research-page .dr-reviews__score {
+        font-size: 30px;
+        color: var(--navy);
+    }
+
+    body.dealership-research-page .dr-reviews__stars {
+        font-size: 18px;
+        letter-spacing: 0;
+    }
+
+    body.dealership-research-page .dr-reviews__count {
+        font-size: 14px;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-reviews__none {
+        margin: 0 0 4px;
+        font-size: 15px;
+        line-height: 1.55;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-feewarn {
+        margin: 12px 0 20px;
+        padding: 4px 0 4px 14px;
+    }
+
+    body.dealership-research-page .dr-feewarn__head {
+        align-items: flex-start;
+        font-size: 15px;
+        line-height: 1.35;
+    }
+
+    body.dealership-research-page .dr-feewarn__list li {
+        font-size: 14px;
+        line-height: 1.45;
+        opacity: 1;
+        overflow-wrap: anywhere;
+    }
+
+    body.dealership-research-page .dr-review {
+        padding: 18px 0 8px;
+        gap: 6px;
+    }
+
+    body.dealership-research-page .dr-review__who {
+        min-width: 0;
+        font-size: 16px;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    body.dealership-research-page .dr-review__stars {
+        flex: none;
+        font-size: 16px;
+        letter-spacing: 0;
+    }
+
+    body.dealership-research-page .dr-review__date {
+        font-size: 13px;
+        line-height: 1.3;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    body.dealership-research-page .dr-review__body {
+        font-size: 15px;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+    }
+
+    body.dealership-research-page .dr-review__fee {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.dealership-research-page .dr-review__report button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 4px 0 0;
+        font-size: 13px;
+        opacity: 1;
+        color: var(--text-muted);
+    }
+
+    /* ---- the review composer: 16px fields, 44px stars and rows, a full-width action ---- */
+    body.dealership-research-page .dr-reviewform {
+        margin-top: 16px;
+        padding-top: 24px;
+    }
+
+    body.dealership-research-page .dr-reviewform__h3 {
+        margin: 0 0 16px;
+        font-size: 18px;
+    }
+
+    body.dealership-research-page .dr-reviewform label {
+        margin: 0 0 8px;
+        font-size: 14px;
+        line-height: 1.35;
+    }
+
+    body.dealership-research-page .dr-reviewform__row {
+        margin-bottom: 20px;
+    }
+
+    body.dealership-research-page .dr-reviewform textarea,
+    body.dealership-research-page .dr-reviewform input[type="number"],
+    body.dealership-research-page .dr-reviewform input[type="text"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px 14px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        background: var(--bg-card);
+        font-size: 16px;
+        line-height: 1.4;
+        color: var(--text);
+    }
+
+    body.dealership-research-page .dr-reviewform input[type="number"],
+    body.dealership-research-page .dr-reviewform input[type="text"] {
+        min-height: 48px;
+    }
+
+    body.dealership-research-page .dr-reviewform textarea {
+        min-height: 140px;
+    }
+
+    /* five stars, each a 48px tap cell */
+    body.dealership-research-page .dr-reviewform__stars {
+        gap: 0;
+        margin-left: -9px; /* the glyph sits inside a 48px cell; this lines the first star up with the text edge */
+        font-size: 32px;
+    }
+
+    body.dealership-research-page .dr-reviewform__stars label {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        margin: 0;
+        font-size: 32px;
+        line-height: 1;
+    }
+
+    /* the add-on-fee question and the anonymous toggle: whole line is the target */
+    body.dealership-research-page .dr-reviewform__togglewrap {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    body.dealership-research-page .dr-reviewform__togglewrap label {
+        display: flex;
+        align-items: center;
+        align-self: center;
+        min-height: 44px;
+        margin: 0;
+        padding: 6px 0;
+        font-size: 15px;
+        line-height: 1.4;
+    }
+
+    body.dealership-research-page .dr-reviewform__toggle {
+        margin-top: 0;
+        align-self: center;
+    }
+
+    body.dealership-research-page .dr-reviewform__fee {
+        flex-basis: 100%;
+        margin: 4px 0 0;
+        padding-left: 0;
+        gap: 16px;
+    }
+
+    body.dealership-research-page .dr-reviewform__togglewrap > label {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    body.dealership-research-page .dr-reviewform__check {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+        padding: 6px 0;
+        font-size: 15px;
+        font-weight: 500;
+        line-height: 1.4;
+    }
+
+    body.dealership-research-page .dr-reviewform__check input {
+        margin: 0;
+    }
+
+    body.dealership-research-page .dr-reviewform__submit {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 52px;
+        padding: 12px 20px;
+        border-radius: 10px;
+        font-size: 16px;
+    }
+
+    body.dealership-research-page .dr-reviewform__error {
+        font-size: 14px;
+        line-height: 1.45;
+    }
+
+    body.dealership-research-page .dr-reviewform__signin {
+        margin-top: 16px;
+        padding-top: 20px;
+    }
+
+    body.dealership-research-page .dr-reviewform__signin a {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 52px;
+        padding: 12px 20px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        background: var(--bg-card);
+        font-size: 16px;
+        color: var(--navy);
+        text-decoration: none;
+    }
+
+    /* ---- location, contact, navigation ---- */
+    /* Leaflet's panes and controls carry z-index 400-1000 and, without a stacking context on the map, paint over the
+       sticky top bar and the filter sheet when the page scrolls under them */
+    body.dealership-research-page .dealer-research-map {
+        isolation: isolate;
+        height: 240px;
+        border-radius: 10px;
+        border: 1px solid var(--border-light);
+    }
+
+    /* the OpenStreetMap credit is a 15px-tall link: keep it looking the same, give it a bigger hit area */
+    body.dealership-research-page .dealer-research-map .leaflet-control-attribution a {
+        display: inline-block;
+        padding: 15px 3px;
+        margin: -15px -3px;
+    }
+
+    body.dealership-research-page .dealer-research__contact {
+        grid-template-columns: minmax(0, 1fr); /* an auto track would grow to a long URL's width */
+        gap: 0;
+        font-size: 15px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    /* a row per detail: a muted label, then the value as a 44px-tall target. The label and the value stay on one line
+       (nowrap) and the value shrinks to what is left and wraps inside its own column, so a long website address breaks onto
+       a second line beside the label instead of dropping the label onto a line of its own or being cut off with an ellipsis */
+    body.dealership-research-page .dealer-research__contact > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 8px;
+        min-height: 52px;
+        padding: 4px 0;
+        border-top: 1px solid var(--border-light);
+        line-height: 1.45;
+        color: var(--text-muted);
+    }
+
+    /* the heading's rule is the top edge of the first row */
+    body.dealership-research-page .dealer-research__contact > div:first-child {
+        border-top: 0;
+    }
+
+    body.dealership-research-page .dealer-research__contact > div:has(a) {
+        flex-wrap: nowrap;
+        align-items: baseline; /* the label lines up with the first line of the value, however many lines it takes */
+    }
+
+    body.dealership-research-page .dealer-research__contact > div:not(:has(a)) {
+        padding: 12px 0;
+        color: var(--text);
+    }
+
+    body.dealership-research-page .dealer-research__contact a {
+        display: block;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        padding: 12px 0;
+        font-weight: 600;
+        line-height: 1.4;
+        color: var(--navy);
+        text-decoration-thickness: 1px;
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    /* three across on a phone; a narrow column (a 961-1023px window) wraps them 2 + 1 instead of splitting "Google Maps" */
+    body.dealership-research-page .dealer-research__nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+        gap: 8px;
+    }
+
+    body.dealership-research-page .dealer-research__nav a {
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 8px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        background: var(--bg-card);
+        font-size: 14px;
+        line-height: 1.2;
+        text-align: center;
+    }
+
+    body.dealership-research-page .dealer-research__nav a:active {
+        background: var(--navy-soft);
+    }
+}
+
+/* the inventory block is one column up to 960px (15-dealership.css); from 961px the filters are a side column again and the
+   desktop spacing stays */
+@media (max-width: 960px) {
+    /* the page already has its 16px gutter; the listings layout's own side padding doubled it (cards sat 28px in).
+       07-dealer-admin.css has `body.listings-page .page:has(.app-sidebar) .listings-layout { padding-left }` (four
+       classes' worth), so this needs the same strength; it loads later and wins the tie. */
+    body.dealership-research-page.listings-page .page .listings-layout {
+        padding: 0;
+        gap: 0;
+    }
+
+    /* the results block carries 48px of bottom padding meant for the end of /listings; here the next section already
+       opens with its own 40px, which left a ~100px hole under the last card */
+    body.dealership-research-page #dash-content {
+        padding-bottom: 0;
+    }
+}
+
+/* one column below 820px (15-dealership.css), with the same min-width guard */
+@media (max-width: 820px) {
+    body.dealership-research-page .dealer-research__cols {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+}
+
+/* ============================================================================================
+   2. Phones (<= 767px)
+   ============================================================================================ */
+@media (max-width: 767px) {
+    /* ---- the filter sheet: restate what 15-dealership.css overrides ---- */
+    /* 15-dealership.css pins the sidebar to `top: 12px`, which put the sheet over the close control the listings
+       partial draws on the backdrop (the dimmed strip above the sheet). Same top edge as /listings. */
+    body.dealership-research-page .listings-sidebar {
+        top: calc(56px + env(safe-area-inset-top, 0px));
+    }
+
+    body.dealership-research-page .listings-filter-inner {
+        padding-top: 18px;
+    }
+
+    body.dealership-research-page .dealer-research__count b {
+        font-size: 28px;
+    }
+}
+
+/* a phone on its side: the sheet starts higher, like /listings */
+@media (max-width: 767px) and (max-height: 500px) {
+    body.dealership-research-page .listings-sidebar {
+        top: calc(52px + env(safe-area-inset-top, 0px));
+    }
+}
+
+/* the smallest phones: the three links stack so each keeps a full-width target */
+@media (max-width: 359px) {
+    body.dealership-research-page .dealer-research__nav {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body.dealership-research-page .dealer-research__count {
+        padding-left: 10px;
+    }
+}
+
+/* ============================================================================================
+   3. Small tablets (768-1023px)
+   ============================================================================================ */
+@media (min-width: 768px) and (max-width: 1023px) {
+    body.dealership-research-page .dealer-research {
+        padding-left: max(24px, env(safe-area-inset-left, 0px));
+        padding-right: max(24px, env(safe-area-inset-right, 0px));
+    }
+
+    body.dealership-research-page .dealer-research__title {
+        font-size: 38px;
+    }
+
+    /* the hide button keeps the phone layout (under the rating) but sizes to its text instead of the full row */
+    body.dealership-research-page .dealer-research__hero-actions {
+        align-items: flex-start;
+    }
+
+    body.dealership-research-page .dealer-research__hide-btn {
+        width: auto;
+        padding: 12px 24px;
+    }
+
+    body.dealership-research-page .dealer-research-map {
+        height: 320px;
+    }
+
+    /* the page is one 720px column here: a review form that wide is a pair of long bars with the stars lost at the far
+       left, so its fields keep a comfortable measure, left-aligned with everything else (the form itself stays full width
+       so the rule above it matches the section rules), and its buttons size to their text */
+    body.dealership-research-page .dr-reviewform > *,
+    body.dealership-research-page .dr-reviewform__signin > * {
+        max-width: 560px;
+    }
+
+    body.dealership-research-page .dr-reviewform__submit,
+    body.dealership-research-page .dr-reviewform__signin a {
+        display: inline-flex;
+        width: auto;
+        min-width: 200px;
+        padding: 12px 36px;
+    }
+}
+
+/* the page is one column up to 820px, so the offers can sit two across */
+@media (min-width: 768px) and (max-width: 820px) {
+    body.dealership-research-page .dr-specials__list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 32px;
+    }
+}
+
+/* this page has no intro block in the sheet (/listings has one), so the sheet names itself; phone sheet and tablet drawer */
+@media (max-width: 960px) {
+    body.dealership-research-page .listings-filter-inner::before {
+        content: "Filter this inventory";
+        display: block;
+        margin: 0 0 4px;
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--navy);
+    }
+}
+
+/* a 768-960px window shows the sheet as a left drawer (19-mobile-listings.css); 15-dealership.css overrides its top edge */
+@media (min-width: 768px) and (max-width: 960px) {
+    body.dealership-research-page .listings-sidebar {
+        top: 0;
+    }
+
+    body.dealership-research-page .listings-filter-inner {
+        padding-top: 24px;
+    }
+}
+
+/* ============================================================================================
+   4. Touch devices (<= 1023px): the map must not trap a scrolling thumb
+   ============================================================================================ */
+/* Leaflet pans on a one-finger drag, and the 240px map is a third of a phone screen, so swipes that start on it scrolled
+   the map instead of the page. The dealer is centred and the Google/Apple/Waze buttons are the real actions, so the map is
+   a picture here: the container ignores touches (they scroll the page), while Leaflet's own controls (.leaflet-control
+   sets pointer-events:auto) keep working: zoom buttons (44px, 18-mobile-shell.css) and the OpenStreetMap credit. Only for a coarse primary pointer, so
+   a narrow desktop window with a mouse still drags the map. */
+@media (max-width: 1023px) and (pointer: coarse) {
+    body.dealership-research-page .dealer-research-map {
+        pointer-events: none;
+    }
+
+    /* the container's pointer-events:none is inherited by the panes, but leaflet.css gives an interactive marker its own
+       `.leaflet-marker-icon.leaflet-interactive { pointer-events: auto }` (L.marker() is interactive by default), so the
+       25 x 41 pin in the dead centre of the map still took touches: a swipe that began on it panned the map instead of
+       scrolling the page, and a tap opened a popup that the (inert) map offers no way to close. One more class than
+       leaflet.css, so this wins. */
+    body.dealership-research-page .dealer-research-map .leaflet-marker-icon,
+    body.dealership-research-page .dealer-research-map .leaflet-marker-icon.leaflet-interactive {
+        pointer-events: none;
+    }
+
+    /* what must stay touchable: the zoom buttons and the attribution credit (leaflet.css gives .leaflet-control
+       pointer-events:auto; restated so a future change to the container rule cannot silence them) */
+    body.dealership-research-page .dealer-research-map .leaflet-control {
+        pointer-events: auto;
+    }
+
+    /* the controls and the credit take touches, but leaflet.css gives the container `touch-action: none`
+       (`.leaflet-container.leaflet-touch-drag.leaflet-touch-zoom`) and a child's effective touch-action is the intersection with
+       its ancestors', so a swipe that began on a zoom button or on the attribution strip (neither of which scrolls anything)
+       was swallowed: the page did not move. The container's own touches never reach it (pointer-events:none above), so letting
+       the browser handle them costs nothing. `.leaflet-container` is repeated to out-rank leaflet.css's three classes. */
+    body.dealership-research-page .dealer-research-map.leaflet-container {
+        touch-action: auto;
+    }
+}

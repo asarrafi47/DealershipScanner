@@ -826,6 +826,7 @@ scripts/create_demo_free_user.py  import_sqlite3  1
 scripts/create_demo_free_user.py  pragma  1
 scripts/create_demo_free_user.py  qmark_placeholder  1
 scripts/create_demo_free_user.py  sqlite3_attr  1
+scripts/mobile_audit/stack.sh  env_db_path  1
 scripts/refresh_lease_matches.py  import_sqlite3  1
 scripts/refresh_lease_matches.py  row_factory  1
 scripts/refresh_lease_matches.py  sqlite3_attr  1
