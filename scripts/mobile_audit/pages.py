@@ -29,6 +29,7 @@ class Page:
     setup: list = field(default_factory=list)  # actions run on /health before the page loads
     expect_status: int = 200
     note: str = ""
+    heavy: bool = False  # a page of thousands of rows: left out unless --pages names it or --include-heavy is given
 
 
 NAV_OPEN = ("click", "#app-sidebar-toggle")
@@ -109,7 +110,8 @@ def build(fx: dict) -> list[Page]:
         Page("inventory-dashboard", "/inventory", "dealer", "dealer", expect_status=0),
         Page("inventory-listings", "/inventory/listings", "dealer", "dealer", expect_status=0),
         # ---- site admin ----
-        Page("admin-home", "/admin/", "admin", "admin", expect_status=0),
+        Page("admin-home", "/admin/", "admin", "admin", expect_status=0, note="an admin is redirected to the site hub"),
+        Page("admin-store", "/admin/?store=1", "admin", "admin", expect_status=0, note="the store dashboard (admin/dashboard.html)"),
         Page("admin-site", "/admin/site", "admin", "admin", expect_status=0),
         Page("admin-users", "/admin/users", "admin", "admin", expect_status=0),
         Page("admin-users-new", "/admin/users/new", "admin", "admin", expect_status=0),
@@ -124,7 +126,8 @@ def build(fx: dict) -> list[Page]:
         Page("admin-chat-usage", "/admin/chat-usage", "admin", "admin", expect_status=0),
         # ---- developer consoles ----
         Page("dev-manifest-login", "/dev/manifest/login", "guest", "dev", expect_status=0),
-        Page("dev-manifest", "/dev/manifest", "devconsole", "dev", expect_status=0),
+        Page("dev-manifest", "/dev/manifest", "devconsole", "dev", expect_status=0, heavy=True,
+             note="lists every dealer in dealers.json: minutes to render on a phone"),
         Page("dev-login", "/dev/login", "guest", "dev", expect_status=0),
         Page("dev-register", "/dev/register", "guest", "dev", expect_status=0),
         Page("dev-dashboard", "/dev/", "admin", "dev", expect_status=0),

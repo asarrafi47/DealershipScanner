@@ -63,6 +63,7 @@ CSS_BUNDLE_PARTS: tuple[str, ...] = (
     "css/19-mobile-listings.css",
     "css/20-mobile-car.css",
     "css/21-mobile-pages.css",
+    "css/24-mobile-auth.css",
 )
 
 CSS_BUNDLE_PATH = "css/site.bundle.css"

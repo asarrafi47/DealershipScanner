@@ -251,6 +251,81 @@ def seed_community(ids: list[int], users: dict[str, int]) -> None:
         print(f"seed: community rows skipped: {exc}", file=sys.stderr)
 
 
+DEALER_VEHICLES = [
+    # vin, title, year, make, model, trim, price, miles, body, fuel, photos
+    ("MOBDLR2401000001A", "2024 Toyota Camry SE", 2024, "Toyota", "Camry", "SE", 27995, 9100, "Sedan", "Gasoline", 4),
+    ("MOBDLR2301000002B", "2023 BMW X5 xDrive40i M Sport Package with Executive Package and Driving Assistance Professional", 2023, "BMW", "X5", "xDrive40i M Sport", 58990, 14200, "SUV", "Gasoline", 6),
+    ("MOBDLR2201000003C", "2022 Ford F-150 Lariat", 2022, "Ford", "F-150", "Lariat", None, 31800, "Truck", "Gasoline", 0),
+    ("MOBDLR2101000004D", "2021 Honda Accord Touring", 2021, "Honda", "Accord", "Touring", 24500, 42750, "Sedan", "Hybrid", 1),
+    ("MOBDLR2401000005E", "2024 Subaru Outback Limited XT", 2024, "Subaru", "Outback", "Limited XT", 38200, 6800, "Wagon", "Gasoline", 9),
+]
+
+
+def seed_dealer_portal(users: dict[str, int]) -> int:
+    """Stock for the dealer portal user, so inventory-listings and the vehicle form have rows to lay out."""
+    uid = users.get("audit_dealer")
+    if not uid:
+        return 0
+    try:
+        from backend.db.dealer_portal_db import init_dealer_portal_db, insert_vehicle, list_vehicles_for_user
+    except Exception as exc:  # pragma: no cover - fixture only
+        print(f"seed: dealer portal skipped: {exc}", file=sys.stderr)
+        return 0
+    init_dealer_portal_db()
+    have = {str(v.get("vin")) for v in list_vehicles_for_user(uid)}
+    n = 0
+    for i, (vin, title, year, make, model, trim, price, miles, body, fuel, photos) in enumerate(DEALER_VEHICLES):
+        if vin in have:
+            continue
+        insert_vehicle(uid, {
+            "vin": vin, "title": title, "year": year, "make": make, "model": model, "trim": trim, "price": price,
+            "mileage": miles, "transmission": "Automatic", "drivetrain": "AWD", "fuel_type": fuel,
+            "exterior_color": "Alpine White", "interior_color": "Black", "cylinders": 4, "body_style": body,
+            "engine_description": "2.0L Turbocharged 4-Cylinder", "stock_number": f"D{500 + i}",
+            "notes": "Dealer notes: one owner, clean title, dealer maintained since new.",
+            "gallery": [_img(60 + i, k) for k in range(photos)],
+        })
+        n += 1
+    return n
+
+
+def seed_attribution() -> int:
+    """Group-fed dealers with confirmed / conflicting / unverified cars, so the attribution page has rows."""
+    import psycopg
+
+    from backend.db.inventory_pg import inventory_postgres_dsn
+
+    dsn = inventory_postgres_dsn()
+    _refuse_unless_scratch(dsn)
+    n = 0
+    try:
+        with psycopg.connect(dsn) as conn:
+            conn.execute("DELETE FROM car_attribution")
+            conn.execute("DELETE FROM dealer_feed_scope")
+            dealers = [r[0] for r in conn.execute(
+                "SELECT dealer_id FROM cars GROUP BY dealer_id ORDER BY dealer_id").fetchall()]
+            rooftops = ["Hendrick Porsche Northlake", "Rick Hendrick Chevrolet Duluth", "Stevenson-Hendrick Mazda of Mall of Georgia"]
+            for di, dealer_id in enumerate(dealers[:4]):
+                conn.execute(
+                    "INSERT INTO dealer_feed_scope (dealer_id, scope, photos_naming_self, photos_naming_other, distinct_rooftops)"
+                    " VALUES (%s,'group',%s,%s,%s)", (dealer_id, 3 + di, 40 + 7 * di, 3 + di))
+                car_ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM cars WHERE dealer_id=%s ORDER BY id", (dealer_id,)).fetchall()]
+                for ci, car_id in enumerate(car_ids):
+                    status = ("confirmed", "conflicting", "unverified")[(ci + di) % 3]
+                    rooftop = rooftops[(ci + di) % len(rooftops)] if status == "conflicting" else None
+                    conn.execute(
+                        "INSERT INTO car_attribution (car_id, status, observed_rooftop, filed_dealer_id, evidence)"
+                        " VALUES (%s,%s,%s,%s,%s)",
+                        (car_id, status, rooftop, dealer_id,
+                         "plate frame names another rooftop" if status == "conflicting" else None))
+                    n += 1
+            conn.commit()
+    except Exception as exc:  # pragma: no cover - fixture only
+        print(f"seed: attribution skipped: {exc}", file=sys.stderr)
+    return n
+
+
 def mint_sessions(users: dict[str, int]) -> dict[str, dict]:
     """A signed session cookie per role, made by the real login code (finalize_app_session)."""
     from backend.main import app
@@ -298,9 +373,13 @@ def main() -> int:
         return 0
     users = seed_users()
     seed_community(ids, users)
+    dealer_rows = seed_dealer_portal(users)
+    attribution_rows = seed_attribution()
     fixture = {
         "cars": len(ids),
         "grid_cards": n,
+        "dealer_vehicles": dealer_rows,
+        "attribution_rows": attribution_rows,
         "users": users,
         "car_ids": ids,
         "car_id": ids[0],

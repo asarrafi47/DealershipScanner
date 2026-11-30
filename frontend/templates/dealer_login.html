@@ -8,7 +8,7 @@
     {% include "_head_meta.html" %}
     {% include "_head_perf.html" %}
 </head>
-<body class="lp-body">
+<body class="lp-body auth-page">
 
     <div class="page">
 
@@ -29,7 +29,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <div class="field-group">
                         <label for="dealer-login-user">Username or email</label>
-                        <input id="dealer-login-user" type="text" name="login" required autocomplete="username">
+                        <input id="dealer-login-user" type="text" name="login" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
                     </div>
 
                     {% from '_password_field.html' import password_field %}

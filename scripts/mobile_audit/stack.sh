@@ -27,6 +27,9 @@ env_exports() {
   export USERS_DB_PATH="$STATE/users.db" DEV_USERS_DB_PATH="$STATE/dev_users.db"
   export SECRET_KEY=mobile-audit-not-a-secret FLASK_SECRET_KEY=mobile-audit-not-a-secret
   export APP_ADMIN_USERNAMES=audit_admin DEV_CONSOLE=1 DEV_CONSOLE_SECRET=audit-dev-console-secret
+  # Phone sign-in is flagged off in production today; turn it on here (fake provider, refused in production) so
+  # its pages (/login, /login/phone, /staff/login) are drawn too. Nothing is ever sent.
+  export AUTH_PHONE_LOGIN_ENABLED=1 AUTH_PHONE_PROVIDER=fake
   export AUDIT_FIXTURE="$STATE/fixture.json" AUDIT_PORT="$PORT"
   export INVENTORY_DATABASE_URL="$(cat "$STATE/inventory_dsn")"
   [ -f "$STATE/lab_dsn" ] && export SCAN_LAB_DATABASE_URL="$(cat "$STATE/lab_dsn")"
@@ -110,6 +113,10 @@ case "${1:-}" in
   down) cmd_down ;;
   status) cmd_status ;;
   audit) shift; cmd_audit "$@" ;;
-  env) env_exports; env | grep -E "^(INVENTORY_DATABASE_URL|USERS_DB_PATH|DEV_USERS_DB_PATH|AUDIT_|DEV_CONSOLE|APP_ADMIN)" ;;
+  env) env_exports
+       for v in INVENTORY_DATABASE_URL SCAN_LAB_DATABASE_URL USERS_DB_PATH DEV_USERS_DB_PATH FLASK_ENV SECRET_KEY FLASK_SECRET_KEY \
+                DEV_CONSOLE DEV_CONSOLE_SECRET APP_ADMIN_USERNAMES AUTH_PHONE_LOGIN_ENABLED AUTH_PHONE_PROVIDER; do
+         [ -n "${!v:-}" ] && printf 'export %s=%q\n' "$v" "${!v}"
+       done; true ;;
   *) sed -n '2,12p' "$0"; exit 2 ;;
 esac

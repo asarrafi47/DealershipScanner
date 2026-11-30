@@ -39,6 +39,7 @@ CHROMIUM = "/opt/pw-browsers/chromium"
 
 # label -> (css width, css height, is_mobile). Heights are the iPhone and iPad portrait viewports.
 WIDTHS: dict[str, tuple[int, int, bool]] = {
+    "m320": (320, 568, True),   # smallest phones, and a zoomed-in layout; not in the default sets
     "m375": (375, 667, True),   # iPhone SE / mini class
     "m390": (390, 844, True),   # iPhone 12-15
     "m430": (430, 932, True),   # iPhone Pro Max
@@ -508,10 +509,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.pages:
         want = set(args.pages.split(","))
         specs = [s for s in specs if s.id in want or s.group in want or s.id.split("-")[0] in want]
+    if not args.include_heavy and not args.pages:
+        specs = [s for s in specs if not s.heavy]
     if args.skip_internal:
         specs = [s for s in specs if s.group not in ("admin", "dev")]
     labels = GROUPS.get(args.widths) or args.widths.split(",")
-    labels = [{"375": "m375", "390": "m390", "430": "m430", "768": "t768", "1280": "d1280", "1440": "d1440", "1920": "d1920"}.get(x, x) for x in labels]
+    labels = [{"320": "m320", "375": "m375", "390": "m390", "430": "m430", "768": "t768", "1280": "d1280", "1440": "d1440", "1920": "d1920"}.get(x, x) for x in labels]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results: list[dict] = []
@@ -612,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--slices", action="store_true", help="also cut each tall phone screenshot into 1300 px pieces")
     r.add_argument("--no-screenshots", action="store_true")
     r.add_argument("--viewport-only", action="store_true", help="first screen only, not the full page")
+    r.add_argument("--include-heavy", action="store_true", help="also draw the very large pages (dev manifest)")
     r.add_argument("--skip-internal", action="store_true", help="leave out the admin and dev consoles")
     r.set_defaults(fn=cmd_run)
     c = sub.add_parser("compare")

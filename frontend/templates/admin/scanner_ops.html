@@ -1,5 +1,6 @@
 {% extends "admin/base_admin.html" %}
 {% block title %}Scanner ops{% endblock %}
+{% block body_class %} admin-page--ops{% endblock %}
 {% block extra_head %}
 <meta name="csrf-token" content="{{ csrf_token }}">
 <meta name="application-path-prefix" content="{{ request.script_root or '' }}">

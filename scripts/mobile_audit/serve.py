@@ -10,9 +10,11 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+# AUDIT_APP_ROOT serves another checkout of the repo (prove_desktop.sh serves a pristine copy of the base branch).
+ROOT = Path(os.environ.get("AUDIT_APP_ROOT") or Path(__file__).resolve().parents[2]).resolve()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
 
 
 def main() -> int:

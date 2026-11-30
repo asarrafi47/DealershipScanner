@@ -1,5 +1,6 @@
 {% extends "admin/base_admin.html" %}
 {% block title %}Data quality{% endblock %}
+{% block body_class %} admin-page--dq{% endblock %}
 {% block extra_head %}
 <meta name="csrf-token" content="{{ csrf_token }}">
 <meta name="operator-api-base" content="/api/admin/operator">

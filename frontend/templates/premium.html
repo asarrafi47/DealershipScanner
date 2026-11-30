@@ -44,7 +44,7 @@
         {% endif %}
 
         {% if not premium_embed %}
-        <section class="pp-plans" id="plans" aria-label="Plans">
+        <section class="pp-plans{% if billing_enabled %} pp-plans--billing{% endif %}" id="plans" aria-label="Plans">
             <table class="pp-table">
                 <thead>
                     <tr>
