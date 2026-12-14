@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.72] - 2026-12-14
+
+- **CI dependency audit fixed: `filelock` floor (no runtime behavior change).** `pip-audit` in the `pytest` job failed on `filelock` 4.2.4 (30 advisories, fixed in 4.3.0). CI and `Dockerfile.web` install CPU torch from the PyTorch index first, and pip takes torch's dependencies from that index only, which carries nothing newer than 4.2.4, so the later PyPI install kept it. `requirements-web.txt` now has `filelock>=4.3.0`, so the web image and CI get the fixed release. Tests: `backend/tests/test_requirements_hygiene.py`. Docs: `docs/SECURITY_MASTER_TODO.md` (SEC-076).
+
 ## [1.5.65] - 2026-11-28
 
 - **Session and login updates.** No migration; password login at `/login` and `/staff/login`, phone sign-in (flag), Google/Apple OAuth and sign out everywhere keep working.
