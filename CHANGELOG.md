@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
-## [1.5.66] - 2026-12-14
+## [1.5.73] - 2026-12-14
 
 - **Deploy guard reads Railway's current service settings.** No migration, no app change. The settings guard (`deploy/railway/service_settings.py`) refused the scanner-nightly deploy of v1.5.65 on 2026-12-14 for three representation differences, not a drift: `numReplicas` null (never set; Railway runs one replica) now counts as 1, `serviceInstanceLimits` may carry a `pidLimit` beside `cpu` and `memoryBytes`, and 16 GB is accepted as 17179869184 bytes (16 GiB) or 16000000000 (16 decimal GB). Everything else stays strict: an explicit 0 or 2 replicas, a different cpu or memory, or an unknown shape still refuses. `service_settings.json` is unchanged.
+
+## [1.5.72] - 2026-12-14
+
+- **CI dependency audit fixed: `filelock` floor (no runtime behavior change).** `pip-audit` in the `pytest` job failed on `filelock` 4.2.4 (30 advisories, fixed in 4.3.0). CI and `Dockerfile.web` install CPU torch from the PyTorch index first, and pip takes torch's dependencies from that index only, which carries nothing newer than 4.2.4, so the later PyPI install kept it. `requirements-web.txt` now has `filelock>=4.3.0`, so the web image and CI get the fixed release. Tests: `backend/tests/test_requirements_hygiene.py`. Docs: `docs/SECURITY_MASTER_TODO.md` (SEC-076).
 
 ## [1.5.65] - 2026-11-28
 

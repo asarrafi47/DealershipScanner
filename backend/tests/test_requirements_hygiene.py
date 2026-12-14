@@ -93,6 +93,7 @@ DECLARED_NOT_IMPORTED: dict[str, str] = {
     "pygments": "security floor (SEC-076): rich (transformers -> typer) and pytest require it",
     "lxml": "requirements-scanner.txt floor >=6.1.0 (PYSEC-2026-87); every BeautifulSoup call names html.parser",
     "setuptools": "security floor >=78.1.1 (PYSEC-2025-49); torch requires it (capped <82), nothing here imports it",
+    "filelock": "security floor >=4.3.0 (30 advisories in 4.2.4, the newest copy on the PyTorch CPU index); torch and huggingface-hub require it",
 }
 
 # D-DEP1 orphans that P15B.1 removed (2026-10-18): nothing imports them, and
@@ -687,6 +688,15 @@ def test_setuptools_floor_closes_the_one_fixable_advisory():
     line = declared_distributions().get("setuptools")
     assert line is not None, "setuptools floor missing from requirements-web.txt"
     assert (_floor(line) or (0,)) >= _release("78.1.1"), line
+
+
+def test_filelock_floor_replaces_the_pytorch_index_copy():
+    # CI and Dockerfile.web install torch with --index-url https://download.pytorch.org/whl/cpu, which also
+    # supplies torch's dependencies from that index; its newest filelock is 4.2.4 (30 advisories, fixed in 4.3.0).
+    # Only an explicit floor in requirements-web.txt makes the following PyPI install replace it.
+    line = declared_distributions().get("filelock")
+    assert line is not None, "filelock floor missing from requirements-web.txt"
+    assert (_floor(line) or (0,)) >= _release("4.3.0"), line
 
 
 def test_audit_ignore_helpers():
