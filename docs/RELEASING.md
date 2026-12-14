@@ -1125,6 +1125,15 @@ pins the equality):
 | `cronSchedule`, `railwayConfigFile` | unset | unset |
 | limits | not checked | 16 vCPU, 17179869184 bytes (16 GB) |
 
+**What the check accepts for Railway's own representation** (seen on scanner-nightly in the
+v1.5.65 deploy, 2026-12-14, and pinned in `backend/tests/test_railway_service_settings.py`):
+`numReplicas` null counts as 1 (the replica count was never set on the instance; Railway
+runs one, and an explicit 0 or 2 still differs); `serviceInstanceLimits` may carry a
+`pidLimit` beside `cpu` and `memoryBytes`, which is ignored; and 16 GB is accepted as
+17179869184 bytes (16 GiB, the old limitOverride figure) or as 16000000000 (16 decimal GB,
+what Railway reports), but not as anything else. The expected values in
+`service_settings.json` did not change.
+
 **The check.** Before every deploy and every dry run, both deploy scripts take the file
 from the deployed ref (never the work tree) and run
 `python3 -I deploy/railway/service_settings.py check <service> --settings-file -`. That

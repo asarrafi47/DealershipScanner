@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.66] - 2026-12-14
+
+- **Deploy guard reads Railway's current service settings.** No migration, no app change. The settings guard (`deploy/railway/service_settings.py`) refused the scanner-nightly deploy of v1.5.65 on 2026-12-14 for three representation differences, not a drift: `numReplicas` null (never set; Railway runs one replica) now counts as 1, `serviceInstanceLimits` may carry a `pidLimit` beside `cpu` and `memoryBytes`, and 16 GB is accepted as 17179869184 bytes (16 GiB) or 16000000000 (16 decimal GB). Everything else stays strict: an explicit 0 or 2 replicas, a different cpu or memory, or an unknown shape still refuses. `service_settings.json` is unchanged.
+
 ## [1.5.65] - 2026-11-28
 
 - **Session and login updates.** No migration; password login at `/login` and `/staff/login`, phone sign-in (flag), Google/Apple OAuth and sign out everywhere keep working.
