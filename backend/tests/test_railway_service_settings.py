@@ -236,12 +236,76 @@ def test_unknown_service_is_rejected(helper, settings) -> None:
         ({}, None),
         ({"cpu": True, "memoryBytes": 1}, None),
         ({"cpu": 16, "memoryBytes": 1, "region": "us-west2"}, None),
+        # Railway's answer for scanner-nightly on 2026-12-14: a pidLimit beside cpu and memoryBytes.
+        (
+            {"containers": {"cpu": 16, "memoryBytes": 16000000000, "pidLimit": 1000}},
+            {"cpu": 16, "memoryBytes": 16000000000},
+        ),
+        ({"cpu": 8, "memoryBytes": 1024, "pidLimit": 1000}, {"cpu": 8, "memoryBytes": 1024}),
+        ({"containers": {"pidLimit": 1000}}, None),
+        ({"cpu": 16, "pidLimit": 1000}, None),
         ("not json", None),
         ([16, 16], None),
     ],
 )
 def test_limits_normalization(helper, raw, expected) -> None:
     assert helper.normalize_limits(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("live", "equal"),
+    [
+        ({"cpu": 16, "memoryBytes": 17179869184}, True),  # the binary figure of the old limitOverride file
+        ({"cpu": 16, "memoryBytes": 16000000000}, True),  # Railway's 16 GB, seen 2026-12-14
+        ({"cpu": 16, "memoryBytes": 15000000000}, False),
+        ({"cpu": 16, "memoryBytes": 17000000000}, False),
+        ({"cpu": 16, "memoryBytes": 16000000001}, False),
+        ({"cpu": 8, "memoryBytes": 16000000000}, False),
+        ({"cpu": 8, "memoryBytes": 17179869184}, False),
+        (None, False),
+        ("unrecognised serviceInstanceLimits shape: {}", False),
+    ],
+)
+def test_limits_equal_accepts_the_binary_or_decimal_sixteen_gigabytes(helper, settings, live, equal) -> None:
+    want = settings["services"]["scanner-nightly"]["limits"]
+    assert want == {"cpu": 16, "memoryBytes": 17179869184}
+    assert helper.limits_equal(want, live) is equal
+
+
+def test_limits_decimal_tolerance_needs_a_whole_number_of_gibibytes(helper) -> None:
+    """0.5 GiB is not a whole GiB, so only the exact byte count matches."""
+    want = {"cpu": 2, "memoryBytes": 2**29}
+    assert helper.limits_equal(want, {"cpu": 2, "memoryBytes": 2**29})
+    assert not helper.limits_equal(want, {"cpu": 2, "memoryBytes": 500000000})
+
+
+@pytest.mark.parametrize(
+    ("live", "equal"),
+    [(1, True), (None, True), (2, False), (0, False), ("1", False), (True, False), (1.0, False)],
+)
+def test_num_replicas_unset_counts_as_one(helper, live, equal) -> None:
+    assert helper.field_equal("numReplicas", 1, live) is equal
+
+
+def test_unset_only_stands_for_one_replica_on_num_replicas(helper) -> None:
+    """null is a mismatch for every other field that expects a value, and for a missing answer."""
+    assert not helper.field_equal("healthcheckTimeout", 300, None)
+    assert not helper.field_equal("restartPolicyMaxRetries", 1, None)
+    assert not helper.field_equal("numReplicas", 1, helper._MISSING)
+    assert not helper.field_equal("numReplicas", 2, None)
+
+
+def test_scanner_nightly_answer_seen_on_2026_12_14_matches(helper, settings, monkeypatch) -> None:
+    """The release workflow's deploy of v1.5.65 refused scanner-nightly on exactly this answer."""
+    entry = helper.service_entry(settings, "scanner-nightly")
+    data = {
+        "serviceInstance": {"serviceName": "scanner-nightly", **entry["serviceInstance"], "numReplicas": None},
+        "serviceInstanceLimits": {"containers": {"cpu": 16, "memoryBytes": 16000000000, "pidLimit": 1000}},
+    }
+    rows = helper.compare("scanner-nightly", entry, data)
+    assert [r[0] for r in rows if not r[3]] == []
+    data["serviceInstanceLimits"]["containers"]["memoryBytes"] = 8000000000
+    assert [r[0] for r in helper.compare("scanner-nightly", entry, data) if not r[3]] == ["limits"]
 
 
 # --- owner-pack commands -------------------------------------------------------
@@ -340,6 +404,18 @@ def test_check_exit_codes(settings, stub_env, overrides, stub_exit, expected_rc,
     assert needle in proc.stdout
     calls = Path(env["STUB_LOG"]).read_text(encoding="utf-8").splitlines()
     assert len(calls) == 1 and calls[0].startswith("api query N41ServiceSettings(")
+
+
+def test_check_passes_the_scanner_nightly_answer_of_2026_12_14(settings, stub_env) -> None:
+    entry = settings["services"]["scanner-nightly"]
+    data = {
+        "serviceInstance": {"serviceName": "scanner-nightly", **entry["serviceInstance"], "numReplicas": None},
+        "serviceInstanceLimits": {"containers": {"cpu": 16, "memoryBytes": 16000000000, "pidLimit": 1000}},
+    }
+    env = dict(stub_env, STUB_BODY=json.dumps({"data": data}))
+    proc = _run_helper("check", "scanner-nightly", env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "all 8 checked settings match" in proc.stdout and "MISMATCH" not in proc.stdout
 
 
 def test_check_reads_settings_from_stdin(settings, stub_env) -> None:
