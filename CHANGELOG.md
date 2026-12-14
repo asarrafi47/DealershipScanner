@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.66] - 2026-12-14
+
+- docs only (no runtime change): `docs/connector/DESIGN.md`, the design for a read-only, token-protected MCP connector that lets AI apps such as Muse query inventory. Nothing is built or exposed; the design was reviewed against the code before it was written down.
+
 ## [1.5.65] - 2026-11-28
 
 - **Session and login updates.** No migration; password login at `/login` and `/staff/login`, phone sign-in (flag), Google/Apple OAuth and sign out everywhere keep working.
