@@ -109,7 +109,11 @@ def _signup_key(ip: str) -> str:
 def _turnstile_keys_set() -> bool:
     from backend.auth.phone import config as phone_config  # noqa: PLC0415
 
-    return bool(phone_config.turnstile_site_key() and phone_config.turnstile_secret_key())
+    return bool(
+        phone_config.turnstile_site_key()
+        and phone_config.turnstile_secret_key()
+        and not phone_config.turnstile_secret_is_test_value()
+    )
 
 
 def _turnstile_site_key() -> str:

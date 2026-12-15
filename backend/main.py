@@ -191,7 +191,7 @@ from backend.dealer.admin.operator_api import register_admin_operator_api
 register_admin_operator_api(app)
 app.register_blueprint(dealer_portal_bp)
 app.register_blueprint(billing_bp)
-app.register_blueprint(twilio_webhook_bp)  # POST /webhooks/twilio/verify; 404 while the phone flag is off
+app.register_blueprint(twilio_webhook_bp)  # POST /webhooks/twilio/verify; 404 unless TWILIO_WEBHOOK_ENABLED and TWILIO_AUTH_TOKEN are both set
 app.register_blueprint(google_oauth_bp)
 app.register_blueprint(apple_oauth_bp)
 app.register_blueprint(ai_narrate_bp)

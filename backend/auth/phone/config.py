@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -212,6 +213,17 @@ def turnstile_secret_key() -> str:
     return _env("TURNSTILE_SECRET_KEY")
 
 
+# Cloudflare publishes test secrets for development (one that accepts every token, one that refuses every
+# token, one that reports every token as already used). They look like ``1x`` / ``2x`` / ``3x``, a run of
+# zeros and ``AA``. A site that verifies with one of them does no real bot check.
+_TURNSTILE_TEST_SECRET = re.compile(r"^[1-3]x0{20,}AA$")
+
+
+def turnstile_secret_is_test_value() -> bool:
+    """True when ``TURNSTILE_SECRET_KEY`` is one of Cloudflare's published test secrets."""
+    return bool(_TURNSTILE_TEST_SECRET.match(turnstile_secret_key()))
+
+
 def twilio_verify_service_sid() -> str:
     return _env("TWILIO_VERIFY_SERVICE_SID")
 
@@ -334,6 +346,8 @@ def soft_problems_for_production() -> list[str]:
     ] if _proxy_chain_spoofable() else [])
     if not turnstile_secret_key():
         problems.append("TURNSTILE_SECRET_KEY")
+    elif turnstile_secret_is_test_value():
+        problems.append("TURNSTILE_SECRET_KEY (a Cloudflare test secret, not the site's own)")
     if not turnstile_site_key():
         problems.append("TURNSTILE_SITE_KEY")
     if not support_contact():
