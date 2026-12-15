@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import uuid
@@ -72,24 +73,77 @@ def _geo_state_for_zip(zip_code: str | None) -> str | None:
     return None
 
 
+# Size bounds for one stored event. The filters come straight from request parameters, so
+# every string, list and the whole serialized object is capped before it reaches users.db.
+_MAX_FILTER_KEYS = 100
+_MAX_FILTER_KEY_CHARS = 80
+_MAX_FILTER_VALUE_CHARS = 200
+_MAX_FILTER_LIST_ITEMS = 20
+_MAX_FILTERS_JSON_CHARS = 2048
+# Keys the usage dashboard (and the zip/state rollups) read; they survive the size cap first.
+_PRIORITY_FILTER_KEYS = ("make", "model", "zip_code", "radius", "q")
+
+# Anonymous searches are not rate limited upstream, so the write is: more than this many
+# events per client per minute are not recorded (the search itself is unaffected).
+SEARCH_EVENTS_PER_CLIENT_PER_MINUTE = 60
+
+
+def _clip(value: Any) -> str:
+    return str(value).strip()[:_MAX_FILTER_VALUE_CHARS]
+
+
 def _normalize_filters(filters: dict[str, Any] | None) -> dict[str, Any]:
     if not filters:
         return {}
     out: dict[str, Any] = {}
-    for k, v in filters.items():
+    # The dashboard's keys are always looked at; the rest only up to the key bound.
+    keys = [k for k in _PRIORITY_FILTER_KEYS if k in filters]
+    keys += itertools.islice((k for k in filters if k not in _PRIORITY_FILTER_KEYS), _MAX_FILTER_KEYS)
+    for k in keys:
+        v = filters[k]
         if v is None:
             continue
+        key = str(k)[:_MAX_FILTER_KEY_CHARS]
         if isinstance(v, (list, tuple)):
-            vals = [str(x).strip() for x in v if str(x).strip()]
+            vals: list[str] = []
+            for x in itertools.islice(v, _MAX_FILTER_LIST_ITEMS * 10):
+                s = _clip(x)
+                if s:
+                    vals.append(s)
+                    if len(vals) >= _MAX_FILTER_LIST_ITEMS:
+                        break
             if vals:
-                out[k] = vals if len(vals) > 1 else vals[0]
+                out[key] = vals if len(vals) > 1 else vals[0]
         elif isinstance(v, (int, float, bool)):
-            out[k] = v
+            out[key] = v
         else:
-            s = str(v).strip()
+            s = _clip(v)
             if s:
-                out[k] = s
+                out[key] = s
     return out
+
+
+def _filters_json_capped(filt: dict[str, Any]) -> str:
+    """``filt`` as compact JSON of at most ``_MAX_FILTERS_JSON_CHARS`` characters.
+
+    When the whole object does not fit, whole keys are dropped (never truncated mid-value):
+    the dashboard's keys are kept first, then the rest in sorted order while they fit.
+    """
+    text = json.dumps(filt, separators=(",", ":"), default=str)
+    if len(text) <= _MAX_FILTERS_JSON_CHARS:
+        return text
+    ordered = [k for k in _PRIORITY_FILTER_KEYS if k in filt]
+    ordered += sorted(k for k in filt if k not in _PRIORITY_FILTER_KEYS)
+    kept: dict[str, Any] = {}
+    used = 2  # the braces
+    for k in ordered:
+        item = json.dumps({k: filt[k]}, separators=(",", ":"), default=str)
+        cost = len(item) - 2 + (1 if kept else 0)  # the item without its braces, plus a comma
+        if used + cost > _MAX_FILTERS_JSON_CHARS:
+            continue
+        kept[k] = filt[k]
+        used += cost
+    return json.dumps(kept, separators=(",", ":"), default=str)
 
 
 def analytics_session_key(session_obj: object) -> str:
@@ -113,11 +167,28 @@ def record_search_event(
     user_id: int | None = None,
     session_key: str | None = None,
     geo_zip: str | None = None,
+    client_key: str | None = None,
 ) -> None:
-    """Best-effort insert; never raises to callers."""
+    """Best-effort insert; never raises to callers.
+
+    ``client_key`` (the caller's canonical client address) turns on the per-client write
+    limit: over :data:`SEARCH_EVENTS_PER_CLIENT_PER_MINUTE` events a minute are not stored.
+    """
     src = (source or "unknown").strip().lower()[:32]
     if not src:
         return
+    if client_key:
+        try:
+            from backend.utils.ip_rate_limit import allow_request
+
+            if not allow_request(
+                f"search_event:{client_key}",
+                max_events=SEARCH_EVENTS_PER_CLIENT_PER_MINUTE,
+                window_seconds=60.0,
+            ):
+                return
+        except Exception:
+            _log.debug("search event rate limit failed", exc_info=True)
     q = (query_text or "").strip()
     if len(q) > 500:
         q = q[:500]
@@ -142,7 +213,7 @@ def record_search_event(
                 (session_key or "")[:64] or None,
                 src,
                 q or None,
-                json.dumps(filt, separators=(",", ":"), default=str),
+                _filters_json_capped(filt),
                 max(0, int(result_count)),
                 z,
                 state,

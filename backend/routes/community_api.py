@@ -413,6 +413,10 @@ def serve_comment_image(attachment_id: int):
         abort(404)
     if att.get("mime_type") not in comment_images.ALLOWED_MIME_TYPES:
         abort(404)
+    # A photo is only as public as the comment it belongs to: once flags hide the comment (or
+    # it is deleted) the photo stops resolving too.
+    if not comments_db.comment_is_public(att["scope"], att["comment_id"]):
+        abort(404)
     path = comment_images.resolve_stored_path(att.get("storage_key"))
     if path is None or not path.is_file():
         abort(404)

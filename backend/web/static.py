@@ -74,7 +74,7 @@ def _precompressed_static_sibling(filename: str):
         return None
     try:
         src_mtime = os.stat(source).st_mtime
-    except OSError:
+    except (OSError, ValueError):  # ValueError: an embedded NUL byte in the path
         return None
     accepted = request.accept_encodings
     for encoding, suffix in (("br", ".br"), ("gzip", ".gz")):

@@ -197,6 +197,7 @@ def listings_page(*, listings_poll_ms: int = 0):
     if search_ran:
         try:
             from backend.db.search_analytics_db import analytics_session_key, record_search_event
+            from backend.utils.client_ip import phone_client_ip
 
             uid_raw = session.get("user_id")
             user_id = int(uid_raw) if uid_raw is not None else None
@@ -208,6 +209,7 @@ def listings_page(*, listings_poll_ms: int = 0):
                 user_id=user_id,
                 session_key=analytics_session_key(session),
                 geo_zip=zip_code or None,
+                client_key=phone_client_ip(request),
             )
         except Exception:
             pass

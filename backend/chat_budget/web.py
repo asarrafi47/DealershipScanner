@@ -46,6 +46,10 @@ BURST_CAR = "car"
 BURST_COMPARE = "compare"
 BURST_SIDEBAR = "sidebar"
 BURST_NARRATE = "narrate"
+# Launches of the on-demand window-sticker / packages pipeline (one per car page view at most),
+# and the sticker file routes that may run the same fetch on the request thread.
+BURST_PACKAGES = "packages"
+BURST_STICKER_VIEW = "sticker_view"
 
 
 # ---------------------------------------------------------------- per-minute burst guard
@@ -72,6 +76,32 @@ def _allow(key: str, max_events: int) -> bool:
     return allow_request(key, max_events=max_events, window_seconds=60.0)
 
 
+def _packages_launch_rpm(scope: str) -> tuple[int, int]:
+    """(per account, per address) pipeline starts a minute for a packages scope.
+
+    ``BURST_PACKAGES`` (the ensure POST, one start per car page view): 10 and 30, overridable by
+    ``RATE_LIMIT_PACKAGES_ENSURE_PER_USER_PER_MIN`` / ``RATE_LIMIT_PACKAGES_ENSURE_PER_IP_PER_MIN``.
+    ``BURST_STICKER_VIEW`` (a sticker image or PDF request that may fetch on the spot): 60 and 120,
+    overridable by ``RATE_LIMIT_STICKER_VIEW_PER_USER_PER_MIN`` / ``..._PER_IP_PER_MIN``.
+    """
+
+    def _read(name: str, default: int) -> int:
+        try:
+            return max(1, int(os.environ.get(name) or default))
+        except (TypeError, ValueError):
+            return default
+
+    if scope == BURST_STICKER_VIEW:
+        return (
+            _read("RATE_LIMIT_STICKER_VIEW_PER_USER_PER_MIN", 60),
+            _read("RATE_LIMIT_STICKER_VIEW_PER_IP_PER_MIN", 120),
+        )
+    return (
+        _read("RATE_LIMIT_PACKAGES_ENSURE_PER_USER_PER_MIN", 10),
+        _read("RATE_LIMIT_PACKAGES_ENSURE_PER_IP_PER_MIN", 30),
+    )
+
+
 def burst_allowed(scope: str, ip: str, pair: str | None = None) -> bool:
     """Per-minute burst guard shared by the four chat routes. True when the request may go on.
 
@@ -81,6 +111,12 @@ def burst_allowed(scope: str, ip: str, pair: str | None = None) -> bool:
     """
     from backend.utils.car_chat_policy import car_chat_rate_limits
 
+    if scope in (BURST_PACKAGES, BURST_STICKER_VIEW):
+        # ``pair`` is the signed-in account id (or None): its own bucket, plus the address's.
+        rpm_user, rpm_addr = _packages_launch_rpm(scope)
+        if not _allow(f"{scope}:ip:{ip}", rpm_addr):
+            return False
+        return pair is None or _allow(f"{scope}:user:{pair}", rpm_user)
     rpm_pair, rpm_ip, rpm_global = car_chat_rate_limits()
     if scope == BURST_NARRATE:
         rpm = _narrate_global_rpm()

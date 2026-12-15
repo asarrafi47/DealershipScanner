@@ -47,6 +47,8 @@ from backend.db.inventory_db import (
     unhide_dealer,
     unsave_car,
 )
+from backend.db.repositories.saved_cars_repo import count_saved_cars, max_saved_cars_per_user
+from backend.db.repositories.saved_searches_repo import SavedSearchLimitReached
 from backend.routes._shared import _client_ip
 from backend.utils.ip_rate_limit import allow_request
 from backend.utils.query_parser import parse_natural_query
@@ -853,6 +855,7 @@ def api_search_smart():
     safe_results = serialize_cars_for_listings_grid(results)
     try:
         from backend.db.search_analytics_db import analytics_session_key, record_search_event
+        from backend.utils.client_ip import phone_client_ip
 
         uid_raw = session.get("user_id")
         user_id = int(uid_raw) if uid_raw is not None else None
@@ -864,6 +867,7 @@ def api_search_smart():
             user_id=user_id,
             session_key=analytics_session_key(session),
             geo_zip=geo_kw.get("zip_code") if geo_kw else None,
+            client_key=phone_client_ip(request),
         )
     except Exception:
         pass
@@ -920,6 +924,10 @@ def api_saved_cars():
     return jsonify({"ok": True, "cars": cars})
 
 
+# Save/unsave toggles one signed-in account may make per minute.
+_SAVE_TOGGLES_PER_MINUTE = 60
+
+
 def api_toggle_save(car_id):
     try:
         uid = session["user_id"]
@@ -928,11 +936,16 @@ def api_toggle_save(car_id):
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     uid = int(uid)
+    if not allow_request(f"save:{uid}", max_events=_SAVE_TOGGLES_PER_MINUTE, window_seconds=60.0):
+        return jsonify({"ok": False, "error": "rate_limited"}), 429
     currently_saved = is_car_saved(uid, car_id)
     # Only a NEW save needs a live listing: a car that sold or was delisted stays in the
     # saved list, so un-saving it must keep working (it used to 404 and could never leave).
     if not currently_saved and not get_car_by_id(car_id, include_inactive=False):
         return jsonify({"ok": False, "error": "not_found"}), 404
+    # Adding is bounded per account; removing always works, at or over the maximum.
+    if not currently_saved and count_saved_cars(uid) >= max_saved_cars_per_user():
+        return jsonify({"ok": False, "error": "limit_reached"}), 409
     if currently_saved:
         unsave_car(uid, car_id)
     else:
@@ -990,6 +1003,8 @@ def api_saved_searches_create():
         return jsonify({"ok": False, "error": "filters_required"}), 400
     try:
         search_id = create_saved_search(int(uid), filters)
+    except SavedSearchLimitReached:
+        return jsonify({"ok": False, "error": "limit_reached"}), 409
     except ValueError:
         return jsonify({"ok": False, "error": "filters_too_large"}), 400
     return jsonify({"ok": True, "id": search_id, "filters": filters})
