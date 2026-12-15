@@ -4,13 +4,13 @@ Dealership registry table (developer dashboard) in inventory.db.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-import pgeocode
 from thefuzz import fuzz
 
 from backend.db.inventory_db import DB_PATH, get_conn
@@ -143,15 +143,44 @@ def _distinct_rooftops(
     return bool(na and nb and na.group(1) != nb.group(1))
 
 
+# A city name is a short label: letters (any script), digits, space, period, apostrophe and
+# hyphen. Anything longer or with other characters is not a place name in the registry.
+_GEOCODE_CITY_MAX_LEN = 64
+_GEOCODE_CITY_RE = re.compile(r"[\w .'\u2019\-]+")
+_GEOCODE_STATE_RE = re.compile(r"[A-Z]{2}")
+# pgeocode's own cap on the rows a place-name query hands back.
+_GEOCODE_TOP_K = 80
+
+
+@functools.lru_cache(maxsize=1)
+def _us_place_index() -> tuple[Any, Any]:
+    """``(places, lowercased place names)`` of the US postal table, built once per process.
+
+    Shares the table ``backend.db.geo`` already holds, so a lookup neither re-reads the
+    pgeocode data nor copies it; callers only read it.
+    """
+    from backend.db import geo
+
+    places = geo._nomi._data
+    return places, places["place_name"].str.lower()
+
+
 def geocode_city_state(city: str, state: str) -> tuple[float, float] | None:
-    """Resolve lat/lon using pgeocode Nominatim place names, filtered by state."""
+    """Resolve lat/lon using pgeocode place names, filtered by state.
+
+    The city is matched as literal text (never as a regular expression) and only after a
+    length and character check, so a request-supplied city costs one substring scan.
+    """
     city = (city or "").strip()
     state = (state or "").strip().upper()
-    if not city or len(state) != 2:
+    if not city or len(city) > _GEOCODE_CITY_MAX_LEN or not _GEOCODE_CITY_RE.fullmatch(city):
         return None
-    nomi = pgeocode.Nominatim("us")
-    df = nomi.query_location(city, top_k=80)
-    if df is None or df.empty:
+    if not _GEOCODE_STATE_RE.fullmatch(state):
+        return None
+    places, names_lower = _us_place_index()
+    hit = names_lower.str.contains(city.lower(), regex=False, na=False)
+    df = places[hit].iloc[:_GEOCODE_TOP_K]
+    if df.empty:
         return None
     if "state_code" in df.columns:
         df = df[df["state_code"] == state]

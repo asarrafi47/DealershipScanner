@@ -59,17 +59,29 @@ _EQUIPMENT_SEARCH_COLUMNS = (
 )
 
 
+# Every needle becomes one ``INSTR`` per text column over the whole candidate set, so the
+# cost of a search grows linearly with the needle count. The listings facets offer a
+# handful of packages, so this is well above any real selection.
+MAX_EQUIPMENT_NEEDLES = 12
+
+
 def _normalize_equipment_needles(
     single: str | None,
     needles_list: list | None,
     needles_all: list | None,
 ) -> tuple[str | None, list[str], list[str]]:
-    """Dedupe and cap equipment needles; return (single, or_list, and_list)."""
+    """Dedupe and cap equipment needles; return (single, or_list, and_list).
+
+    Each of the OR list and the AND list keeps at most :data:`MAX_EQUIPMENT_NEEDLES`
+    needles (the first ones given).
+    """
     or_needles: list[str] = []
     and_needles: list[str] = []
     seen: set[str] = set()
 
     def add(target: list[str], raw: str) -> None:
+        if len(target) >= MAX_EQUIPMENT_NEEDLES:
+            return
         needle = (raw or "").strip().lower()
         if not needle or needle in seen:
             return
@@ -248,11 +260,33 @@ def add_make_model(w: SqlWhere, q: SearchQuery) -> None:
         add_multi_ci(w, "model", q.models)
 
 
+_MAX_CYLINDER_COUNT = 64
+
+
+def _cylinder_counts(values) -> list[int] | None:
+    """Whole cylinder counts from request-supplied values; entries that are not one are skipped.
+
+    ``None`` when nothing usable is left, so a malformed value drops the filter rather
+    than failing the whole search.
+    """
+    if not values:
+        return None
+    out: list[int] = []
+    for c in values:
+        try:
+            n = int(float(str(c).strip()))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 0 <= n <= _MAX_CYLINDER_COUNT:
+            out.append(n)
+    return out or None
+
+
 def add_spec_columns(w: SqlWhere, q: SearchQuery) -> None:
     """Trim, fuel, cylinders, transmission, induction, drivetrain, body style."""
     add_multi_ci(w, "trim", q.trims)
     add_multi(w, "fuel_type", q.fuel_types)
-    add_multi(w, "cylinders", [int(c) for c in q.cylinders] if q.cylinders else None)
+    add_multi(w, "cylinders", _cylinder_counts(q.cylinders))
     add_multi(w, "transmission", q.transmissions)
     add_multi(w, "forced_induction", q.forced_inductions)
     add_multi(w, "drivetrain", q.drivetrains)

@@ -677,6 +677,15 @@ def api_listings_market_stats():
     ok, err = paid_access.check_feature(FEATURE_MARKET_INTEL)
     if not ok:
         return jsonify(paid_access.denied_json(FEATURE_MARKET_INTEL, err)), 403
+    # A cache miss reads every active listing: cap the rate per account (per address when
+    # there is no session).
+    uid = session.get("user_id")
+    if not allow_request(
+        f"market-stats-user:{uid}" if uid else f"market-stats:{_client_ip()}",
+        max_events=Config.RATE_LIMIT_MARKET_STATS_PER_MIN,
+        window_seconds=60.0,
+    ):
+        return jsonify({"ok": False, "error": "rate_limited"}), 429
     from backend.listings.geo_session import listings_geo_kwargs_from_session
     from backend.utils.market_price import trim_price_stats_for_client
 

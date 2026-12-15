@@ -27,6 +27,7 @@ from functools import lru_cache
 from typing import Any
 
 from backend.db.inventory_db import search_cars
+from backend.db.repositories.search.where import MAX_EQUIPMENT_NEEDLES
 from backend.utils.field_clean import compute_data_quality_score
 
 logger = logging.getLogger(__name__)
@@ -330,7 +331,7 @@ def flask_request_to_search_cars_kwargs(request: Any) -> dict[str, Any]:
             return None
 
     pkg_needle = scalar("package_contains") or scalar("pkg")
-    package_filters = [v.strip() for v in g("package") if v.strip()]
+    package_filters = [v.strip() for v in g("package") if v.strip()][:MAX_EQUIPMENT_NEEDLES]
     eng_l_min = scalar("engine_l_min") or scalar("engine_displacement_l_min")
     eng_l_max = scalar("engine_l_max") or scalar("engine_displacement_l_max")
     interior_bucket_filters: list[str] = []

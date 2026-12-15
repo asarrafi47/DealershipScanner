@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from backend.db.repositories.cars_repo import MAX_CAR_ID
 from backend.enrichment.knowledge_engine import prepare_car_detail_context
 from backend.utils.car_serialize import DISPLAY_DASH, format_display_value, serialize_car_for_api
 
@@ -20,7 +21,7 @@ def parse_compare_car_ids(raw: str | None, *, limit: int = 4) -> list[int]:
         if not (part.isascii() and part.isdigit()):
             continue
         cid = int(part)
-        if cid <= 0 or cid in seen:
+        if cid <= 0 or cid > MAX_CAR_ID or cid in seen:
             continue
         seen.add(cid)
         out.append(cid)
