@@ -33,6 +33,8 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     dealers = [d.strip() for d in (args.dealers or "").split(",") if d.strip()]
+    if args.dealers is not None and not dealers:  # e.g. --dealers "$DEALERS" with an empty variable
+        ap.error("--dealers is empty; name the dealers, or use --all for every active row")
     conn = get_conn()
     try:
         if args.decode:

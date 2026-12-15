@@ -35,6 +35,26 @@ def _subprocess_env(payload: dict[str, Any]) -> dict[str, str]:
     return env
 
 
+def _lock_held(proc: Any) -> bool:
+    """The scanner refuses to start while another run holds the scan lock and still exits 0 (the marker the
+    pipeline's batch loop also looks for), so that exit is not a finished scan."""
+    out = (proc.stdout or "") + (proc.stderr or "")
+    return "Scanner already running" in out and "refusing to start" in out
+
+
+def _retry(fn, *args, attempts: int = 3, delay: float | None = None, **kwargs):
+    """Call ``fn``; on an exception (a database blip) wait and retry, and raise the last one after ``attempts``."""
+    wait = POLL_SEC if delay is None else delay
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            if attempt >= attempts:
+                raise
+            _log.exception("%s failed (attempt %d of %d); retrying in %ss", getattr(fn, "__name__", "call"), attempt, attempts, wait * attempt)
+            time.sleep(wait * attempt)
+
+
 def _run_dealer_scan(dealer_id: str, job_type: str, payload: dict) -> tuple[bool, str, dict]:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pl = payload or {}
@@ -69,6 +89,8 @@ def _run_dealer_scan(dealer_id: str, job_type: str, payload: dict) -> tuple[bool
         result = merge_result_with_scanner_stdout({"log_tail": tail}, proc.stdout or "")
         return False, f"exit_{proc.returncode}", result
     result = merge_result_with_scanner_stdout({"log_tail": tail[-800:]}, proc.stdout or "")
+    if _lock_held(proc):
+        return False, "lock_held", result
     if soft_scrape_failure(job_type, result):
         return False, "scrape_empty", result
     return True, "", result
@@ -108,7 +130,12 @@ def main() -> int:
         _log.exception("Stale-job reap failed; continuing")
 
     while True:
-        job = claim_next_job()
+        try:
+            job = claim_next_job()
+        except Exception:
+            _log.exception("claim_next_job failed; retrying in %ss", POLL_SEC)
+            time.sleep(POLL_SEC)
+            continue
         if not job:
             time.sleep(POLL_SEC)
             continue
@@ -122,7 +149,11 @@ def main() -> int:
                 job_type=job["job_type"],
                 payload=job.get("payload") or {},
             )
-        finish_job(job["id"], ok=ok, error=err or None, result=result)
+        try:
+            _retry(finish_job, job["id"], ok=ok, error=err or None, result=result)
+        except Exception:
+            _log.exception("finish_job failed for job id=%s; the job stays running until it is reaped", job["id"])
+            continue
         _log.info("Job id=%s finished ok=%s", job["id"], ok)
 
 

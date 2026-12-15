@@ -54,10 +54,17 @@ def _is_fillable(field: str, cur_val: Any) -> bool:
 
 
 def _carscommerce_dealer_ids() -> list[str]:
+    from backend.scanner import recipes
     from backend.scanner.recipes import load_recipes
 
+    # The directory load_recipes reads (RECIPES_CACHE_DIR aware), not a fixed workspace/recipes under the repo root.
+    recipes_dir = recipes.RECIPES_DIR
+    if not recipes_dir.is_dir():
+        log.error("recipe directory %s does not exist (RECIPES_CACHE_DIR / workspace/recipes)", recipes_dir)
+        raise SystemExit(1)
     out = []
-    for path in sorted((_REPO_ROOT / "workspace" / "recipes").glob("*.json")):
+    # Underscore-prefixed files (e.g. _aliases.json) are metadata, not dealer recipes.
+    for path in sorted(p for p in recipes_dir.glob("*.json") if not p.name.startswith("_")):
         did = path.stem
         if any(is_carscommerce_recipe(r.url) and not r.stale for r in load_recipes(did)):
             out.append(did)

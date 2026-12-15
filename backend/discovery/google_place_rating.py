@@ -28,6 +28,22 @@ class GooglePlaceRating:
     review_count: int | None
 
 
+class PlacesApiError(Exception):
+    """The Places API could not answer (transport failure, 401/403, 408, 429, 5xx, unreadable body).
+
+    Raised only when the caller asks for it (``raise_on_error=True``): it is not the same thing as a place that does
+    not exist, and a caller that stamps "looked up" on a miss must not stamp it on this.
+    """
+
+
+def _api_failure(exc: Exception) -> bool:
+    """True for an error that says nothing about the place (a retry may succeed); a 400 or 404 is a real miss."""
+    if isinstance(exc, requests.HTTPError):
+        code = getattr(exc.response, "status_code", None)
+        return code is None or code in (401, 403, 408, 429) or code >= 500
+    return True
+
+
 def google_maps_api_key() -> str | None:
     key = (os.environ.get("GOOGLE_MAPS_API_KEY") or "").strip()
     return key or None
@@ -74,8 +90,12 @@ def fetch_place_rating_by_id(
     api_key: str | None = None,
     session: requests.Session | None = None,
     timeout_s: float = 15.0,
+    raise_on_error: bool = False,
 ) -> GooglePlaceRating | None:
-    """Fetch rating for a known Google place id (Place Details)."""
+    """Fetch rating for a known Google place id (Place Details).
+
+    With ``raise_on_error`` an API failure raises ``PlacesApiError`` instead of reading as ``None`` (no match).
+    """
     pid = _normalize_place_id(place_id)
     if not pid:
         return None
@@ -96,6 +116,8 @@ def fetch_place_rating_by_id(
         data = r.json()
     except (requests.RequestException, ValueError) as e:
         logger.warning("Google place details failed for %s: %s", pid, e)
+        if raise_on_error and _api_failure(e):
+            raise PlacesApiError(f"place details failed: {type(e).__name__}") from e
         return None
     return rating_from_place_dict(data)
 
@@ -110,8 +132,12 @@ def search_place_rating(
     api_key: str | None = None,
     session: requests.Session | None = None,
     timeout_s: float = 15.0,
+    raise_on_error: bool = False,
 ) -> GooglePlaceRating | None:
-    """Resolve a dealership via text search and return cached rating fields."""
+    """Resolve a dealership via text search and return cached rating fields.
+
+    With ``raise_on_error`` an API failure raises ``PlacesApiError`` instead of reading as ``None`` (no match).
+    """
     name = (name or "").strip()
     city = (city or "").strip()
     state = (state or "").strip().upper()
@@ -150,6 +176,8 @@ def search_place_rating(
         data = r.json()
     except (requests.RequestException, ValueError) as e:
         logger.warning("Google place rating search failed for %r: %s", text_query, e)
+        if raise_on_error and _api_failure(e):
+            raise PlacesApiError(f"place search failed: {type(e).__name__}") from e
         return None
 
     places = data.get("places") or []
