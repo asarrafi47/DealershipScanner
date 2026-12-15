@@ -326,6 +326,79 @@ def build_page(idx: ScopeIndex, eff: dict, args, path: str, zip_for_url: str = "
     }
 
 
+def is_unfiltered(eff: dict) -> bool:
+    """True when the client's first render applies no facet filter at all (only the area),
+    which is the one view a straight ordered, LIMITed store query answers exactly."""
+    return not any(eff.get(k) for k in eff)
+
+
+def build_page_from_store(
+    origin: tuple[float, float],
+    radius: Any,
+    hidden: tuple,
+    args,
+    path: str,
+    zip_for_url: str = "",
+) -> dict | None:
+    """The requested page of an UNFILTERED area, straight from the card store.
+
+    Same page, total and links :func:`build_page` gives from a cached area body, but it
+    needs no area body at all: the first page of a metro costs one ordered, LIMITed query
+    (``cards_page_near``), so a cold area (no body cached, or one behind the data token for
+    longer than it may be served) no longer holds the document's first cars back for the
+    1-14 s a full area build takes. None when the store cannot answer exactly (then the
+    client renders the page as it always did)."""
+    from backend.db.repositories.grid_cards_repo import cards_page_near
+
+    pp = per_page(args)
+    page = page_number(args)
+    ox, oy, rad = float(origin[0]), float(origin[1]), float(radius)
+
+    def fetch(pg: int):
+        return cards_page_near(ox, oy, rad, offset=(pg - 1) * pp, limit=pp, exclude_dealer_ids=hidden)
+
+    res = fetch(page)
+    if res is None and page > 1:
+        # Past the store's page window (?page=999): the first page tells the area's size, and
+        # the client clamps to the last page, so do the same when that page is in the window.
+        probe = fetch(1)
+        if probe is not None and probe.total:
+            last = max(1, math.ceil(probe.total / pp))
+            if page > last:
+                page = last
+                res = fetch(page)
+    if res is None or not res.total:
+        # No store cards in the area (an empty or still-unbuilt store): the old path rendered
+        # no server page either, and "0 cars" must come from the real body, not from here.
+        return None
+    total = res.total
+    total_pages = max(1, math.ceil(total / pp))
+    if page > total_pages:  # ?page=999 inside the window: clamp like the client pager
+        page = total_pages
+        res = fetch(page)
+        if res is None:
+            return None
+    cards = []
+    for raw in res.cards_json():
+        try:
+            card = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(card, dict):
+            cards.append(card_view(card, zip_for_url))
+    return {
+        "cards": cards,
+        "total": total,
+        "page": page,
+        "per_page": pp,
+        "total_pages": total_pages,
+        "start": (page - 1) * pp + 1 if total else 0,
+        "end": min(page * pp, total),
+        "prev_href": page_href(path, args, page - 1) if page > 1 else None,
+        "next_href": page_href(path, args, page + 1) if page < total_pages else None,
+    }
+
+
 def active_chips(active: dict, options: dict, zip_code: str, radius: Any) -> list[dict]:
     """The chips main.js syncActiveFilterChips draws first, for the facets a server page
     supports (so the grid does not move down when the client fills the chip row)."""

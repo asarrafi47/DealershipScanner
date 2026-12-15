@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.5.78] - 2026-12-15
+
+- **Listings: the first cars no longer wait for the whole area (no migration, no flag).** A shopper's first cars used to come with the area body (`/api/listings/cars`, every car in the radius: 1.8 to 3.5 MB gzipped, and 2 to 14 s of server time for the first visitor of an area after a deploy or a scan). The first page is now read straight from the card store with one ordered, LIMITed query (about 60 ms for a 16,000-car metro locally) and shown while the area loads. Desktop markup and CSS are unchanged; the area body, its contract and every filter are unchanged. Details, numbers and owner steps (an optional Cloudflare cache rule): `docs/web_speed_search_2026_11/FIRST_PAGE.md`.
+  - **`GET /api/listings/page?zip=&radius=&page=&per_page=`** (new, web only): the same area, order, distances and total as the matching slice of the body, at most 1,200 cars deep, `per_page` 12, 24 or 48, hidden dealerships left out, per-address limit `RATE_LIMIT_LISTINGS_PAGE_PER_MIN` (default 120 cache-miss queries a minute), ETag and short shared cache for anonymous answers, `private` for a signed-in user with hidden dealerships.
+  - **`/listings?zip_code=` document:** with no area body cached, an unfiltered page carries its first 24 cards from the store (a cold area used to render its grid on the client after the body arrived).
+  - **Client:** the plain, unfiltered, default-sorted view paints the first page from the new endpoint in place of the skeleton cards while the area downloads, then redraws the same page from the area.
+  - Tests: `backend/tests/test_listings_first_page.py` (the page equals the body's slice for every size, radius, hidden dealers, the dealer_url fallback; the endpoint, caching and limits; the document), `test_listings_first_page_pg.py` (the same on Postgres, with the incomplete index and `xmin` freshness), `backend/tests/js/listings_helpers.test.js` (`listingsPageUrl`, `plainAreaView`).
+
 ## [1.5.77] - 2026-12-15
 
 - **Privacy page retention text, and a guarded `vars` action in the release workflow (no migration; phone sign-in stays off until the owner variables and a contact line are set).**

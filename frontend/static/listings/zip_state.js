@@ -38,6 +38,45 @@
             + `&radius=${encodeURIComponent(parts[1] || "")}`;
     }
 
+    /**
+     * GET URL for one page of a "zip|radius" scope: the area's first cards, in the whole-area
+     * body's order, without waiting for that body (see main.js loadProvisionalFirstPage).
+     */
+    function listingsPageUrl(scope, page, perPage) {
+        const parts = String(scope || "").split("|");
+        return `/api/listings/page?zip=${encodeURIComponent(parts[0] || "")}`
+            + `&radius=${encodeURIComponent(parts[1] || "")}`
+            + `&page=${encodeURIComponent(page)}&per_page=${encodeURIComponent(perPage)}`;
+    }
+
+    const PLAIN_VIEW_LISTS = [
+        "makesFilter", "models", "trims", "fuels", "cyls", "trans", "drives",
+        "inductions", "bodies", "extColors", "intColors", "pkgs",
+    ];
+
+    /**
+     * True when the grid the shopper is about to get is the plain area: a valid ZIP, no facet,
+     * no search text, no dealer subset, the default sort, not a dealership page. Only then is
+     * the first page of the area (in the server's order) exactly the first page the client draws
+     * once the whole area has loaded, so it may stand in for it meanwhile.
+     * `v`: { validZip, dealerScope, query, sortMode, dealerSubset, facets } where `facets` is
+     * main.js collectFacetFilterState().
+     */
+    function plainAreaView(v) {
+        if (!v || !v.validZip || v.dealerScope || v.dealerSubset) return false;
+        if (String(v.query || "").trim()) return false;
+        if (v.sortMode && v.sortMode !== "relevance") return false;
+        const f = v.facets;
+        if (!f) return false;
+        for (const k of PLAIN_VIEW_LISTS) {
+            if (!Array.isArray(f[k]) || f[k].length) return false;
+        }
+        // null = no limit chosen; anything else (a number, NaN, a stray string) is a filter.
+        if (f.maxPrice != null || f.maxMileage != null) return false;
+        if (f.inventoryCondition || f.cpoOnly) return false;
+        return true;
+    }
+
     function listingsCarsError(code) {
         const err = new Error(code || "cars fetch failed");
         err.code = code || "fetch_failed";
@@ -83,6 +122,8 @@
     DSL.listingsCarsScopeKey = listingsCarsScopeKey;
     DSL.listingsRadiusFilterKey = listingsRadiusFilterKey;
     DSL.listingsCarsUrl = listingsCarsUrl;
+    DSL.listingsPageUrl = listingsPageUrl;
+    DSL.plainAreaView = plainAreaView;
     DSL.listingsCarsError = listingsCarsError;
     DSL.zipDigits = zipDigits;
     DSL.carHrefWithZip = carHrefWithZip;

@@ -1467,6 +1467,12 @@ document.addEventListener("DOMContentLoaded", () => {
             return renderCardHtml(row, savedSet, compareIds);
         }).join("");
         updatePaginationUI(total, _listingsPage, perPage);
+        wireResultsGridAfterPaint();
+        if (opts && opts.scroll) scrollListingsResultsIntoView();
+    }
+
+    /** Everything a freshly drawn page of cards needs: chips/URL sync, hearts, compare, prefetch. */
+    function wireResultsGridAfterPaint() {
         scheduleListingsUiSync();
         wireResultSaveButtons();
         if (typeof window.__DS_compareSyncTray === "function") {
@@ -1478,7 +1484,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (typeof window.__DS_prefetchVisibleCarLinks === "function") {
             window.__DS_prefetchVisibleCarLinks(resultsGrid, 8);
         }
-        if (opts && opts.scroll) scrollListingsResultsIntoView();
     }
 
     function carDistanceMiles(car) {
@@ -2107,6 +2112,72 @@ document.addEventListener("DOMContentLoaded", () => {
         if (emptyState) emptyState.style.display = "none";
         if (zeroHintEl) zeroHintEl.hidden = true;
         if (listingsPagination) listingsPagination.hidden = true;
+        loadProvisionalFirstPage();
+    }
+
+    // ── First cars before the whole area ────────────────────────────────
+    // Every client-side filter needs the whole area (GET /api/listings/cars: every car within
+    // the radius, 1-3.5 MB gzipped, and on a cold server seconds of build time), but the
+    // shopper's eyes need 24 cards. While the area loads, GET /api/listings/page answers just
+    // the first page of the SAME area in the SAME order (one indexed query, ~25 KB) and this
+    // draws it in place of the skeletons. Only for the plain view (no filter, search or dealer
+    // subset, default sort), where it is exactly the first page the client draws once the area
+    // has landed; renderCarGrid then replaces it, with no layout change. Anything unexpected
+    // (an error, an empty or stale answer, a view that moved on) leaves the skeletons alone.
+    let _provisionalSeq = 0;
+    let _provisionalKey = "";  // "scope|page|perPage" asked for and not yet answered or painted
+
+    function plainAreaViewNow() {
+        const smartIn = document.getElementById("smart-search-input");
+        return DSL.plainAreaView({
+            validZip: listingsHasValidZip(),
+            dealerScope: LISTINGS_DEALER_SCOPE,
+            query: smartIn ? smartIn.value : "",
+            sortMode: getListingsSortMode(),
+            dealerSubset: !!buildDealerFilterIdSet(),
+            facets: collectFacetFilterState(),
+        });
+    }
+
+    function loadProvisionalFirstPage() {
+        const scope = listingsCarsScopeKey();
+        const perPage = getListingsPerPage();
+        const page = _bootKeepPage ? Math.max(1, _listingsPage) : 1;
+        const key = `${scope}|${page}|${perPage}`;
+        const wanted = !!resultsGrid && !!scope && scope !== "dealer"
+            && typeof fetch === "function" && plainAreaViewNow();
+        // The same ask already in flight (several render paths call this for one search) is
+        // kept; anything else supersedes it, and its answer is dropped when it arrives.
+        if (wanted && key === _provisionalKey) return;
+        const seq = ++_provisionalSeq;
+        _provisionalKey = wanted ? key : "";
+        if (!wanted) return;
+        const settle = () => { if (seq === _provisionalSeq) _provisionalKey = ""; };
+        fetch(DSL.listingsPageUrl(scope, page, perPage), { credentials: "same-origin" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                settle();
+                if (!data || data.ok !== true || !Array.isArray(data.cars) || !data.cars.length) return;
+                if (seq !== _provisionalSeq || listingsCarsReady()) return;
+                if (listingsCarsScopeKey() !== scope || !plainAreaViewNow()) return;
+                paintProvisionalFirstPage(data, page, perPage);
+            })
+            .catch(settle);
+    }
+
+    function paintProvisionalFirstPage(data, page, perPage) {
+        const savedSet = window.SAVED_CAR_IDS instanceof Set ? window.SAVED_CAR_IDS : new Set();
+        const compareIds = typeof window.__DS_compareReadIds === "function"
+            ? window.__DS_compareReadIds()
+            : [];
+        resultsGrid.innerHTML = data.cars.map((c) => renderCardHtml(c, savedSet, compareIds)).join("");
+        const total = Number(data.count) > 0 ? Number(data.count) : data.cars.length;
+        const labels = DSL.paginationLabels(total, page, perPage);
+        if (resultsCount) resultsCount.textContent = labels.count;
+        if (listingsRange) listingsRange.textContent = labels.range;
+        // The pager needs the whole area (page numbers move through it): it appears with it.
+        if (listingsPagination) listingsPagination.hidden = true;
+        wireResultsGridAfterPaint();
     }
 
     function listingsCarsUrl(scope) {

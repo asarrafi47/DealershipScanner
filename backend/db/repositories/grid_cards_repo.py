@@ -1079,6 +1079,187 @@ def cards_near(
     return res
 
 
+class PageResult:
+    """One page of an area's cards, in the order the whole-area body serves them.
+
+    ``entries`` are ``(sort_key, card_json)`` with the distance already folded into the
+    card, exactly as :class:`ScopeResult` carries them; ``total`` counts every card the
+    area body would hold (the same cars, so ``1-24 of total`` agrees with the client's
+    own count once the body lands)."""
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[tuple, str]] = []
+        self.total = 0
+        self.missing_coords = 0
+        self.partial = False
+
+    def cards_json(self) -> list[str]:
+        return [e[1] for e in self.entries]
+
+
+# A page is "the first N of a sorted list", so its cost grows with offset + limit: past
+# this window the whole-area body is the better tool and the caller gets None.
+PAGE_WINDOW_MAX = 1200
+
+_INCOMPLETE_SQL = (
+    " AND NOT EXISTS (SELECT 1 FROM incomplete_listings il WHERE il.car_id = c.id "
+    "AND COALESCE(il.pending, 0) = 0)"
+)
+_PAGE_ORDER = "ORDER BY g.sort_bucket, COALESCE(g.sort_price, 1e18), c.id"
+
+
+def _dealers_in_radius(conn: Any, lat: float, lon: float, radius_mi: float, dist) -> dict[int, float]:
+    """Registry id -> miles for every located dealership within *radius_mi*.
+
+    The same bounding box + exact haversine as :func:`cards_near`; a few thousand rows
+    at most, so it is one cheap statement, not a per-fleet scan."""
+    lat0, lat1, lon0, lon1 = _bbox(lat, lon, radius_mi)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT d.id AS id, d.latitude AS latitude, d.longitude AS longitude FROM dealerships d "
+        "WHERE d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?",
+        (lat0, lat1, lon0, lon1),
+    )
+    out: dict[int, float] = {}
+    for r in cur.fetchall():
+        d = dist(float(r["latitude"]), float(r["longitude"]))
+        if d <= radius_mi:
+            out[int(r["id"])] = d
+    return out
+
+
+def cards_page_near(
+    lat: float,
+    lon: float,
+    radius_mi: float,
+    *,
+    offset: int = 0,
+    limit: int = 24,
+    exclude_dealer_ids: Iterable[str] | None = None,
+    allow_background: bool = True,
+) -> PageResult | None:
+    """``limit`` cards starting at ``offset`` of the area :func:`cards_near` serves, WITHOUT
+    building the area: the first page of a metro of tens of thousands of cars is one
+    indexed, ordered, LIMITed statement (tens of milliseconds) instead of a full scope
+    build (1 to 14 s in production), so a shopper's first cards never wait on it.
+
+    Same cars, same order, same distances as the area body: the dealers in range come from
+    the same bounding box + haversine, the active/hidden/incomplete rules are the same
+    predicates (the incomplete check as SQL, not a Python set), the order is the store's
+    ``(sort_bucket, sort_price, id)`` and the page's cards go through the same
+    :func:`_resolve` freshness rules. A car with no stored card yet is not in a page (the
+    body builds those inline); the next builder run closes that gap.
+
+    Returns None when the page cannot be answered exactly: the card store is not usable,
+    the incomplete index is on its per-row fallback (or is a SQLite sidecar that a subquery
+    cannot reach), or ``offset + limit`` is past
+    :data:`PAGE_WINDOW_MAX`. The caller then falls back to the whole-area body.
+    """
+    from backend.db.geo import haversine
+
+    offset = max(0, int(offset))
+    limit = max(1, int(limit))
+    want = offset + limit
+    if want > PAGE_WINDOW_MAX:
+        return None
+    if not ensure_grid_cards_table() or not _table_ready:
+        return None
+    ctx = _Ctx()
+    if bool(getattr(ctx.snapshot, "per_row_fallback", False)):
+        return None
+    if not ctx.include_incomplete and not is_inventory_postgres():
+        # The incomplete index is a sidecar SQLite file off Postgres, so it cannot be a
+        # subquery of the inventory statement (a dev/offline setup only; production is
+        # Postgres). The body filters by the id set instead.
+        return None
+
+    hid_sql, hid_params = _hidden_clause(exclude_dealer_ids)
+    inc_sql = "" if ctx.include_incomplete else _INCOMPLETE_SQL
+    cols = _CANDIDATE_COLS.format(ver=_ver_expr())
+    dist_memo: dict[tuple[float, float], float] = {}
+
+    def _dist(la: float, lo: float) -> float:
+        k = (la, lo)
+        d = dist_memo.get(k)
+        if d is None:
+            d = haversine(lat, lon, la, lo)
+            dist_memo[k] = d
+        return d
+
+    fb = [
+        (url, coords)
+        for url, _did, _n, coords in _fallback_dealer_urls()
+        if coords is not None and _dist(coords[0], coords[1]) <= radius_mi
+    ]
+    url_dist = {url: _dist(coords[0], coords[1]) for url, coords in fb}
+
+    res = PageResult()
+    # Phase 1 reads only the sort key of every car in the area (three numbers a row, so the
+    # sort and the window count stay in memory) and keeps the first ``want`` of each group;
+    # phase 2 reads the wide card columns of just the page's cars, by primary key.
+    # (sort key, group index) for every kept car, by car id
+    kept: dict[int, tuple[tuple, int]] = {}
+    with db_conn(row_factory=sqlite3.Row) as conn:
+        reg = _dealers_in_radius(conn, lat, lon, radius_mi, _dist)
+        groups: list[tuple[str, tuple, Any]] = []
+        if reg:
+            ids = sorted(reg)
+            marks = ",".join("?" for _ in ids)
+            groups.append((
+                "FROM cars c JOIN listings_grid_cards g ON g.car_id = c.id "
+                f"WHERE {_ACTIVE} AND c.dealership_registry_id IN ({marks})",
+                tuple(ids),
+                lambda r: reg.get(int(r["reg_id"])),
+            ))
+        if url_dist:
+            urls = sorted(url_dist)
+            marks = ",".join("?" for _ in urls)
+            groups.append((
+                "FROM cars c LEFT JOIN dealerships d ON d.id = c.dealership_registry_id "
+                "JOIN listings_grid_cards g ON g.car_id = c.id "
+                f"WHERE {_ACTIVE} AND {_no_registry_coords_clause()} AND c.dealer_url IN ({marks})",
+                tuple(urls),
+                lambda r: url_dist.get(str(r["dealer_url"] or "")),
+            ))
+        tail = f"{hid_sql}{inc_sql}"
+        for gi, (body, params, _dist_of) in enumerate(groups):
+            # The group's size rides along as a window count (one pass, no second COUNT);
+            # LIMIT starts at row 1, so no rows at all means an empty group.
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT c.id AS id, g.sort_bucket AS sb, COALESCE(g.sort_price, 1e18) AS sp, "
+                f"COUNT(*) OVER () AS n_total {body}{tail} {_PAGE_ORDER} LIMIT ?",
+                (*params, *hid_params, want),
+            )
+            first = True
+            for r in cur.fetchall():
+                if first:
+                    res.total += int(r["n_total"] or 0)
+                    first = False
+                kept[int(r["id"])] = ((int(r["sb"] or 0), float(r["sp"]), int(r["id"])), gi)
+        order = sorted(kept, key=lambda cid: kept[cid][0])[offset:want]
+        found: list[tuple[dict[str, Any], float | None]] = []
+        if order:
+            marks = ",".join("?" for _ in order)
+            cur = conn.cursor()
+            cur.execute(
+                f"SELECT {cols}, c.dealership_registry_id AS reg_id, c.dealer_url AS dealer_url "
+                f"FROM cars c JOIN listings_grid_cards g ON g.car_id = c.id WHERE c.id IN ({marks})",
+                tuple(order),
+            )
+            rows = {int(r["id"]): r for r in cur.fetchall()}
+            for cid in order:  # a car that moved or lost its card since phase 1 is just skipped
+                r = rows.get(cid)
+                if r is not None:
+                    found.append((dict(r), groups[kept[cid][1]][2](r)))
+
+    served = _resolve(found, ctx, allow_background=allow_background)
+    res.entries = served.entries
+    res.partial = served.partial
+    res.missing_coords = missing_coords_count()
+    return res
+
+
 def cards_for_dealer(dealer_id: str, *, allow_background: bool = True) -> ScopeResult:
     """Grid cards for one dealer's active cars (the dealership research page)."""
     key = (dealer_id or "").strip()

@@ -338,6 +338,7 @@ def clear_cars_scope_cache() -> None:
         _cars_scope_cache.clear()
         _cars_scope_bytes = 0
     _cars_scope_rebuild_failed_at.clear()
+    clear_page_cache()
 
 
 def _cars_scope_entry_valid(entry: _CarsScopeEntry | None, token: Any) -> bool:
@@ -588,6 +589,167 @@ def _cars_json_response(entry: _CarsScopeEntry, *, private: bool):
     return resp
 
 
+def _listings_area_from_request() -> tuple[str, Any, bool]:
+    """``(zip, radius_raw, from_session)`` of an area-scoped listings request.
+
+    The request's ZIP (+ radius) first; failing that, the area the client stored with
+    ``POST /api/session/listings-geo`` (the iOS app does, right before fetching), which makes
+    the answer depend on the cookie (``from_session``). ``zip`` is "" when there is no area."""
+    zip_code = _normalize_zip(request.args.get("zip") or request.args.get("zip_code") or "")
+    radius_raw = request.args.get("radius") or request.args.get("radius_miles")
+    from_session = False
+    if not zip_code:
+        from backend.listings.geo_session import listings_geo_kwargs_from_session
+
+        remembered = listings_geo_kwargs_from_session(session)
+        zip_code = _normalize_zip(str(remembered.get("zip_code") or ""))
+        if zip_code:
+            from_session = True
+            if radius_raw is None or str(radius_raw).strip() == "":
+                radius_raw = remembered.get("radius_miles")
+    return zip_code, radius_raw, from_session
+
+
+# One page of an area, straight from the card store (``cards_page_near``): the answer a
+# shopper's FIRST cards come from while the whole-area body (above) is still being built or
+# downloaded. Bounded by entry count; each body is ~25-50 KB (12-48 cards).
+_PAGE_CACHE_MAX = 192
+_page_cache: "OrderedDict[tuple, tuple[Any, str, bytes, bool]]" = OrderedDict()
+_page_cache_lock = threading.Lock()
+_PAGE_PER_PAGE_CHOICES = (12, 24, 48)
+
+
+def clear_page_cache() -> None:
+    with _page_cache_lock:
+        _page_cache.clear()
+
+
+def _page_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        v = int(str(request.args.get(name) or "").strip())
+    except ValueError:
+        return default
+    return max(lo, min(hi, v))
+
+
+def api_listings_page():
+    """One page of the cars within ``radius`` miles of ``zip``, in the area body's order.
+
+    ``GET /api/listings/page?zip=&radius=&page=&per_page=`` answers the same area as
+    ``GET /api/listings/cars`` (same cars, order and distances, same ZIP/radius/session
+    resolution and snapping, hidden dealers excluded) but only ``per_page`` (12, 24 or 48;
+    default 24) of them, plus ``count`` (the whole area's size), ``page`` and
+    ``total_pages``. It never builds the area: one ordered, LIMITed query against the card
+    store, so it answers in tens of milliseconds for a metro whose full body takes seconds.
+
+    The listings page paints its first cards from this while the area body (which every
+    client-side filter needs) downloads. 400 ``zip_required`` / ``zip_not_found`` as
+    ``/api/listings/cars``; 503 ``page_unavailable`` when the store cannot answer exactly
+    (the caller waits for the area body instead); 429 past the per-IP miss budget.
+    """
+    import hashlib
+    import json as _json
+    import math
+
+    zip_code, radius_raw, from_session = _listings_area_from_request()
+    if not zip_code:
+        return _area_required_response("cars")
+    radius = snap_listings_radius(radius_raw)
+    from backend.db.geo import zip_to_coords
+
+    origin = zip_to_coords(zip_code)
+    if origin is None:
+        return jsonify({"ok": False, "error": "zip_not_found"}), 400
+
+    hidden: tuple = ()
+    try:
+        hidden = tuple(sorted(hidden_dealer_ids_for_user(session.get("user_id")) or ()))
+    except Exception:
+        hidden = ()
+    page = _page_int("page", 1, 1, 10_000)
+    pp = _page_int("per_page", 24, 1, 1_000)
+    if pp not in _PAGE_PER_PAGE_CHOICES:
+        pp = 24
+
+    from backend.db.repositories.grid_cards_repo import cards_page_near, grid_scope_token
+
+    private = bool(hidden) or from_session
+    token = grid_scope_token()
+    key = (zip_code, radius, hidden, page, pp)
+    with _page_cache_lock:
+        hit = _page_cache.get(key)
+        if hit is not None and hit[0] == token:
+            _page_cache.move_to_end(key)
+        else:
+            hit = None
+    if hit is None:
+        if not allow_request(
+            f"listings-page:{_client_ip()}",
+            max_events=Config.RATE_LIMIT_LISTINGS_PAGE_PER_MIN,
+            window_seconds=60.0,
+        ):
+            resp = jsonify({"ok": False, "error": "rate_limited"})
+            resp.status_code = 429
+            resp.headers["Retry-After"] = "30"
+            return resp
+        res = cards_page_near(
+            float(origin[0]), float(origin[1]), radius,
+            offset=(page - 1) * pp, limit=pp, exclude_dealer_ids=hidden,
+        )
+        if res is None:
+            resp = jsonify({"ok": False, "error": "page_unavailable", "api_version": LISTINGS_API_VERSION, "cars": []})
+            resp.status_code = 503
+            return resp
+        head = _json.dumps(
+            {
+                "ok": True,
+                "api_version": LISTINGS_API_VERSION,
+                "zip": zip_code,
+                "radius": radius,
+                "count": res.total,
+                "page": page,
+                "per_page": pp,
+                "total_pages": max(1, math.ceil(res.total / pp)) if res.total else 1,
+                "missing_coords": res.missing_coords,
+                "partial": bool(res.partial),
+            },
+            separators=(",", ":"),
+        )
+        body = (head[:-1] + ',"cars":[' + ",".join(res.cards_json()) + "]}").encode("utf-8")
+        digest = hashlib.blake2b(body, digest_size=10).hexdigest()
+        etag = f'W/"lp-{zip_code}-{int(radius)}-{page}-{pp}-{digest}"'
+        # Volatile: cards still waiting on the refresher, or an empty answer (an empty or
+        # not yet built card store says nothing about the area's real inventory, which is
+        # the body's call). Neither is kept in memory or shared-cached.
+        volatile = bool(res.partial) or not res.total
+        hit = (token, etag, body, volatile)
+        if not volatile:
+            with _page_cache_lock:
+                _page_cache[key] = hit
+                _page_cache.move_to_end(key)
+                while len(_page_cache) > _PAGE_CACHE_MAX:
+                    _page_cache.popitem(last=False)
+    _, etag, body, volatile = hit
+    inm = (request.headers.get("If-None-Match") or "").strip()
+    if inm and inm == etag:
+        resp = make_response("", 304)
+    else:
+        resp = make_response(body)
+        resp.headers["Content-Type"] = "application/json"
+    resp.headers["ETag"] = etag
+    if private:
+        resp.headers["Cache-Control"] = "private, no-cache"
+        resp.headers["Vary"] = "Accept-Encoding, Cookie"
+    else:
+        resp.headers["Cache-Control"] = (
+            "public, no-cache" if volatile else "public, max-age=0, s-maxage=30, stale-while-revalidate=30"
+        )
+        resp.headers["Vary"] = "Accept-Encoding"
+    if volatile:
+        resp.headers["X-Listings-Partial"] = "1"
+    return resp
+
+
 def api_listings_cars():
     """Grid cards for the cars within ``radius`` miles of ``zip`` (listings page).
 
@@ -609,20 +771,7 @@ def api_listings_cars():
       bounded by entries and bytes; the ETag is a digest of that body, so it moves
       exactly when the served data does (and a 304 is always honest).
     """
-    zip_code = _normalize_zip(request.args.get("zip") or request.args.get("zip_code") or "")
-    radius_raw = request.args.get("radius") or request.args.get("radius_miles")
-    from_session = False
-    if not zip_code:
-        # Contract v2: a client that stored its area with POST /api/session/listings-geo
-        # (the iOS app does, right before GET /api/listings/cars) is answered for it.
-        from backend.listings.geo_session import listings_geo_kwargs_from_session
-
-        remembered = listings_geo_kwargs_from_session(session)
-        zip_code = _normalize_zip(str(remembered.get("zip_code") or ""))
-        if zip_code:
-            from_session = True
-            if radius_raw is None or str(radius_raw).strip() == "":
-                radius_raw = remembered.get("radius_miles")
+    zip_code, radius_raw, from_session = _listings_area_from_request()
     if not zip_code:
         return _area_required_response("cars")
     radius = snap_listings_radius(radius_raw)
@@ -1188,6 +1337,7 @@ def register(app) -> None:
     app.add_url_rule("/api/listings/facets", view_func=api_listings_facets)
     app.add_url_rule("/api/listings/geo-coords", view_func=api_listings_geo_coords)
     app.add_url_rule("/api/listings/cars", view_func=api_listings_cars)
+    app.add_url_rule("/api/listings/page", view_func=api_listings_page)
     app.add_url_rule("/api/listings/market-stats", view_func=api_listings_market_stats)
     app.add_url_rule("/api/zip-coords", view_func=api_zip_coords)
     app.add_url_rule("/api/coords-to-zip", view_func=api_coords_to_zip)

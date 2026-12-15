@@ -281,21 +281,50 @@ def _server_page_of_cards(
 ):
     """The requested page of cards for the document itself, or None (client renders).
 
-    Only from an area body that is already cached (see
-    ``listings_api.cached_scope_for_page``): the document never waits for an area build,
-    so its TTFB stays independent of how many cars the area or the fleet holds."""
-    from backend.listings.ssr_grid import active_chips, build_page, effective_filters
+    From an area body that is already cached (see ``listings_api.cached_scope_for_page``) or,
+    for an unfiltered first page, straight from the card store. Either way the document
+    never waits for an area build, so its TTFB stays independent of how many cars the area
+    or the fleet holds."""
+    from backend.listings.ssr_grid import (
+        active_chips,
+        build_page,
+        build_page_from_store,
+        effective_filters,
+        is_unfiltered,
+    )
 
     try:
         eff = effective_filters(active, options, request.args)
         if eff is None:
             return None
-        from backend.routes.listings_api import cached_scope_for_page
+        from backend.routes.listings_api import cached_scope_for_page, snap_listings_radius
 
         entry = cached_scope_for_page(zip_code, radius, hidden)
-        if entry is None or entry.ssr_index is None:
-            return None
-        page = build_page(entry.ssr_index, eff, request.args, request.path, zip_code)
+        if entry is not None and entry.ssr_index is not None:
+            page = build_page(entry.ssr_index, eff, request.args, request.path, zip_code)
+        else:
+            # No area body to read (cold area, or one the data token left behind): an
+            # unfiltered first page does not need one. It comes straight from the card
+            # store in tens of milliseconds, so the document's cars never wait for the
+            # 1-14 s area build that cached_scope_for_page has just started in the
+            # background. A filtered deep link still renders client-side as before.
+            if not is_unfiltered(eff):
+                return None
+            from backend.db.geo import zip_to_coords
+
+            origin = zip_to_coords(zip_code)
+            if origin is None:
+                return None
+            page = build_page_from_store(
+                (float(origin[0]), float(origin[1])),
+                snap_listings_radius(radius),
+                hidden,
+                request.args,
+                request.path,
+                zip_code,
+            )
+            if page is None:
+                return None
         page["chips"] = active_chips(
             active, options, str(geo_default.get("zip") or ""), geo_default.get("radius")
         )
