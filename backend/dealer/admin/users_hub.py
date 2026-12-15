@@ -17,6 +17,7 @@ from backend.db.users_db import (
     delete_user_by_id,
     get_user_admin_record,
     list_users_for_admin,
+    owner_admin_protection_error,
     set_user_is_active,
 )
 from backend.utils.csrf import validate_csrf_form
@@ -88,9 +89,12 @@ def admin_users_hub():
         if target_id <= 0:
             flash("Invalid user.", "error")
         elif action == "suspend":
+            owner_err = owner_admin_protection_error(target_id, self_id)
             if target_id == self_id:
                 flash("You cannot suspend your own account.", "error")
-            elif set_user_is_active(target_id, active=False):
+            elif owner_err:
+                flash(owner_err, "error")
+            elif set_user_is_active(target_id, active=False, actor_user_id=self_id):
                 _revoke_sessions(target_id, "suspend")
                 flash(
                     f"Suspended user #{target_id}. Their cars are off the public site; "
@@ -210,6 +214,7 @@ def admin_users_edit(user_id: int):
                     user_id,
                     new_pw,
                     min_password_len=_MIN_PASSWORD_LEN,
+                    actor_user_id=self_id,
                 )
                 if err:
                     flash(err, "error")

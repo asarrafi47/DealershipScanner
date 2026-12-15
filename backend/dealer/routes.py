@@ -39,7 +39,7 @@ from backend.db.users_db import (
     user_exists_by_email,
     user_exists_by_username,
 )
-from backend.utils.client_ip import client_ip as _client_ip
+from backend.utils.client_ip import canonical_ip, client_ip as _client_ip
 from backend.utils.dealer_vin_prefill import build_vehicle_prefill_from_vin
 from backend.utils.ip_rate_limit import allow_request, refund_event
 from backend.utils.registration_validation import (
@@ -232,7 +232,7 @@ def dealer_register():
     if request.method == "POST":
         ip = _client_ip(request)
         if not allow_request(
-            f"dealer_app_register:{ip}", max_events=_DEALER_AUTH_RPM, window_seconds=60.0
+            f"dealer_app_register:{canonical_ip(ip)}", max_events=_DEALER_AUTH_RPM, window_seconds=60.0
         ):
             return _register_page(error="Too many registration attempts. Try again later.", status=429)
         # Card S19 (3): checked before any form field, so a closed or paused door and a bot
@@ -359,7 +359,7 @@ def inventory_add_vin():
     if not uid:
         abort(403)
     ip = _client_ip(request)
-    if not allow_request(f"dealer_vin:{ip}", max_events=_DEALER_VIN_RPM, window_seconds=60.0):
+    if not allow_request(f"dealer_vin:{canonical_ip(ip)}", max_events=_DEALER_VIN_RPM, window_seconds=60.0):
         flash("Too many VIN lookups. Try again in a minute.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
     vin_raw = (request.form.get("vin") or "").strip().upper()

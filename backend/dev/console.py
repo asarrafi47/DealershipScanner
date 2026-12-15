@@ -171,17 +171,18 @@ def dev_login():
         return redirect(url_for("dev_console.dev_home"))
     error = None
     if request.method == "POST":
-        from backend.utils.client_ip import client_ip
+        from backend.utils.client_ip import rate_limit_ip
         from backend.utils.ip_rate_limit import allow_request
 
         too_many = render_template("dev_login.html", error="Too many attempts. Try again in a minute.")
         if not allow_request(
-            f"dev_console_login:{client_ip(request)}", max_events=_CONSOLE_LOGIN_PER_MIN, window_seconds=60.0
+            f"dev_console_login:{rate_limit_ip(request)}", max_events=_CONSOLE_LOGIN_PER_MIN, window_seconds=60.0
         ):
             return too_many, 429
         provided = (request.form.get("secret") or "").strip()
         expected = (os.environ.get("DEV_CONSOLE_SECRET") or "").strip()
-        if provided and expected and secrets.compare_digest(provided, expected):
+        # Bytes, not str: compare_digest raises TypeError for a str with non-ASCII characters.
+        if provided and expected and secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
             from backend.auth.session import _now
 
             session["dev_console_ok"] = True

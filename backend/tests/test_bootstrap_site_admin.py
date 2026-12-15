@@ -77,6 +77,7 @@ def test_bootstrap_does_not_overwrite_existing_password(users_db) -> None:
         _asarrafi_id(),
         "user-chosen-password",
         min_password_len=8,
+        actor_user_id=_asarrafi_id(),  # the owner admin sets its own password
     )
     assert err is None
     out = _run_bootstrap(users_db, admin_password="vault-default-password")
@@ -90,6 +91,7 @@ def test_bootstrap_force_sync_overwrites_password(users_db) -> None:
         _asarrafi_id(),
         "user-chosen-password",
         min_password_len=8,
+        actor_user_id=_asarrafi_id(),  # the owner admin sets its own password
     )
     assert err is None
     out = _run_bootstrap(

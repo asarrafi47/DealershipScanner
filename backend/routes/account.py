@@ -94,6 +94,23 @@ def _saved_searches_for_profile(uid: int) -> list[dict]:
 
 _EMAIL_CHANGE_FRESH_SIGN_IN_S = 600.0  # accounts with no usable password: Google/Apple sign-in this recent
 
+# One budget per account for every form that checks the current password (email change and
+# password change), so alternating between the forms does not multiply the guesses.
+_CURRENT_PASSWORD_CHECKS_MAX = 10
+_CURRENT_PASSWORD_CHECKS_WINDOW_S = 900.0
+_CURRENT_PASSWORD_CHECKS_LOCKED_MSG = "Too many attempts. Try again in 15 minutes."
+
+
+def _current_password_check_allowed(uid: int) -> bool:
+    """Take one slot of the account's current-password budget; False once it is used up."""
+    from backend.utils.ip_rate_limit import allow_request
+
+    return allow_request(
+        f"account_pw_check:{int(uid)}",
+        max_events=_CURRENT_PASSWORD_CHECKS_MAX,
+        window_seconds=_CURRENT_PASSWORD_CHECKS_WINDOW_S,
+    )
+
 
 def _email_change_reauth_error(uid: int) -> str | None:
     """Why this email change may not go ahead, or None. Email change confirmation: a change needs
@@ -101,12 +118,11 @@ def _email_change_reauth_error(uid: int) -> str | None:
     or Apple sign-in in the last 10 minutes."""
     from backend.auth.session import AUTH_AT, AUTH_METHOD, AUTH_ORIGIN_AT, _as_time, _now
     from backend.db.users_db.auth import user_has_oauth_identity, verify_user_password
-    from backend.utils.ip_rate_limit import allow_request
 
     pw = request.form.get("current_password") or ""
     if pw.strip():
-        if not allow_request(f"email_change_pw:{int(uid)}", max_events=10, window_seconds=900.0):
-            return "Too many attempts. Try again in 15 minutes."
+        if not _current_password_check_allowed(uid):
+            return _CURRENT_PASSWORD_CHECKS_LOCKED_MSG
         if verify_user_password(uid, pw):
             return None
         return "Current password is incorrect."
@@ -129,8 +145,10 @@ def _email_change_reauth_error(uid: int) -> str | None:
 def _notify_old_email(old_email: str) -> None:
     """Tell the previous address that the account email changed. Never fails the request."""
     try:
+        from backend.utils.registration_validation import email_format_error
+
         em = (old_email or "").strip()
-        if not em or "@" not in em or is_placeholder_email(em):
+        if not em or "@" not in em or is_placeholder_email(em) or email_format_error(em):
             return
         from backend.utils.mfa_delivery import send_transactional_email
 
@@ -196,11 +214,17 @@ def account_profile_page():
                 u.get("email") or "user@local",
                 new_pw,
                 min_password_len=Config.MIN_PASSWORD_LENGTH,
+                strict_email=False,
             )
             if fmt_err:
                 return render_template(
                     "account_profile.html",
                     **_account_profile_context(uid, password_error=fmt_err),
+                )
+            if current_pw and not _current_password_check_allowed(uid):
+                return render_template(
+                    "account_profile.html",
+                    **_account_profile_context(uid, password_error=_CURRENT_PASSWORD_CHECKS_LOCKED_MSG),
                 )
             err = change_user_password(uid, current_pw, new_pw)
             if err:
@@ -212,7 +236,13 @@ def account_profile_page():
             from backend.auth.phone.session_epoch import REASON_PASSWORD_CHANGE
             from backend.auth.session import sign_out_everywhere
 
-            sign_out_everywhere(uid, reason=REASON_PASSWORD_CHANGE)
+            if not sign_out_everywhere(uid, reason=REASON_PASSWORD_CHANGE):
+                # The password is changed, but the other browsers could not be signed out: say so.
+                _logger.error("event=password_change_revoke_failed user_id=%s", uid)
+                return render_template(
+                    "account_profile.html",
+                    **_account_profile_context(uid, password_success=True, signout_error=True),
+                )
             return render_template(
                 "account_profile.html",
                 **_account_profile_context(uid, password_success=True),
