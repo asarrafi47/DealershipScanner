@@ -157,9 +157,12 @@ def _audit_car(car: dict) -> dict:
         issues.append("implausible_ladder")
 
     if mk == "bmw" and mod in {"x1", "x2", "x3", "x4", "x5", "x6", "x7"}:
-        has_motor = any(_BMW_MOTOR_TRIM_RE.match(n.replace(" ", "")) for n in names)
+        # A ladder made only of package lines (M Sport, Luxury Line ...) is flagged for
+        # every BMW X1-X7 listing, whatever the listing's own trim looks like: the
+        # enclosing condition already is the model test, and the old ``or mod in {...}``
+        # operand repeated it, so ``_listing_looks_like_motor_trim`` never affected this.
         all_packages = names_lower and names_lower <= _BMW_PACKAGE_LINES
-        if all_packages and (_listing_looks_like_motor_trim(make, model, trim) or mod in {"x1", "x2", "x3", "x4", "x5", "x6", "x7"}):
+        if all_packages:
             issues.append("bmw_package_lines_not_motor_trims")
 
     if mk == "jeep" and mod == "wagoneer":

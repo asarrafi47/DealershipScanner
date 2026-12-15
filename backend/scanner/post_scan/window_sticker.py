@@ -2156,6 +2156,7 @@ def pick_best_listing_sticker_url(urls: list[str], *, vin: str | None = None) ->
 
 _STICKER_MAX_BYTES = 15 * 1024 * 1024
 _STICKER_MAX_REDIRECTS = 3
+_STICKER_DEADLINE_S = 90.0
 _STICKER_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
@@ -2164,51 +2165,25 @@ _STICKER_UA = (
 
 def _guarded_sticker_get(url: str, *, timeout: float, accept: str):
     """
-    GET a dealer-supplied sticker URL without trusting it: every hop (the first
-    and each redirect, followed by hand) must be http(s) with a globally routable
-    host (``destination_host_blocked_after_dns``), and the body is read through a
-    byte cap. Returns the response with its content filled; raises ``ValueError``
-    for a blocked hop or an oversized body.
+    GET a dealer-supplied sticker URL without trusting it: every hop (the first and
+    each redirect) must be http(s) with a globally routable host, the connection goes
+    to the address that was vetted (the name is resolved once, so a second DNS answer
+    cannot redirect it), and the body is read through a byte cap and a total deadline
+    (``guarded_fetch.guarded_get``). Returns the response with its content filled;
+    raises ``ValueError`` for a blocked hop, an oversized body or a missed deadline.
     """
-    import requests
-    from urllib.parse import urljoin
+    from backend.utils.guarded_fetch import guarded_get
 
-    from backend.utils.outbound_url import destination_host_blocked_after_dns
-
-    cur = url
-    for _ in range(_STICKER_MAX_REDIRECTS + 1):
-        parts = urlsplit(cur)
-        if parts.scheme not in ("http", "https") or parts.username or parts.password:
-            raise ValueError("sticker fetch blocked: scheme or credentials")
-        if not parts.hostname or destination_host_blocked_after_dns(parts.hostname):
-            raise ValueError("sticker fetch blocked: destination host")
-        r = requests.get(
-            cur,
-            timeout=timeout,
-            headers={"User-Agent": _STICKER_UA, "Accept": accept},
-            allow_redirects=False,
-            stream=True,
-        )
-        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
-            nxt = urljoin(cur, r.headers["location"])
-            r.close()
-            cur = nxt
-            continue
-        r.raise_for_status()
-        declared = r.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > _STICKER_MAX_BYTES:
-            r.close()
-            raise ValueError("sticker fetch blocked: body too large")
-        buf = bytearray()
-        for chunk in r.iter_content(chunk_size=65536):
-            buf.extend(chunk)
-            if len(buf) > _STICKER_MAX_BYTES:
-                r.close()
-                raise ValueError("sticker fetch blocked: body too large")
-        r._content = bytes(buf)
-        r._content_consumed = True
-        return r
-    raise ValueError("sticker fetch blocked: too many redirects")
+    r = guarded_get(
+        url,
+        headers={"User-Agent": _STICKER_UA, "Accept": accept},
+        timeout=timeout,
+        max_bytes=_STICKER_MAX_BYTES,
+        max_redirects=_STICKER_MAX_REDIRECTS,
+        deadline_s=_STICKER_DEADLINE_S,
+    )
+    r.raise_for_status()
+    return r
 
 
 def fetch_listing_sticker(

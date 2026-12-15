@@ -27,6 +27,16 @@ def api_nearby_dealers():
         return jsonify(paid_access.denied_json(FEATURE_NEARBY_DEALERS, err, dealers=[])), 403
     from backend.listings.nearby_dealers import resolve_nearby_dealers_for_listings
 
+    # Each distinct request reads whole inventory tables: cap the rate per account (per
+    # address when there is no session).
+    uid = session.get("user_id")
+    if not allow_request(
+        f"nearby-dealers-user:{uid}" if uid else f"nearby-dealers:{_client_ip()}",
+        max_events=Config.RATE_LIMIT_NEARBY_DEALERS_PER_MIN,
+        window_seconds=60.0,
+    ):
+        return jsonify({"ok": False, "error": "rate_limited", "dealers": []}), 429
+
     zip_code = (request.args.get("zip_code") or request.args.get("zip") or "").strip()
     # ``radius`` is what the listings picker sends; ``radius_miles`` is the name the
     # rest of the listings API uses. Accepting only one silently defaulted the other
@@ -35,9 +45,12 @@ def api_nearby_dealers():
     if radius_raw in (None, ""):
         radius_raw = request.args.get("radius_miles")
     try:
-        radius = min(float(radius_raw or 50), 50.0)
+        radius = float(radius_raw or 50)
     except (ValueError, TypeError):
         radius = 50.0
+    # NaN and non-positive values are not a radius: ``min(nan, 50)`` is nan, which no
+    # distance comparison ever rejects, so the 50 mi scope would not apply.
+    radius = 50.0 if not radius > 0 else min(radius, 50.0)
     if not zip_code:
         return jsonify({"ok": False, "dealers": []})
     q = (request.args.get("q") or request.args.get("search") or "").strip()

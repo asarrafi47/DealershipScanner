@@ -144,8 +144,7 @@ def _build_vehicle_from_vdp_schemas(
         elif "cert" in cert_val:
             condition = "Certified Pre-Owned"
 
-    image_raw = merged.get("image") or ""
-    image_url = image_raw if isinstance(image_raw, str) else (image_raw[0] if image_raw else "")
+    image_url = _image_url(merged.get("image"))
 
     return {
         "vin": vin,
@@ -174,6 +173,21 @@ def _build_vehicle_from_vdp_schemas(
         "dealer_url": dealer_url,
         "dealer_id": dealer_id,
     }
+
+
+def _image_url(raw: Any) -> str:
+    """Image URL from a schema.org ``image``: a URL string, an ImageObject dict
+    (``url`` / ``contentUrl``) or a list of either; "" when none is usable."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        return _image_url(raw.get("url") or raw.get("contentUrl"))
+    if isinstance(raw, list):
+        for item in raw:
+            found = _image_url(item)
+            if found:
+                return found
+    return ""
 
 
 _JS_COMMENT_RE = re.compile(r"(?<!:)//[^\r\n]*")
@@ -261,7 +275,11 @@ async def _fetch_vdp_page(
         logger.debug("ShopperExpress VDP %s: no Vehicle JSON-LD", vdp_url)
         return None
 
-    return _build_vehicle_from_vdp_schemas(schemas, vdp_url, dealer_id, dealer_name, dealer_url)
+    try:
+        return _build_vehicle_from_vdp_schemas(schemas, vdp_url, dealer_id, dealer_name, dealer_url)
+    except Exception:  # noqa: BLE001 - one unparseable VDP must not look like a missing one
+        logger.warning("ShopperExpress VDP %s: vehicle build failed", vdp_url, exc_info=True)
+        return None
 
 
 async def fetch_shopperexpress_inventory(
@@ -319,12 +337,18 @@ async def fetch_shopperexpress_inventory(
         if isinstance(r, dict) and r.get("vin"):
             vehicles.append(r)
         elif isinstance(r, Exception):
-            logger.debug("ShopperExpress VDP task exception: %s", r)
+            logger.warning("ShopperExpress VDP task exception: %s", r)
 
     logger.info(
         "ShopperExpress [%s]: %d vehicles extracted from %d VDPs",
         dealer_name, len(vehicles), len(vdp_urls),
     )
+    if len(vehicles) < len(vdp_urls):
+        # Failed / unparseable VDPs are dropped, so this list can be a partial lot.
+        logger.warning(
+            "ShopperExpress [%s]: %d of %d VDPs yielded no vehicle; the list may be a partial lot",
+            dealer_name, len(vdp_urls) - len(vehicles), len(vdp_urls),
+        )
     return vehicles
 
 

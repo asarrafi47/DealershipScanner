@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from flask import request
 
-from backend.utils.client_ip import client_ip as _client_ip_from_request
+from backend.utils.client_ip import rate_limit_ip as _rate_limit_ip_from_request
 
 
 def _client_ip() -> str:
-    return _client_ip_from_request(request)
+    """The address a per-IP limiter (or a reporter hash) counts: IPv6 collapsed to its /64."""
+    return _rate_limit_ip_from_request(request)

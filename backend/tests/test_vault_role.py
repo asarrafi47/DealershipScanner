@@ -177,7 +177,11 @@ _CLEAN = (
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch, tmp_path):
     for name in _CLEAN:
-        monkeypatch.delenv(name, raising=False)
+        # delenv(raising=False) on an absent name records no undo, so a value the code
+        # under test then wrote to os.environ would outlive the test. Set first so an
+        # undo (delete) is recorded, then remove.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("FLASK_ENV", "development")
     monkeypatch.setenv("HOME", str(tmp_path))  # no ~/.config/kmac token file
     vault_role.reset_token_cache()
@@ -649,10 +653,14 @@ def test_dripping_server_is_cut_off_at_the_hard_limit(monkeypatch, all_logs) -> 
         assert report.state == "timeout" and report.from_vault == []
         assert dict(os.environ) == before
         assert any("did not finish within 2s" in m for m in _messages(all_logs, logging.WARNING))
-        # max_wait_seconds caps the whole load, the extra included.
+        # max_wait_seconds caps the whole load, the extra included. The cap (1.5 s) stays
+        # above the server's 1 s drip gap, so the worker is still inside a read when the
+        # caller's join expires: a cap at or below the gap lets the worker's own read
+        # timeout end the load ("unreachable") at the same instant as the join.
+        monkeypatch.setattr(vault_role, "HARD_DEADLINE_EXTRA_SECONDS", 3.0)  # uncapped limit: 4 s
         t0 = _time.monotonic()
-        report = load_role_secrets(max_wait_seconds=0.5)
-        assert _time.monotonic() - t0 < 0.5 + 1.0
+        report = load_role_secrets(max_wait_seconds=1.5)
+        assert _time.monotonic() - t0 < 1.5 + 1.0
         assert report.state == "timeout"
     finally:
         stop.set()

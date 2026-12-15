@@ -216,6 +216,9 @@ window.CarPage = window.CarPage || {};
             hasTradeIn: false,
             taxRateManuallySet: false,
             zipLookupToken: 0,
+            // The ZIP the tax rate was last settled for (seeded once the stored ZIP is applied);
+            // a change/blur that leaves the ZIP as it was must not touch the rate.
+            lastZip: "",
         };
         els.downPaymentEl.max = String(calc.maxDownPayment);
         els.tradeValueEl.max = String(calc.maxTradeValue);
@@ -362,6 +365,7 @@ window.CarPage = window.CarPage || {};
         if (savedFees != null && String(savedFees).trim() !== "") {
             els.feesEl.value = String(CP.parseFinanceFees(savedFees));
         }
+        calc.lastZip = String(els.zipEl.value || "").replace(/\D/g, "").slice(0, 5);
         if (els.zipEl.value && /^\d{5}$/.test(els.zipEl.value)) {
             lookupTaxRateForZip(calc, els.zipEl.value);
         }
@@ -395,6 +399,10 @@ window.CarPage = window.CarPage || {};
         function onZipChange() {
             const zip = String(els.zipEl.value || "").replace(/\D/g, "").slice(0, 5);
             if (zip !== els.zipEl.value) els.zipEl.value = zip;
+            // "change" and "blur" both land here: tabbing through the field without editing it
+            // must not discard a tax rate the shopper typed.
+            if (zip === calc.lastZip) return;
+            calc.lastZip = zip;
             // A new ZIP means the shopper wants a fresh location-based
             // estimate — let the lookup populate the field again rather than
             // staying stuck on whatever was there for the old ZIP.

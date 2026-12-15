@@ -2,8 +2,35 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import urlparse
+
+_log = logging.getLogger(__name__)
+
+
+def _table_missing(ex: BaseException) -> bool:
+    """True for "the table does not exist" (SQLite or Postgres): a permanent condition, not a transient failure."""
+    return (
+        type(ex).__name__ == "UndefinedTable"
+        or getattr(ex, "sqlstate", None) == "42P01"
+        or "no such table" in str(ex).lower()
+    )
+
+
+def _geo_read_failed(conn: Any, what: str) -> None:
+    """Log a failed best-effort geo read and clear the connection's failed transaction.
+
+    On Postgres a failed statement aborts the open transaction, so without the rollback
+    every later query on the same connection fails too. Callers that cannot accept a
+    partial result pass ``strict=True`` and re-raise after this (a missing table is the
+    exception: it cannot recover by itself, so it reads as an empty source).
+    """
+    _log.warning("dealer geo: %s failed", what, exc_info=True)
+    try:
+        conn.rollback()
+    except Exception:
+        pass
 
 
 def normalize_dealer_host(dealer_url: str) -> str:
@@ -105,8 +132,13 @@ def dealer_coords_client_map(
     return out
 
 
-def load_dealer_geo_index(conn: Any) -> dict[str, tuple[float, float]]:
-    """Merge dealer_geopoints with dealerships registry (registry fills gaps)."""
+def load_dealer_geo_index(conn: Any, *, strict: bool = False) -> dict[str, tuple[float, float]]:
+    """Merge dealer_geopoints with dealerships registry (registry fills gaps).
+
+    Best-effort by default: a failed read is logged and the rows read so far are returned.
+    With ``strict=True`` it is re-raised, for callers that cache the result and must not
+    store an index built from a failed load.
+    """
     rows: list[tuple[str, float, float]] = []
     seen_urls: set[str] = set()
 
@@ -127,8 +159,10 @@ def load_dealer_geo_index(conn: Any) -> dict[str, tuple[float, float]]:
         ).fetchall():
             if url:
                 add_row(str(url).strip(), float(lat), float(lon))
-    except Exception:
-        pass
+    except Exception as ex:
+        _geo_read_failed(conn, "dealer_geopoints read")
+        if strict and not _table_missing(ex):
+            raise
     try:
         for url, lat, lon in conn.execute(
             "SELECT website_url, latitude, longitude FROM dealerships "
@@ -137,8 +171,10 @@ def load_dealer_geo_index(conn: Any) -> dict[str, tuple[float, float]]:
         ).fetchall():
             if url:
                 add_row(str(url).strip(), float(lat), float(lon))
-    except Exception:
-        pass
+    except Exception as ex:
+        _geo_read_failed(conn, "dealerships.website_url read")
+        if strict and not _table_missing(ex):
+            raise
     try:
         for url, lat, lon in conn.execute(
             "SELECT dealer_website_url, latitude, longitude FROM dealerships "
@@ -147,8 +183,10 @@ def load_dealer_geo_index(conn: Any) -> dict[str, tuple[float, float]]:
         ).fetchall():
             if url:
                 add_row(str(url).strip(), float(lat), float(lon))
-    except Exception:
-        pass
+    except Exception as ex:
+        _geo_read_failed(conn, "dealerships.dealer_website_url read")
+        if strict and not _table_missing(ex):
+            raise
     return build_dealer_geo_index(rows)
 
 
@@ -188,8 +226,12 @@ def dealer_locality_for_url(conn: Any, dealer_url: str) -> tuple[str, str] | Non
     return None
 
 
-def load_registry_coords_map(conn: Any) -> dict[str, list[float]]:
-    """Dealership registry id → [lat, lon] for listings radius (cars often lack zip_code)."""
+def load_registry_coords_map(conn: Any, *, strict: bool = False) -> dict[str, list[float]]:
+    """Dealership registry id → [lat, lon] for listings radius (cars often lack zip_code).
+
+    Best-effort by default (a failed read is logged and an empty or partial map returned);
+    ``strict=True`` re-raises.
+    """
     out: dict[str, list[float]] = {}
     try:
         for rid, lat, lon in conn.execute(
@@ -202,6 +244,8 @@ def load_registry_coords_map(conn: Any) -> dict[str, list[float]]:
                 out[str(int(rid))] = [float(lat), float(lon)]
             except (TypeError, ValueError):
                 continue
-    except Exception:
-        pass
+    except Exception as ex:
+        _geo_read_failed(conn, "registry coordinates read")
+        if strict and not _table_missing(ex):
+            raise
     return out

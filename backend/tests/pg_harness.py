@@ -387,6 +387,7 @@ _FLAG_RESETS: tuple[tuple[str, str, str], ...] = (
     ("backend.reviews.store", "_REVIEW_REPORTS_TABLE_OK", "false"),
     ("backend.utils.msrp_trust", "_BAND_LOADED", "false"),
     ("backend.utils.msrp_trust", "_BAND_CACHE", "clear"),
+    ("backend.utils.msrp_trust", "_BAND_RETRY_AT", "zero"),  # failed-load backoff
     ("backend.utils.price_plausibility", "_trim_year_medians", "none"),
     ("backend.utils.price_plausibility", "_model_medians", "none"),
     ("backend.utils.price_plausibility", "_loaded_at", "zero"),
@@ -415,6 +416,11 @@ _FLAG_RESETS: tuple[tuple[str, str, str], ...] = (
 # not here, so a new "table ready" flag cannot slip through.
 _SWEEP_REVIEWED: dict[str, str] = {
     "backend.auth.session._DEV_OPERATOR_CACHE_S": "constant",
+    "backend.auth.phone.session_epoch._CACHE_MAX_ENTRIES": "constant",
+    "backend.routes.ai_narrate_bp._cache_lock": "lock",
+    "backend.utils.guarded_fetch._VET_CACHE": "vetted host addresses (wall-clock TTL), no DB; cleared per test by the conftest autouse fixture",
+    "backend.utils.guarded_fetch._VET_CACHE_LOCK": "lock",
+    "backend.utils.guarded_fetch._VET_CACHE_MAX": "constant",
     "backend.web.css_bundle._memo": "whether the static CSS bundle file is current; files on disk, no DB",
     "backend.listings.dealer_locator._GOOGLE_CACHE_MAX": "constant (audit F04, SEC-A-008)",
     "backend.listings.dealer_locator._GOOGLE_CACHE_TTL_SECONDS": "constant",

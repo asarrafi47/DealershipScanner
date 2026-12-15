@@ -44,6 +44,9 @@ def _active_make_spellings() -> dict[str, tuple[str, ...]]:
     live), so a ``LOWER(make) = ?`` lookup silently splits one make's inventory
     in two and under-counts the evidence for its rungs. Resolving the spellings
     once keeps the per-vehicle query an indexable equality test.
+
+    Raises on a database error, so ``lru_cache`` remembers nothing for a failed read
+    (``_inventory_rung_evidence`` turns the raise into "no evidence" for that call).
     """
     from backend.db.inventory_db import db_conn
 
@@ -56,9 +59,9 @@ def _active_make_spellings() -> dict[str, tuple[str, ...]]:
                 "WHERE COALESCE(listing_active, 1) = 1 AND make IS NOT NULL"
             )
             rows = cur.fetchall()
-    except Exception as e:  # pragma: no cover - no inventory → no justification
+    except Exception as e:
         logger.debug("make spelling lookup failed: %s", e)
-        return {}
+        raise
     for row in rows:
         raw = str((row.get("make") if isinstance(row, dict) else row[0]) or "").strip()
         if not raw:
@@ -69,7 +72,8 @@ def _active_make_spellings() -> dict[str, tuple[str, ...]]:
 
 @lru_cache(maxsize=4096)
 def _active_trims_by_make_year(make_norm: str, year: int) -> tuple[tuple[str, str, int], ...]:
-    """``(model, trim, active listing count)`` for one make in one EXACT model year."""
+    """``(model, trim, active listing count)`` for one make in one EXACT model year.
+    Raises on a database error (never cached, see ``_active_make_spellings``)."""
     from backend.db.inventory_db import db_conn
 
     spellings = _active_make_spellings().get(make_norm) or ()
@@ -90,9 +94,9 @@ def _active_trims_by_make_year(make_norm: str, year: int) -> tuple[tuple[str, st
             cur = conn.cursor()
             cur.execute(sql, (*spellings, year))
             rows = cur.fetchall()
-    except Exception as e:  # pragma: no cover - no inventory → no justification
+    except Exception as e:
         logger.debug("inventory rung evidence query failed: %s", e)
-        return ()
+        raise
     out: list[tuple[str, str, int]] = []
     for row in rows:
         if isinstance(row, dict):
@@ -127,8 +131,12 @@ def _inventory_rung_evidence(make: str, model: str, year: Any) -> tuple[tuple[st
     target = _norm_model(_normalize_listing_model(make, model))
     if not make_norm or not target:
         return ()
+    try:
+        listed = _active_trims_by_make_year(make_norm, y)
+    except Exception:  # no inventory read -> no justification, and nothing was cached
+        return ()
     counts: dict[str, int] = {}
-    for model_raw, trim_raw, n in _active_trims_by_make_year(make_norm, y):
+    for model_raw, trim_raw, n in listed:
         if _norm_model(_normalize_listing_model(make, model_raw)) != target:
             continue
         counts[trim_raw] = counts.get(trim_raw, 0) + n

@@ -41,6 +41,21 @@ def reset_query_schema_check() -> None:
     global _query_schema_dsn
     _query_schema_dsn = None
 
+
+def _ensure_schema_once(conn) -> None:
+    """``ensure_schema`` once per process and DSN, for the read paths of a web request.
+
+    ensure_schema is DDL (``CREATE ... IF NOT EXISTS`` still takes a ShareLock on each
+    embeddings table), so running it on every request made reads wait behind any open
+    write transaction on those tables (a reindex).
+    """
+    global _query_schema_dsn
+    url = _pg_url()
+    if _query_schema_dsn != url:
+        ensure_schema(conn)
+        _query_schema_dsn = url
+
+
 _KNOWLEDGE_THRESHOLD = 0.40
 
 
@@ -97,13 +112,38 @@ def _embed_texts(texts: list[str]) -> list[list[float]]:
     return [v.tolist() for v in vecs]
 
 
-def _connect():
+# Limits for connections opened while a web request waits on the answer (``interactive``):
+# a blackholed host, a slow scan or a lock held elsewhere must end the request instead of
+# pinning a worker thread. Reindex and ingest keep untimed connections, their statements
+# legitimately run for minutes.
+_INTERACTIVE_CONNECT_TIMEOUT_S = 10
+_INTERACTIVE_SESSION_OPTIONS = (
+    "-c statement_timeout=15000 -c lock_timeout=5000 "
+    "-c idle_in_transaction_session_timeout=60000"
+)
+
+
+def _interactive_connect_kwargs(url: str) -> dict[str, Any]:
+    """``psycopg.connect`` keywords for an interactive connection, minus what the DSN sets."""
+    low = url.lower()
+    kwargs: dict[str, Any] = {}
+    if "connect_timeout=" not in low:
+        kwargs["connect_timeout"] = _INTERACTIVE_CONNECT_TIMEOUT_S
+    if "options=" not in low:
+        kwargs["options"] = _INTERACTIVE_SESSION_OPTIONS
+    return kwargs
+
+
+def _connect(*, interactive: bool = False):
     import psycopg
 
     url = _pg_url()
     if not url:
         raise RuntimeError("PGVECTOR_URL or DATABASE_URL must be set for pgvector indexes")
-    conn = psycopg.connect(url)
+    if interactive:
+        conn = psycopg.connect(url, **_interactive_connect_kwargs(url))
+    else:
+        conn = psycopg.connect(url)
     try:
         from pgvector.psycopg import register_vector
 
@@ -198,18 +238,14 @@ def query_cars(query_text: str, n_results: int = 100) -> list[int]:
     q = (query_text or "").strip()
     if not q:
         return []
-    global _query_schema_dsn
     n = max(1, min(int(n_results), 300))
-    conn = _connect()
+    conn = _connect(interactive=True)
     try:
         # Once per process (per DSN), not per search: ensure_schema is nine DDL
         # statements, and CREATE INDEX IF NOT EXISTS takes a ShareLock on each
         # embeddings table even when the index exists, so every /listings?q= used to
         # wait behind any open write transaction on them (a reindex) and block it.
-        url = _pg_url()
-        if _query_schema_dsn != url:
-            ensure_schema(conn)
-            _query_schema_dsn = url
+        _ensure_schema_once(conn)
         qv = _embed_texts([q])[0]
         with conn.cursor() as cur:
             cur.execute(
@@ -236,35 +272,49 @@ def query_cars(query_text: str, n_results: int = 100) -> list[int]:
         conn.close()
 
 
+_DELETE_NOT_IN_IDS = (
+    "DELETE FROM {table} AS t WHERE NOT EXISTS "
+    "(SELECT 1 FROM unnest(%s::int[]) AS k(id) WHERE k.id = t.{key})"
+)
+
+
 def _reindex_listings(conn) -> int:
     conn_sql = inventory_get_conn()
-    conn_sql.row_factory = sqlite3.Row
-    cur_sql = conn_sql.cursor()
     try:
-        cur_sql.execute(
-            """
-            SELECT c.*, d.city AS _dealer_city, d.state AS _dealer_state
-            FROM cars c
-            LEFT JOIN dealerships d ON c.dealership_registry_id = d.id
-            ORDER BY c.id
-            """
-        )
-        rows = cur_sql.fetchall()
-    except sqlite3.Error:
-        cur_sql.execute("SELECT * FROM cars ORDER BY id")
-        rows = cur_sql.fetchall()
-    conn_sql.close()
+        conn_sql.row_factory = sqlite3.Row
+        cur_sql = conn_sql.cursor()
+        try:
+            cur_sql.execute(
+                """
+                SELECT c.*, d.city AS _dealer_city, d.state AS _dealer_state
+                FROM cars c
+                LEFT JOIN dealerships d ON c.dealership_registry_id = d.id
+                WHERE COALESCE(c.listing_active, 1) = 1
+                ORDER BY c.id
+                """
+            )
+            rows = cur_sql.fetchall()
+        except Exception:
+            # Not ``sqlite3.Error``: on Postgres the driver's errors are not sqlite3's, so
+            # that clause never matched and the fallback was dead.
+            logger.warning("[pgvector] listing join read failed; retrying without it", exc_info=True)
+            try:
+                conn_sql.rollback()
+            except Exception:
+                pass
+            cur_sql.execute("SELECT * FROM cars WHERE COALESCE(listing_active, 1) = 1 ORDER BY id")
+            rows = cur_sql.fetchall()
+    finally:
+        conn_sql.close()
 
-    with conn.cursor() as cur:
-        cur.execute(f"TRUNCATE {T_LISTINGS}")
-    conn.commit()
-
-    if not rows:
-        return 0
-
+    # The index is rewritten in place (upsert per car) and rows for cars that are gone are
+    # deleted only after the last batch. It used to be TRUNCATEd and committed first, so
+    # semantic search saw an empty or partial index for the whole (long, CPU-embedded) run,
+    # and a crash or an embedding failure midway left it that way.
     model = _model_name()
     batch_docs: list[str] = []
     batch_ids: list[int] = []
+    all_ids: list[int] = []
     n = 0
     for row in rows:
         rd = dict(row)
@@ -295,6 +345,7 @@ def _reindex_listings(conn) -> int:
                         (i, d, e, model),
                     )
             n += len(batch_ids)
+            all_ids.extend(batch_ids)
             batch_ids.clear()
             batch_docs.clear()
             conn.commit()
@@ -315,29 +366,34 @@ def _reindex_listings(conn) -> int:
                     (i, d, e, model),
                 )
         n += len(batch_ids)
+        all_ids.extend(batch_ids)
         conn.commit()
+    # Every batch succeeded: now drop vectors of cars that are no longer indexed.
+    with conn.cursor() as cur:
+        cur.execute(_DELETE_NOT_IN_IDS.format(table=T_LISTINGS, key="car_id"), (all_ids,))
+    conn.commit()
     return n
 
 
 def _reindex_dealers(conn) -> int:
     conn_sql = inventory_get_conn()
-    cur_sql = conn_sql.cursor()
     try:
-        cur_sql.execute(
-            "SELECT id, name, website_url, city, state, latitude, longitude FROM dealerships ORDER BY id"
-        )
-        rows = cur_sql.fetchall()
-    except sqlite3.Error:
-        rows = []
-    conn_sql.close()
-
-    with conn.cursor() as cur:
-        cur.execute(f"TRUNCATE {T_DEALERS}")
-    conn.commit()
-    if not rows:
-        return 0
+        cur_sql = conn_sql.cursor()
+        try:
+            cur_sql.execute(
+                "SELECT id, name, website_url, city, state, latitude, longitude FROM dealerships ORDER BY id"
+            )
+            rows = cur_sql.fetchall()
+        except sqlite3.Error:
+            # Cannot read the registry: leave the existing dealer index alone rather
+            # than emptying it (the old TRUNCATE-first flow wiped it on any read failure).
+            logger.warning("[pgvector] dealer registry read failed; dealer index left as is", exc_info=True)
+            return 0
+    finally:
+        conn_sql.close()
 
     model = _model_name()
+    all_ids: list[int] = []
     n = 0
     for batch in _chunked(rows, 300):
         docs = []
@@ -366,7 +422,13 @@ def _reindex_dealers(conn) -> int:
                     (did, doc, emb, Json(meta)),
                 )
         n += len(batch)
+        all_ids.extend(ids)
         conn.commit()
+    # Same in-place rewrite as the listings index: drop vectors of dealers that are gone
+    # only once every batch is written (a TRUNCATE up front left the index empty on failure).
+    with conn.cursor() as cur:
+        cur.execute(_DELETE_NOT_IN_IDS.format(table=T_DEALERS, key="dealer_id"), (all_ids,))
+    conn.commit()
     return n
 
 
@@ -412,9 +474,9 @@ def _knowledge_doc_id(year: Any, make: str, model: str, trim: str = "") -> str:
 def get_model_knowledge(year: Any, make: str, model: str) -> tuple[str, str] | tuple[None, None]:
     try:
         q = f"{year} {make} {model} engine specs reliability powertrain review"
-        conn = _connect()
+        conn = _connect(interactive=True)
         try:
-            ensure_schema(conn)
+            _ensure_schema_once(conn)
             qv = _embed_texts([q])[0]
             y = str(year)
             mk = (make or "").strip().lower()
@@ -555,9 +617,9 @@ def master_catalog_query(
     n_results: int = 5,
 ) -> tuple[list[str], list[dict[str, Any]], list[float], list[str]]:
     """Returns (ids, metadatas_as_dict, distances, documents)."""
-    conn = _connect()
+    conn = _connect(interactive=True)
     try:
-        ensure_schema(conn)
+        _ensure_schema_once(conn)
         n = max(1, min(n_results, 50))
         with conn.cursor() as cur:
             cur.execute(

@@ -144,7 +144,7 @@ def test_register_rejects_env_admin_username(monkeypatch, tmp_path, app_factory)
     app = app_factory(production=True).app
     client = app.test_client()
     with client:
-        r0 = client.get("/register")
+        client.get("/register")  # issues the CSRF token read from the session below
         from flask import session
 
         csrf = session.get("_csrf_token")

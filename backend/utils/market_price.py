@@ -7,6 +7,7 @@ sample count is too low.
 """
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -118,7 +119,7 @@ def mileage_band(mileage: Any) -> str:
     """Bucket mileage for cohort matching (used + low-mile new)."""
     try:
         m = int(float(mileage))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "unknown"
     if m < 0:
         return "unknown"
@@ -355,24 +356,27 @@ class CohortIndex:
         y = _parse_year(year)
         mb = mileage_band(mileage)
 
-        attempts: list[tuple[str, int, str | None, bool]] = [
-            ("same year & mileage band", 0, mb if mb != "unknown" else None, False),
-            (f"year ±{_YEAR_WINDOW} & same mileage band", _YEAR_WINDOW, mb if mb != "unknown" else None, False),
-            ("same year, any mileage", 0, None, True),
-            (f"year ±{_YEAR_WINDOW}, any mileage", _YEAR_WINDOW, None, True),
+        # (label, year window, mileage band, any mileage, any year). The two "any year"
+        # tiers drop the year filter; with the car's own year they would only repeat the
+        # same-year tiers above them.
+        attempts: list[tuple[str, int, str | None, bool, bool]] = [
+            ("same year & mileage band", 0, mb if mb != "unknown" else None, False, False),
+            (f"year ±{_YEAR_WINDOW} & same mileage band", _YEAR_WINDOW, mb if mb != "unknown" else None, False, False),
+            ("same year, any mileage", 0, None, True, False),
+            (f"year ±{_YEAR_WINDOW}, any mileage", _YEAR_WINDOW, None, True, False),
         ]
         if mb != "unknown":
-            attempts.append((f"any year, {mb} mileage band", 0, mb, False))
-        attempts.append(("same trim (any year / mileage)", 0, None, True))
+            attempts.append((f"any year, {mb} mileage band", 0, mb, False, True))
+        attempts.append(("same trim (any year / mileage)", 0, None, True, True))
 
-        for label, ywin, mb_sel, any_mi in attempts:
+        for label, ywin, mb_sel, any_mi, any_year in attempts:
             if y is None and ywin == 0 and "same year" in label:
                 continue
             prices = self._prices(
                 mk,
                 md,
                 tr,
-                year=y,
+                year=None if any_year else y,
                 year_window=ywin,
                 mileage_band=mb_sel,
                 any_mileage=any_mi,
@@ -386,6 +390,10 @@ class CohortIndex:
                 "max_price": round(max(prices), 2),
                 "count": len(prices),
             }
+            if any_year:
+                # An average over other model years is shown for context but is not a price
+                # verdict: a new car measured against older, higher-mileage ones always "looks" high.
+                stats["cross_year"] = True
             desc = _cohort_description(make, model, trim, year, mileage, label, self.geo_label)
             return stats, desc
 
@@ -433,6 +441,29 @@ def _load_active_listing_rows() -> list[dict[str, Any]]:
     ]
 
 
+_MIN_COHORT_RADIUS_MI = 5.0
+_MAX_COHORT_RADIUS_MI = 250.0
+
+
+def _canonical_geo_scope(z: str, r: float) -> tuple[str, float]:
+    """The (ZIP, radius) the cohort index is built and cached for.
+
+    Every spelling of one ZIP and every fractional radius used to be its own cache entry
+    (and its own full read of the active listings), so the key space is bounded here:
+    a ZIP outside the postal table, or a radius of 0, filters nothing and is the
+    nationwide index; a ZIP is its 5 digits; the radius is a whole number of 5..250 miles.
+    """
+    if not z or r <= 0:
+        return "", 0.0
+    from backend.db.geo import zip_to_coords
+
+    if zip_to_coords(z) is None:
+        return "", 0.0
+    digits = "".join(ch for ch in z if ch.isdigit())
+    canonical = digits[:5].zfill(5)
+    return canonical, float(min(max(round(r), _MIN_COHORT_RADIUS_MI), _MAX_COHORT_RADIUS_MI))
+
+
 def get_cohort_index(
     *,
     zip_code: str | None = None,
@@ -444,6 +475,10 @@ def get_cohort_index(
         r = float(radius_miles) if radius_miles is not None else 0.0
     except (TypeError, ValueError):
         r = 0.0
+    if math.isnan(r) or r < 0:
+        # NaN != NaN, so a NaN radius could never hit its own cache entry.
+        r = 0.0
+    z, r = _canonical_geo_scope(z, r)
     cache_key = (z, round(r, 2))
     cached = _cache_get(cache_key, version)
     if cached is not None:
@@ -519,7 +554,7 @@ def market_price_for_car(
 
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
 
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
@@ -561,6 +596,15 @@ def market_price_for_car(
             "vs_market_label": "Advertised payment or deposit — not the vehicle's price",
         }
 
+    if stats.get("cross_year"):
+        return {
+            **common,
+            "delta_dollars": None,
+            "delta_pct": None,
+            "vs_market": "insufficient_comparables",
+            "vs_market_label": "Too few listings of this model year to say whether the price is high or low",
+        }
+
     delta = price - avg
     delta_pct = round((delta / avg) * 100.0, 1)
     vs = _vs_market_from_delta(delta_pct)
@@ -591,7 +635,7 @@ def trim_price_stats_for_client(
     """
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
 
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
@@ -647,7 +691,7 @@ def attach_market_to_listing_cars(
     """Mutates listing grid dicts in place with a ``market`` key when stats exist."""
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
 

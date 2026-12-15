@@ -927,7 +927,8 @@ def _load_fallback_dealer_urls() -> list[tuple[str, str, int, tuple[float, float
             f"WHERE {_ACTIVE} AND {_no_registry_coords_clause()} "
             "GROUP BY c.dealer_url, c.dealer_id"
         ).fetchall()
-        geo = load_dealer_geo_index(conn)
+        # strict: a failed geo read must not become a cached list of all-None coords
+        geo = load_dealer_geo_index(conn, strict=True)
     for url, did, n in rows:
         u = str(url or "").strip()
         # No dealer_url, nothing to locate the car by: it is counted in missing_coords.

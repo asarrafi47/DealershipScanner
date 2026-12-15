@@ -339,6 +339,30 @@ def _resync_incomplete_index(car_ids: list[int]) -> int:
     return done
 
 
+def _catalog_tiebreak_allowed(cur, row: dict[str, Any], flat: dict[str, str] | None, catalog_end: str) -> bool:
+    """May the linked catalog row's FWD/RWD replace this row's stored drive?
+
+    Delegates to ``precedence.decide`` (``EPA_TIEBREAK``, owner decision D-PR4):
+    a blank / 2WD drive is filled unless the trim text names a different drive
+    (4MATIC / xDrive / AWD badge: veto), and a stored dealer FWD / RWD is replaced
+    only when the trim text agrees with the catalog. The trim and title are read
+    only for the rare row that reaches this point.
+    """
+    from backend.vehicle_facts.drivetrain import normalize_drivetrain
+    from backend.vehicle_facts.precedence import EPA_TIEBREAK, decide
+
+    try:
+        cur.execute("SELECT trim, title FROM cars WHERE id = ?", (row["id"],))
+        got = cur.fetchone() or (None, None)
+    except Exception:
+        logger.warning("vPIC heal: trim/title read failed for car %s; catalog tiebreak skipped", row.get("id"))
+        return False
+    trim_drive = normalize_drivetrain(got[0], "text") or normalize_drivetrain(got[1], "text")
+    ctx = {"vpic_drive": (flat or {}).get("DriveType") or None, "trim_drive": trim_drive}
+    return bool(decide("drivetrain", row.get("drivetrain"), row.get("spec_source_json"), catalog_end,
+                       EPA_TIEBREAK, ctx).write)
+
+
 def _heal_chunk(cur, rows: list[dict[str, Any]], flats: dict[str, dict[str, str]], stats: dict[str, Any],
                 dry_run: bool, lookup_vpic_from_cache, merge_spec_source_json) -> None:
     """heal_rows' per-row work for one chunk; ``flats`` holds only this chunk's raw decodes."""
@@ -354,12 +378,19 @@ def _heal_chunk(cur, rows: list[dict[str, Any]], flats: dict[str, dict[str, str]
         # feed's "4x2"/"2WD" used to be written as FWD (468 Tacomas / Grand
         # Cherokees on RWD catalog rows, 2026-09-26). When the decode is silent on
         # the end, the linked catalog row's drive is the best evidence there is.
-        if "drivetrain" not in ch and str(vp.get("drive_type_raw") or vp.get("drivetrain_raw") or "").lower() in ("4x2", "2wd") or (
-            not vp.get("drivetrain") and str(r.get("drivetrain") or "").upper() in ("2WD", "FWD", "RWD", "")):
+        # ("4x2" normalizes to no drivetrain, so "vPIC silent" and "vPIC said 4x2"
+        # are the same test: vp has no drivetrain.) The catalog never outranks the
+        # dealer's own FWD/RWD by itself: ``_catalog_tiebreak_allowed`` applies the
+        # owner's D-PR4 scope (trim-decoder veto and agreement).
+        tiebreak = False
+        if (not vp.get("drivetrain") and "drivetrain" not in ch
+                and str(r.get("drivetrain") or "").upper() in ("2WD", "FWD", "RWD", "")):
             cat = _drive_bucket(r.get("catalog_drive"))
             cur_d = _drive_bucket(r.get("drivetrain"))
-            if cat in ("FWD", "RWD") and cur_d != cat and cur_d not in ("AWD", "4WD"):
+            if (cat in ("FWD", "RWD") and cur_d != cat and cur_d not in ("AWD", "4WD")
+                    and _catalog_tiebreak_allowed(cur, r, flat, cat)):
                 ch["drivetrain"] = (r.get("drivetrain"), cat)
+                tiebreak = True
                 stats["drivetrain_catalog_tiebreak"] = stats.get("drivetrain_catalog_tiebreak", 0) + 1
         if not ch:
             continue
@@ -369,8 +400,10 @@ def _heal_chunk(cur, rows: list[dict[str, Any]], flats: dict[str, dict[str, str]
             stats["examples"].append({"vin": r["vin"], **{k: f"{o} -> {n}" for k, (o, n) in ch.items()}})
         if dry_run:
             continue
-        prov = {k: {"source": ("epa_catalog_tiebreak" if (k == "drivetrain" and n == _drive_bucket(r.get("catalog_drive")) and not vp.get("drivetrain")) else "nhtsa_vpic"),
-                    "detail": f"DecodeVINValuesBatch; feed said {o!r}"} for k, (o, n) in ch.items()}
+        prov = {k: ({"source": "epa_catalog_tiebreak", "detail": f"linked catalog row; vPIC silent on the drive; feed said {o!r}"}
+                    if (tiebreak and k == "drivetrain") else
+                    {"source": "nhtsa_vpic", "detail": f"DecodeVINValuesBatch; feed said {o!r}"})
+                for k, (o, n) in ch.items()}
         new_src = merge_spec_source_json(r["spec_source_json"] if isinstance(r["spec_source_json"], str) else None, prov)
         sets = ", ".join(f"{k} = ?" for k in ch) + ", spec_source_json = ?"
         cur.execute(f"UPDATE cars SET {sets} WHERE id = ?", tuple(n for (_o, n) in ch.values()) + (new_src, r["id"]))

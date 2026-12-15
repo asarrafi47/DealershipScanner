@@ -26,6 +26,9 @@ from ._common import (
     _user_row_is_active,
     _users_select_columns,
     get_conn,
+    is_db_error,
+    is_integrity_error,
+    is_operational_error,
 )
 from .accounts import (
     create_org,
@@ -57,6 +60,7 @@ from .admin import (
     delete_user_by_id,
     get_user_admin_record,
     list_users_for_admin,
+    owner_admin_protection_error,
     set_user_is_active,
 )
 from .auth import (
@@ -171,5 +175,9 @@ __all__ = [
     "admin_update_user",
     "admin_reset_user_password",
     "delete_user_by_id",
+    "owner_admin_protection_error",
     "set_user_is_active",
+    "is_db_error",
+    "is_integrity_error",
+    "is_operational_error",
 ]

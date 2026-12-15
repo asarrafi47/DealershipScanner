@@ -160,6 +160,32 @@ def test_purge_deletes_only_rows_past_retention(db):
 
 
 @pg
+def test_purge_clears_the_number_of_an_expired_open_challenge_and_keeps_the_row_for_its_seven_days(db):
+    expired = NOW - timedelta(hours=3)
+    db.challenge(status="open", expires_at=expired, tag="abandoned")
+    db.challenge(status="open", expires_at=NOW + 4 * MIN, tag="live")
+    assert retention.purge(now=NOW)["challenges"] == 0
+    assert db.count(
+        "auth_phone_challenges",
+        "public_id LIKE 'pid-abandoned-%%' AND status = 'expired' AND phone_e164 IS NULL AND finished_at = expires_at",
+    ) == 1
+    # a code that has not expired yet keeps its number
+    assert db.count("auth_phone_challenges", "public_id LIKE 'pid-live-%%' AND status = 'open' AND phone_e164 IS NOT NULL") == 1
+    # the seven days still run from the expiry
+    assert retention.purge(now=expired + timedelta(days=6))["challenges"] == 0
+    assert db.count("auth_phone_challenges", "public_id LIKE 'pid-abandoned-%%'") == 1
+    retention.purge(now=expired + timedelta(days=8))
+    assert db.count("auth_phone_challenges", "public_id LIKE 'pid-abandoned-%%'") == 0
+
+
+@pg
+def test_a_dry_run_leaves_the_number_of_an_expired_open_challenge_in_place(db):
+    db.challenge(status="open", expires_at=NOW - timedelta(hours=3), tag="abandoned")
+    retention.purge(now=NOW, dry_run=True)
+    assert db.count("auth_phone_challenges", "status = 'open' AND phone_e164 IS NOT NULL") == 1
+
+
+@pg
 def test_purge_is_idempotent(db):
     _seed_boundaries(db)
     retention.purge(now=NOW)

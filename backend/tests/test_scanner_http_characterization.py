@@ -444,7 +444,8 @@ def test_replay_get_200_json(wire):
     wire.queue("requests", FakeResp(200, JSON_BODY, "application/json"))
     assert rec._replay_request(_recipe(auth={"X-Key": "k"}), None, BASE + "/") == (200, {"inventory": [{"vin": "1"}]})
     assert wire.events == [{"lib": "requests", "fn": "get", "method": "GET", "url": API,
-                            "kwargs": {"headers": _replay_headers(auth={"X-Key": "k"}), "timeout": 20.0}}]
+                            "kwargs": {"headers": _replay_headers(auth={"X-Key": "k"}), "timeout": 20.0,
+                                       "stream": True}}]  # replay reads its body through a byte cap
 
 
 def test_replay_403_clears_via_impersonation_through_proxy(proxied):
@@ -456,7 +457,7 @@ def test_replay_403_clears_via_impersonation_through_proxy(proxied):
     p = {"http": PROXY, "https": PROXY}
     assert proxied.calls("requests")[0]["kwargs"]["proxies"] == p
     assert proxied.calls("curl_cffi") == [
-        _cffi_get(API + "?page=2", prof, headers=_replay_headers(), timeout=20.0, proxies=p)
+        _cffi_get(API + "?page=2", prof, headers=_replay_headers(), timeout=20.0, proxies=p, stream=True)
         for prof in ("chrome", "chrome124")
     ]
 
@@ -501,10 +502,11 @@ def test_replay_post_body_and_content_type(wire):
     assert rec._replay_request(_recipe("POST"), body, BASE)[0] == 200
     assert wire.events == [
         {"lib": "requests", "fn": "request", "method": "POST", "url": API,
-         "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "timeout": 20.0}},
+         "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "timeout": 20.0,
+                    "stream": True}},
         {"lib": "curl_cffi", "fn": "request", "method": "POST", "url": API,
          "kwargs": {"headers": _replay_headers("POST"), "data": json.dumps(body), "impersonate": "chrome",
-                    "timeout": 20.0}},
+                    "timeout": 20.0, "stream": True}},
     ]
 
 

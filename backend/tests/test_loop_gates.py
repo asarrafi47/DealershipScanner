@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import os
 import re
@@ -684,7 +685,7 @@ def test_no_threshold_is_read_from_the_environment(monkeypatch, dealers, side, r
 
 
 def test_gate_config_is_frozen_and_carries_the_documented_thresholds() -> None:
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         CFG.min_rows = 1  # type: ignore[misc]
     assert (CFG.min_rows, CFG.row_floor, CFG.yield_low, CFG.share_enter, CFG.share_leave) == (20, 0.5, 0.70, 0.05, 0.035)
     for needle in ("GF1", "GF7", "GA1", "GA4", "0.95 - 0.004 g", "hysteresis"):

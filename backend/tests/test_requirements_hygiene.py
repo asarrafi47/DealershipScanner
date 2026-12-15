@@ -60,6 +60,10 @@ ALLOWED_UNDECLARED: dict[str, str] = {
     # pandas -> numpy; sentence-transformers also requires it (pgvector 0.5 no
     # longer does: fresh resolve of requirements.txt, 2026-10-18).
     "numpy": "transitive: pgeocode (pandas), sentence-transformers",
+    # backend/tests/test_secfix_s2_search_dos.py builds a small place table with it.
+    "pandas": "transitive: pgeocode",
+    # backend/tests/test_apple_oauth.py builds RSA test keys with it.
+    "cryptography": "transitive: PyJWT[crypto] (requirements-web.txt)",
     # backend/main.py ProxyFix, backend/web/static.py safe_join, error types.
     # Flask hard-requires Werkzeug and its API is part of Flask's.
     "werkzeug": "transitive: flask",

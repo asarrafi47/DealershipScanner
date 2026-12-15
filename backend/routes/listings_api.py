@@ -47,6 +47,8 @@ from backend.db.inventory_db import (
     unhide_dealer,
     unsave_car,
 )
+from backend.db.repositories.saved_cars_repo import count_saved_cars, max_saved_cars_per_user
+from backend.db.repositories.saved_searches_repo import SavedSearchLimitReached
 from backend.routes._shared import _client_ip
 from backend.utils.ip_rate_limit import allow_request
 from backend.utils.query_parser import parse_natural_query
@@ -677,6 +679,15 @@ def api_listings_market_stats():
     ok, err = paid_access.check_feature(FEATURE_MARKET_INTEL)
     if not ok:
         return jsonify(paid_access.denied_json(FEATURE_MARKET_INTEL, err)), 403
+    # A cache miss reads every active listing: cap the rate per account (per address when
+    # there is no session).
+    uid = session.get("user_id")
+    if not allow_request(
+        f"market-stats-user:{uid}" if uid else f"market-stats:{_client_ip()}",
+        max_events=Config.RATE_LIMIT_MARKET_STATS_PER_MIN,
+        window_seconds=60.0,
+    ):
+        return jsonify({"ok": False, "error": "rate_limited"}), 429
     from backend.listings.geo_session import listings_geo_kwargs_from_session
     from backend.utils.market_price import trim_price_stats_for_client
 
@@ -805,7 +816,9 @@ def api_search_smart():
         return jsonify({"ok": False, "error": "payload_too_large"}), 413
 
     data = request.get_json() or {}
-    q = (data.get("query") or data.get("q") or "").strip()[:_SMART_QUERY_MAX_LEN]
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    q = str(data.get("query") or data.get("q") or "").strip()[:_SMART_QUERY_MAX_LEN]
     filters = parse_natural_query(q)
     from backend.utils.hybrid_search import hybrid_smart_search
 
@@ -842,6 +855,7 @@ def api_search_smart():
     safe_results = serialize_cars_for_listings_grid(results)
     try:
         from backend.db.search_analytics_db import analytics_session_key, record_search_event
+        from backend.utils.client_ip import phone_client_ip
 
         uid_raw = session.get("user_id")
         user_id = int(uid_raw) if uid_raw is not None else None
@@ -853,6 +867,7 @@ def api_search_smart():
             user_id=user_id,
             session_key=analytics_session_key(session),
             geo_zip=geo_kw.get("zip_code") if geo_kw else None,
+            client_key=phone_client_ip(request),
         )
     except Exception:
         pass
@@ -909,6 +924,10 @@ def api_saved_cars():
     return jsonify({"ok": True, "cars": cars})
 
 
+# Save/unsave toggles one signed-in account may make per minute.
+_SAVE_TOGGLES_PER_MINUTE = 60
+
+
 def api_toggle_save(car_id):
     try:
         uid = session["user_id"]
@@ -917,9 +936,16 @@ def api_toggle_save(car_id):
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     uid = int(uid)
-    if not get_car_by_id(car_id, include_inactive=False):
-        return jsonify({"ok": False, "error": "not_found"}), 404
+    if not allow_request(f"save:{uid}", max_events=_SAVE_TOGGLES_PER_MINUTE, window_seconds=60.0):
+        return jsonify({"ok": False, "error": "rate_limited"}), 429
     currently_saved = is_car_saved(uid, car_id)
+    # Only a NEW save needs a live listing: a car that sold or was delisted stays in the
+    # saved list, so un-saving it must keep working (it used to 404 and could never leave).
+    if not currently_saved and not get_car_by_id(car_id, include_inactive=False):
+        return jsonify({"ok": False, "error": "not_found"}), 404
+    # Adding is bounded per account; removing always works, at or over the maximum.
+    if not currently_saved and count_saved_cars(uid) >= max_saved_cars_per_user():
+        return jsonify({"ok": False, "error": "limit_reached"}), 409
     if currently_saved:
         unsave_car(uid, car_id)
     else:
@@ -970,11 +996,15 @@ def api_saved_searches_create():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True)
-    filters = _clean_saved_search_filters((body or {}).get("filters"))
+    if not isinstance(body, dict):
+        body = {}  # a list or scalar body has no filters: the 400 below, not an AttributeError
+    filters = _clean_saved_search_filters(body.get("filters"))
     if filters is None:
         return jsonify({"ok": False, "error": "filters_required"}), 400
     try:
         search_id = create_saved_search(int(uid), filters)
+    except SavedSearchLimitReached:
+        return jsonify({"ok": False, "error": "limit_reached"}), 409
     except ValueError:
         return jsonify({"ok": False, "error": "filters_too_large"}), 400
     return jsonify({"ok": True, "id": search_id, "filters": filters})
@@ -1057,6 +1087,8 @@ def api_hidden_dealers_add():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
     dealer_id = _clean_dealer_id_param(body.get("dealer_id"))
     if not dealer_id:
         return jsonify({"ok": False, "error": "dealer_id_required"}), 400

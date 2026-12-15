@@ -44,7 +44,6 @@ _DEFAULT_VAULT_ADDR = "http://host.docker.internal:9999"
 _LOCAL_VAULT_ADDR = "http://127.0.0.1:9999"
 # Same Railway project: private DNS (PORT is Railway-assigned; override with VAULT_ADDR).
 _RAILWAY_VAULT_ADDR = "http://kmac-vault.railway.internal:9999"
-_RAILWAY_VAULT_PUBLIC_ADDR = "https://kmac-vault-production.up.railway.app"
 
 
 def _vault_disabled() -> bool:
@@ -105,7 +104,6 @@ def _vault_addrs() -> list[str]:
     _add((os.environ.get("VAULT_ADDR") or "").strip())
     if _on_railway():
         _add((os.environ.get("KMAC_VAULT_RAILWAY_ADDR") or _RAILWAY_VAULT_ADDR).strip())
-        _add(_RAILWAY_VAULT_PUBLIC_ADDR)
     _add(_LOCAL_VAULT_ADDR)
     _add(_DEFAULT_VAULT_ADDR)
     return addrs

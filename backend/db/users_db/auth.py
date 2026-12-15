@@ -150,6 +150,7 @@ def update_user_profile(user_id: int, username: str, email: str) -> str | None:
     from backend.utils.registration_validation import (
         MAX_EMAIL_LEN,
         MAX_USERNAME_LEN,
+        email_format_error,
         normalize_registration_email,
         normalize_registration_username,
         username_format_error,
@@ -186,6 +187,9 @@ def update_user_profile(user_id: int, username: str, email: str) -> str | None:
     if email_changed and is_placeholder_email(em):
         conn.close()
         return "Enter a valid email address."  # the .invalid domain is reserved for phone accounts
+    if email_changed and (email_err := email_format_error(em)):
+        conn.close()
+        return email_err  # a newly set address is one plain address; a stored one is left alone
     if username_changed:
         fmt_err = username_format_error(uname)
         if fmt_err:
@@ -314,6 +318,8 @@ def change_user_password(user_id: int, current_password: str, new_password: str)
     )
     conn.commit()
     conn.close()
+    # A reset link that is still outstanding stops working with the password it was meant to replace.
+    clear_user_password_reset_token(uid)
     return None
 
 
@@ -354,7 +360,9 @@ def submitted_password_attempts(raw_password: str | None) -> list[str]:
     Every login path strips the password; /register kept outer spaces before
     2026-09-30, so those accounts' hashes need the raw text as a second try.
     """
-    raw = raw_password or ""
+    if not isinstance(raw_password, str):
+        return []  # a JSON body can carry a number or a list here; that is no password
+    raw = raw_password
     stripped = raw.strip()
     if not stripped:
         return []
@@ -712,9 +720,11 @@ def check_user(login_input, password):
         verify_or_legacy(password, _timing_safe_dummy_hash())
         return False
     uid, _u, _e, stored = row[0], row[1], row[2], row[3]
+    # Verify first, then apply the active check: a suspended account takes the same hash time as
+    # any other account (authenticate_app_user does the same).
+    ok = verify_or_legacy(password, stored)
     if has_is_active and not bool(row[4]):
         return False
-    ok = verify_or_legacy(password, stored)
     if ok and password_needs_rehash(stored):
         _schedule_password_rehash(int(uid), password, stored)
     return ok

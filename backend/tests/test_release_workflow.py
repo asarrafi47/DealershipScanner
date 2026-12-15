@@ -31,7 +31,8 @@ push back through the token:
   that matches ``deploy/railway/cli/package.json``;
 - no step prints Railway status or logs, migrate hides its target, and
   dispatch inputs reach shell scripts only through env;
-- a Dependabot config covers pip, npm and github-actions.
+- a Dependabot config covers pip, npm, github-actions and the Docker base images, each with a
+  cooldown.
 """
 
 from __future__ import annotations
@@ -350,9 +351,10 @@ def test_dependabot_covers_pip_npm_and_actions():
     cfg = yaml.safe_load((REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     assert cfg["version"] == 2
     ecos = {u["package-ecosystem"]: u for u in cfg["updates"]}
-    assert {"pip", "npm", "github-actions"} <= set(ecos)
+    assert {"pip", "npm", "github-actions", "docker"} <= set(ecos)
     for u in cfg["updates"]:
         assert u.get("target-branch") == "dev", u["package-ecosystem"]
+        assert (u.get("cooldown") or {}).get("default-days", 0) >= 7, u["package-ecosystem"]
         assert (REPO_ROOT / u["directory"].lstrip("/")).is_dir(), u["directory"]
     assert (REPO_ROOT / ecos["npm"]["directory"].lstrip("/") / "package.json").is_file()
 

@@ -7,17 +7,12 @@ Set SCANNER_GALLERY_VISION_BATCH to control images per Claude call (default: 8).
 from __future__ import annotations
 
 import base64
-import ipaddress
 import json
 import logging
 import os
-import socket
 import threading
 from io import BytesIO
 from typing import Any
-from urllib.parse import urljoin, urlparse
-
-import requests
 
 from backend.vision.equipment_vision import VisionRefusal, is_vision_refusal_text
 
@@ -105,50 +100,8 @@ def _hamming(a: int, b: int) -> int:
 
 
 _MAX_IMAGE_FETCH_REDIRECTS = 5
-
-
-def _is_public_ip(ip: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    return not (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_multicast
-        or addr.is_reserved
-        or addr.is_unspecified
-    )
-
-
-def _unsafe_fetch_url_reason(url: str) -> str | None:
-    """SSRF guard: returns a reason string if `url` must not be fetched, else None.
-
-    Rejects non-http(s) schemes and any hostname that resolves (wholly or
-    partly) to a loopback/link-local/private/reserved IP — this covers
-    internal services and cloud metadata endpoints (e.g. 169.254.169.254).
-    """
-    try:
-        parsed = urlparse(url)
-    except Exception:
-        return "unparseable URL"
-    if parsed.scheme not in ("http", "https"):
-        return f"disallowed scheme {parsed.scheme!r}"
-    hostname = parsed.hostname
-    if not hostname:
-        return "missing host"
-    try:
-        infos = socket.getaddrinfo(hostname, None)
-    except Exception as e:
-        return f"DNS resolution failed: {e}"
-    ips = {info[4][0] for info in infos}
-    if not ips:
-        return "no resolved IPs"
-    for ip in ips:
-        if not _is_public_ip(ip):
-            return f"blocked non-public IP {ip}"
-    return None
+# Decoded bytes kept of one gallery image; a longer body is refused.
+_MAX_IMAGE_FETCH_BYTES = 8 * 1024 * 1024
 
 
 def _fetch_image_b64(url: str, referer: str | None = None) -> str | None:
@@ -156,31 +109,19 @@ def _fetch_image_b64(url: str, referer: str | None = None) -> str | None:
     if referer:
         headers["Referer"] = referer
     try:
-        current_url = url
-        r = None
-        for _ in range(_MAX_IMAGE_FETCH_REDIRECTS + 1):
-            reason = _unsafe_fetch_url_reason(current_url)
-            if reason:
-                logger.debug("Blocked unsafe image URL %s: %s", current_url[:80], reason)
-                return None
-            r = requests.get(
-                current_url,
-                headers=headers,
-                timeout=_FETCH_TIMEOUT,
-                stream=True,
-                allow_redirects=False,
-            )
-            if r.is_redirect or r.is_permanent_redirect:
-                location = r.headers.get("Location")
-                r.close()
-                if not location:
-                    return None
-                current_url = urljoin(current_url, location)
-                continue
-            break
-        else:
-            logger.debug("Too many redirects fetching image: %s", url[:80])
-            return None
+        # The URL comes from a feed: every hop is vetted against the shared address
+        # rule, the connection is pinned to the vetted address, and the body is read
+        # through a byte cap and a deadline.
+        from backend.utils.guarded_fetch import guarded_get
+
+        r = guarded_get(
+            url,
+            headers=headers,
+            timeout=_FETCH_TIMEOUT,
+            max_bytes=_MAX_IMAGE_FETCH_BYTES,
+            max_redirects=_MAX_IMAGE_FETCH_REDIRECTS,
+            deadline_s=30.0,
+        )
         r.raise_for_status()
         raw = r.content
         if len(raw) < 800:
@@ -189,21 +130,27 @@ def _fetch_image_b64(url: str, referer: str | None = None) -> str | None:
         if ct not in ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"):
             if not any(url.lower().endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp")):
                 return None
+        from backend.utils.image_limits import open_image_capped, raw_image_b64
+
         try:
             from PIL import Image
-            img = Image.open(BytesIO(raw)).convert("RGB")
-            w, h = img.size
-            if w < 60 or h < 60:
-                return None
-            # Resize large images to save tokens
-            max_dim = 800
-            if w > max_dim or h > max_dim:
-                img.thumbnail((max_dim, max_dim), Image.LANCZOS)
-            buf = BytesIO()
-            img.save(buf, format="JPEG", quality=75)
-            return base64.b64encode(buf.getvalue()).decode()
-        except Exception:
-            return base64.b64encode(raw[:300_000]).decode()
+        except ImportError:
+            return raw_image_b64(raw)  # no Pillow: forward the bytes, only when they are an image
+        opened = open_image_capped(raw)
+        if opened is None:
+            logger.debug("Unreadable or oversized image skipped: %s", url[:80])
+            return None
+        img = opened.convert("RGB")
+        w, h = img.size
+        if w < 60 or h < 60:
+            return None
+        # Resize large images to save tokens
+        max_dim = 800
+        if w > max_dim or h > max_dim:
+            img.thumbnail((max_dim, max_dim), Image.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=75)
+        return base64.b64encode(buf.getvalue()).decode()
     except Exception as e:
         logger.debug("Image fetch failed %s: %s", url[:80], e)
         return None
@@ -262,22 +209,35 @@ def _classify_batch(
         logger.warning("Claude gallery classification failed: %s", e)
         return fallback
 
-    # Build lookup by seq position
-    seq_map = {seq: (i, u) for seq, (i, u, _) in enumerate(images_b64)}
+    # Which image does each reply entry describe? The system prompt's example numbers
+    # the answers 0..N-1 in order, while each image is also labelled with its ORIGINAL
+    # gallery index ("Image 1 (idx=5):"), so a reply may use either convention. They
+    # coincide when the batch holds indices 0..N-1 (the first batch with nothing
+    # dropped); otherwise a reply whose idx values are not all original indices of
+    # this batch, but do all fit 0..N-1, can only be positional.
+    by_original = {i: u for i, u, _ in images_b64}
+    reply_idx: set[int] = set()
+    for entry in parsed:
+        try:
+            reply_idx.add(int(entry.get("idx", -1)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    positional = (
+        bool(reply_idx)
+        and not reply_idx <= set(by_original)
+        and reply_idx <= set(range(len(images_b64)))
+    )
     result_map: dict[int, tuple[int, str, bool, str]] = {}
     for entry in parsed:
         try:
-            seq_key = int(entry.get("idx", -1))
-            # idx in prompt = original index i, but seq = position in images_b64
-            # Claude gets "idx=i" text, so look up by i value
-            orig_i = seq_key
-            orig_u = None
-            for _seq, (_i, _u, _) in enumerate(images_b64):
-                if _i == orig_i:
-                    orig_u = _u
-                    break
-            if orig_u is None:
-                continue
+            idx = int(entry.get("idx", -1))
+            if positional:
+                orig_i, orig_u, _b64 = images_b64[idx]
+            else:
+                orig_i = idx
+                orig_u = by_original.get(orig_i)
+                if orig_u is None:
+                    continue
             keep = bool(entry.get("keep", True))
             cat = str(entry.get("category") or "unknown")
             qual = str(entry.get("quality") or "unknown").lower()
@@ -285,7 +245,7 @@ def _classify_batch(
                 result_map[orig_i] = (orig_i, orig_u, True, f"{cat}:poor")
             else:
                 result_map[orig_i] = (orig_i, orig_u, keep, cat)
-        except (TypeError, ValueError, KeyError):
+        except (AttributeError, IndexError, TypeError, ValueError, KeyError):
             continue
 
     # Fill in fetched images; keep=True for any that Claude didn't classify

@@ -30,11 +30,14 @@ if __package__ in (None, ""):  # run as a script: make ``backend`` importable
 
 from backend.scanner.loop import bundle  # noqa: E402
 from backend.scanner.loop import requests as req  # noqa: E402
-from backend.scanner.loop.config import MAX_PROPOSAL_BYTES, MAX_REQUEST_BYTES, load_loop_config  # noqa: E402
+from backend.scanner.loop import store as loop_store  # noqa: E402
+from backend.scanner.loop.config import DEALER_ID_RE, MAX_PROPOSAL_BYTES, MAX_REQUEST_BYTES, load_loop_config  # noqa: E402
 
 CANARY_MIN_STAMPED = 0.9
 HISTORY_KEEP = 20
 STATUS_SUFFIX = ".status.json"
+# Row fields outside the canonical twelve that a restore must give back (the base hash ignores them).
+ROLLBACK_EXTRA_KEYS = ("saved_at", "last_ok_at", "field_coverage")
 
 
 # --- files ------------------------------------------------------------------------------------------
@@ -111,8 +114,25 @@ class ApplyIO:
         raise NotImplementedError
 
     def canary(self, dealer_id):  # pragma: no cover - interface
-        """Rescan the dealer once: ``(verdict, stamped_ratio)``."""
+        """Rescan the dealer once: ``(verdict, stamped_ratio)``. ``stamped_ratio`` is the rescan's stamped rows over
+        the dealer's active rows before it, or ``None`` when it cannot be judged (never a made-up 1.0)."""
         raise NotImplementedError
+
+
+def _base_matches(base: str, before) -> bool:
+    """Does the proposal's ``base_canonical_sha256`` name the live set? ``none`` names a dealer without recipe rows."""
+    if before:
+        return base == bundle.canonical_sha256(before)
+    return base in ("none", bundle.canonical_sha256([]))
+
+
+def rollback_rows(before) -> list:
+    """The rows to restore: the canonical twelve keys of each row plus the stamps the hash leaves out, as stored."""
+    rows = json.loads(bundle.canonical_recipe_bytes(before))
+    for row, original in zip(rows, before):
+        if isinstance(original, dict):
+            row.update({key: original[key] for key in ROLLBACK_EXTRA_KEYS if key in original})
+    return rows
 
 
 def apply_proposal(io, request_id: str, dealer_id: str, proposal: dict, rollback_dir: Path):
@@ -125,8 +145,10 @@ def apply_proposal(io, request_id: str, dealer_id: str, proposal: dict, rollback
         before = io.current_rows(dealer_id)
     except Exception as exc:  # noqa: BLE001
         return "failed", "executor_error", "cannot read the current recipes: " + type(exc).__name__
-    if bundle.canonical_sha256(before) != proposal["base_canonical_sha256"]:
+    if not _base_matches(proposal["base_canonical_sha256"], before):
         return "rejected", "base_changed", "the recipe set changed since the proposal was written"
+    if proposal.get("scan_hints"):  # nothing writes hints yet: say so instead of reporting an applied no-op
+        return "rejected", "schema", "scan_hints are not applied by this tick; send the recipes with empty scan_hints"
     rows = proposal["recipes"]
     try:
         verdict = io.gate(dealer_id, rows)
@@ -136,7 +158,7 @@ def apply_proposal(io, request_id: str, dealer_id: str, proposal: dict, rollback
         return "rejected", "validation_reject", "the validation gate rejected the proposed set"
     rollback_dir.mkdir(parents=True, exist_ok=True)
     rollback = rollback_dir / (request_id + "." + dealer_id + ".json")
-    rollback.write_bytes(bundle.canonical_recipe_bytes(before) if before else b"[]\n")
+    rollback.write_bytes((json.dumps(rollback_rows(before), indent=1, sort_keys=True) + "\n").encode("utf-8"))
     raw_before = json.loads(rollback.read_text(encoding="utf-8"))
     try:
         io.save(dealer_id, rows)
@@ -148,10 +170,13 @@ def apply_proposal(io, request_id: str, dealer_id: str, proposal: dict, rollback
     except Exception as exc:  # noqa: BLE001
         _restore(io, dealer_id, raw_before)
         return "rolled_back", "canary_fail", "the canary rescan did not run: " + type(exc).__name__
-    if canary_verdict not in ("ok", "uncertain") or stamped < CANARY_MIN_STAMPED:
+    shown = "n/a" if stamped is None else format(stamped, ".2f")
+    if canary_verdict not in ("ok", "uncertain") or stamped is None or stamped < CANARY_MIN_STAMPED:
+        # a ratio that could not be read after a rescan is not a pass: the apply is not kept on the live verdict alone
         _restore(io, dealer_id, raw_before)
-        return "rolled_back", "canary_fail", "canary verdict " + str(canary_verdict) + ", stamped " + format(stamped, ".2f")
-    return "done", "", "applied; canary " + str(canary_verdict) + ", stamped " + format(stamped, ".2f")
+        why = ", the stamped ratio could not be read" if stamped is None else ""
+        return "rolled_back", "canary_fail", "canary verdict " + str(canary_verdict) + ", stamped " + shown + why
+    return "done", "", "applied; canary " + str(canary_verdict) + ", stamped " + shown
 
 
 def _restore(io, dealer_id, rows) -> None:
@@ -232,6 +257,11 @@ def process(clone: Path, ledger_path: Path, config, ctx: dict, executors: dict, 
             _reject(clone, name, request["kind"], request["dealers"], verdict.code, verdict.detail, now, log, tick_id,
                     sha, verdict.per_dealer)
             counts["rejected"] += 1
+        elif request["kind"] not in executors:  # a kind the tick has no executor for never runs a stand-in
+            _reject(clone, name, request["kind"], request["dealers"], "rate_limited",
+                    "kind not available: this tick has no " + request["kind"] + " executor", now, log, tick_id, sha,
+                    {d: "rate_limited" for d in request["dealers"]})
+            counts["rejected"] += 1
         else:
             accepted.append((name, request, sha))
 
@@ -246,7 +276,11 @@ def process(clone: Path, ledger_path: Path, config, ctx: dict, executors: dict, 
         try:
             if request["proposal"]:
                 proposal = req.parse_proposal(_read_regular(clone / request["proposal"], MAX_PROPOSAL_BYTES), dealers[0])
-            state, code, detail = executors[kind](name, request, proposal)
+            if proposal is not None and _recipe_host_refused(proposal, dealers[0], ctx):
+                state, code, detail = "rejected", "blocked_egress", (
+                    "a recipe URL is not on the dealer's site or on a host the stored recipes already use")
+            else:
+                state, code, detail = executors[kind](name, request, proposal)
         except (req.ParseError, OSError):
             state, code, detail = "rejected", "schema", "the proposal is missing or does not parse"
         except Exception as exc:  # noqa: BLE001
@@ -256,6 +290,17 @@ def process(clone: Path, ledger_path: Path, config, ctx: dict, executors: dict, 
         counts["ran"] += 1
     write_fix_cycles(clone, events, config, now)
     return counts
+
+
+def _recipe_host_refused(proposal, dealer_id, ctx) -> bool:
+    """True when a recipe of *proposal* points at a host that is neither the dealer's own site nor a host some
+    stored recipe already uses. Applies when the wrapper supplies ``ctx["recipe_hosts"]`` (``{dealer_id: domains}``)
+    and ``ctx["platform_hosts"]``: a replay sends the recipe's headers and body to that host from Railway's egress."""
+    bound = ctx.get("recipe_hosts")
+    if bound is None:
+        return False
+    allowed = set(bound.get(dealer_id) or ()) | set(ctx.get("platform_hosts") or ())
+    return bool(req.hosts_outside(proposal, allowed))
 
 
 def _reject(clone, name, kind, dealers, code, detail, now, log, tick_id, sha, per_dealer=None):
@@ -292,8 +337,13 @@ def write_fix_cycles(clone: Path, events: list, config, now) -> None:
 
 
 def build_executors(config, io, probe_rescan, rollback_dir: Path) -> dict:
-    """The four executors. ``probe_rescan(kind, dealers)`` returns ``(ok, detail)``. ``apply`` exists only when the
-    config lists it; the tick never builds an executor for a kind the owner has not switched on."""
+    """The executors by kind. ``probe_rescan(kind, dealers)`` returns ``(ok, detail)`` and backs ``rescan``. ``apply``
+    exists only when the config lists it; the tick never builds an executor for a kind the owner has not switched on.
+
+    ``probe`` has no executor yet: the documented probe is a read-only discovery probe that writes no car rows
+    (card L21), and running the scan pipeline in its place would write inventory, run while the hold latch is set and
+    skip the scan budget. ``process`` rejects a request of a kind that has no executor.
+    """
 
     def run_scan(name, request, proposal):
         ok, detail = probe_rescan(request["kind"], request["dealers"])
@@ -309,7 +359,7 @@ def build_executors(config, io, probe_rescan, rollback_dir: Path) -> dict:
     def apply(name, request, proposal):
         return apply_proposal(io, name, request["dealers"][0], proposal, rollback_dir)
 
-    out = {"probe": run_scan, "rescan": run_scan, "validate": validate}
+    out = {"rescan": run_scan, "validate": validate}
     if "apply" in config.kinds:
         out["apply"] = apply
     return out
@@ -329,9 +379,18 @@ def seed_config(store) -> None:
 
 
 def sync_down(store, clone: Path) -> None:
-    """Write the requests, proposals and config of the store under ``clone`` (replacing what was there)."""
+    """Write the requests, proposals and config of the store under ``clone`` (replacing what was there).
+
+    A ``*.status.json`` written by an earlier tick whose upload did not happen (a store error, a crash or a timeout
+    after ``process``) is kept and put back when the store has no status for that request; ``sync_up`` then stores it.
+    The ledger already says the request finished, so ``process`` would never write that status again.
+    """
     import shutil
 
+    unsent = {}
+    for status in sorted((clone / "requests").glob("*" + STATUS_SUFFIX)):
+        if status.is_file() and not status.is_symlink():
+            unsent[status.name] = status.read_bytes()
     for folder in ("requests", "proposals", "config"):
         shutil.rmtree(clone / folder, ignore_errors=True)
     for prefix in ("requests/", "proposals/", "config/"):
@@ -341,6 +400,24 @@ def sync_down(store, clone: Path) -> None:
                 target = clone / entry.path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+    for name, data in unsent.items():
+        status = clone / "requests" / name
+        request = clone / "requests" / (name[: -len(STATUS_SUFFIX)] + ".json")
+        if request.is_file() and not status.exists():  # the store's own copy wins; no request, no status
+            status.write_bytes(data)
+
+
+def publish_roster(store, dealer_ids) -> bool:
+    """Store ``config/roster.json``, the dealer ids this tick knows, so the API refuses proposals and dealer notes for
+    any other id. Best effort and never an empty roster; returns whether the stored file changed."""
+    ids = sorted({d for d in dealer_ids if isinstance(d, str) and DEALER_ID_RE.fullmatch(d)})
+    if not ids:
+        return False
+    try:
+        return bool(store.put(loop_store.ROSTER_PATH, loop_store.roster_bytes(ids), "railway"))
+    except loop_store.StoreError as exc:
+        print("ops_tick: roster not published: " + str(exc), file=sys.stderr)
+        return False
 
 
 def sync_up(store, clone: Path) -> int:
@@ -377,6 +454,7 @@ def main(argv=None, env=None) -> int:
     from backend.scripts import ops_tick_wiring as wiring  # real effects: store, gate, pipeline
 
     io, probe_rescan, ctx = wiring.build(env, config, clone)
+    publish_roster(store, ctx.get("manifest_ids") or ())
     executors = build_executors(config, io, probe_rescan, base / "rollback")
     counts = process(clone, base / "ledger.jsonl", config, ctx, executors, now, base / "rollback")
     counts["stored"] = sync_up(store, clone)

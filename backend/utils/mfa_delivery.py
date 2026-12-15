@@ -63,6 +63,23 @@ def send_transactional_email(
     """Send a plain-text transactional email (verification links, etc.)."""
     mode = _send_mode()
     if mode in ("log", "test"):
+        if is_production_env():
+            # Log/test mode writes the whole message (reset and verification links included) to
+            # the application log and sends nothing. Production refuses it and never logs the body.
+            log_mfa_action(
+                event="delivery.email",
+                surface=log_surface,
+                fields={
+                    "delivery_mode": mode,
+                    "result": "refused_in_production",
+                    "to_email": to_email,
+                    "subject": subject[:120],
+                },
+            )
+            raise RuntimeError(
+                f"MFA_DELIVERY_MODE={mode} is not allowed when FLASK_ENV=production; "
+                "unset it or set smtp (with RESEND_API_KEY or SMTP_HOST configured)."
+            )
         _log.info("[email] to=%s subject=%s body=%s", to_email, subject, text)
         log_mfa_action(
             event="delivery.email",

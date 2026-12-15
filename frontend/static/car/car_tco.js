@@ -228,12 +228,10 @@ window.CarPage = window.CarPage || {};
         updateTcoCostLegend(scenarios);
 
         const surface = CP.setupHiDpiCanvas(canvas, ".tco-cost-chart-frame");
-        if (!surface) {
-            requestAnimationFrame(function () {
-                renderTcoCostCurve(o);
-            });
-            return;
-        }
+        // No surface means the frame has no layout width yet (the Specs panel is hidden). Do not
+        // poll for one: the ResizeObserver in initTcoCostChart (and the Specs tab handler in
+        // car_page.js, for browsers without one) redraws as soon as the panel is shown.
+        if (!surface) return;
 
         const mileageSteps = buildTcoMileageSteps(o.startMileage || 0, TCO_ANNUAL_MILES);
         const series = buildTcoCostSeries(scenarios, o, isEv);
@@ -277,6 +275,10 @@ window.CarPage = window.CarPage || {};
                 renderTcoCostCurve(_tcoCostRenderCtx);
             }
         });
+    }
+
+    function redrawTcoCostCurve() {
+        if (_tcoCostRenderCtx) renderTcoCostCurve(_tcoCostRenderCtx);
     }
 
     function syncTcoCostCurveRender(opts) {
@@ -667,4 +669,5 @@ window.CarPage = window.CarPage || {};
 
     CarPage.initTcoIntelligence = initTcoIntelligence;
     CarPage.initTcoCostChart = initTcoCostChart;
+    CarPage.redrawTcoCostCurve = redrawTcoCostCurve;
 })(window.CarPage, window.CP);

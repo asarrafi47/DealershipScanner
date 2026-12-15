@@ -114,7 +114,7 @@
                         {% endif %}
                         {% if u.id != self_user_id %}
                         <form method="post" style="display:inline"
-                            onsubmit="return confirm('Delete user #{{ u.id }} ({{ u.username }})?');">
+                            data-confirm="Delete user #{{ u.id }} ({{ u.username }})?">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                             <input type="hidden" name="user_id" value="{{ u.id }}">
                             <input type="hidden" name="q" value="{{ search }}">

@@ -802,6 +802,31 @@ def get_attachment(attachment_id: int) -> dict[str, Any] | None:
         conn.close()
 
 
+def comment_is_public(scope: str, comment_id: int) -> bool:
+    """True when the comment exists, is not soft-deleted and was not hidden by flags.
+
+    The serving route asks this before it hands out a comment's photo, so a photo goes away
+    with the text that was hidden (``flag_comment`` sets ``is_hidden`` at the flag threshold).
+    """
+    try:
+        table, _subject_col = _scope_spec(scope)
+    except CommentError:
+        return False
+    conn = get_conn()
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT is_hidden, deleted_at FROM {table} WHERE id = ?", (int(comment_id),)
+        )
+        row = cur.fetchone()
+    except Exception:
+        return False
+    finally:
+        conn.close()
+    return bool(row) and not row["is_hidden"] and row["deleted_at"] is None
+
+
 def add_attachments(
     scope: str, comment_id: int, user_id: int, items: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:

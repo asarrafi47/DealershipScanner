@@ -319,8 +319,14 @@ def api_auth_login():
     if not allow_request(f"login:{_login_ip_key(ip)}", max_events=Config.RATE_LIMIT_LOGIN_PER_MIN, window_seconds=60.0):
         return jsonify({"ok": False, "error": "rate_limited"}), 429
     data = request.get_json(silent=True) or {}
-    login_input = (data.get("login") or "").strip()
-    attempts = submitted_password_attempts(data.get("password"))
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    login_raw = data.get("login") or ""
+    password_raw = data.get("password") or ""
+    if not isinstance(login_raw, str) or not isinstance(password_raw, str):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    login_input = login_raw.strip()
+    attempts = submitted_password_attempts(password_raw)
     if not login_input or not attempts:
         return jsonify({"ok": False, "error": "missing_credentials"}), 400
     slot = _reserve_login_slot(login_input)
@@ -351,13 +357,26 @@ def api_auth_register():
 
     from backend.auth.app_registration import register_general_app_user
 
-    plan = (data.get("plan") or "free").strip().lower()
+    # A JSON body can carry a number or a list where text belongs: answer 400, never a 500.
+    fields = {key: data.get(key) or "" for key in ("plan", "username", "email", "password")}
+    if not all(isinstance(value, str) for value in fields.values()):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "validation_error",
+                    "message": "Username, email, password and plan must be text.",
+                }
+            ),
+            400,
+        )
+    plan = (fields["plan"] or "free").strip().lower()
     if not Config.billing_stripe_enabled():
         plan = "free"
     uid, err_code, err_msg, wants_premium = register_general_app_user(
-        (data.get("username") or "").strip(),
-        (data.get("email") or "").strip(),
-        (data.get("password") or "").strip(),
+        fields["username"].strip(),
+        fields["email"].strip(),
+        fields["password"].strip(),
         plan=plan,
         min_password_len=Config.MIN_PASSWORD_LENGTH,
     )

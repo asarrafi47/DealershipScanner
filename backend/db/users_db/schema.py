@@ -5,7 +5,7 @@ from backend.db.password_hash import hash_password, verify_password
 from backend.utils.roles import ROLE_ADMIN
 from backend.utils.runtime_env import is_production_env
 
-from ._common import _users_select_columns, get_conn
+from ._common import _users_select_columns, get_conn, is_db_error, is_integrity_error
 
 
 def _env_admin_set_clause(cursor: sqlite3.Cursor) -> str:
@@ -197,7 +197,11 @@ def init_users_db():
             cursor.execute(
                 f"CREATE UNIQUE INDEX IF NOT EXISTS {idx_name} ON users({expr})"
             )
-        except sqlite3.IntegrityError:
+        except Exception as ex:
+            # By class name: under SQLCipher this is not a sqlite3.IntegrityError, and
+            # boot must log the colliding accounts and carry on rather than crash.
+            if not is_integrity_error(ex):
+                raise
             cursor.execute(
                 f"SELECT {expr}, COUNT(*) FROM users GROUP BY {expr} HAVING COUNT(*) > 1"
             )
@@ -260,8 +264,9 @@ def init_users_db():
                 is_legacy_default = False
             if is_legacy_default and not allow_default:
                 cursor.execute("DELETE FROM users WHERE id = ?", (int(uid),))
-    except sqlite3.Error:
-        pass
+    except Exception as ex:
+        if not is_db_error(ex):
+            raise
 
     if allow_default and (not is_production_env()):
         default_pw = hash_password("password")
@@ -288,8 +293,9 @@ def init_users_db():
         cursor.execute(
             "UPDATE users SET role = 'dealer_staff' WHERE (role IS NULL OR trim(role) = '')"
         )
-    except sqlite3.Error:
-        pass
+    except Exception as ex:
+        if not is_db_error(ex):
+            raise
 
     conn.commit()
     conn.close()

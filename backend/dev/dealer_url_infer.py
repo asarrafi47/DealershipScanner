@@ -5,11 +5,9 @@ Used by the developer console; not a guarantee of correctness — always review 
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import re
-import socket
 from urllib.parse import urlparse
 
 import requests
@@ -96,28 +94,32 @@ def normalize_root_url(url: str) -> str:
     return root
 
 
-def _host_blocked(hostname: str) -> bool | str:
-    """Return False if allowed, or a short reason string if blocked."""
+def _host_blocked(hostname: str, *, resolve: bool = False) -> bool | str:
+    """Return False if allowed, or a short reason string if blocked.
+
+    Uses the shared outbound address rule (``outbound_url``): private-use names,
+    every literal that is not globally reachable (CGNAT and mapped IPv6 included),
+    and, with *resolve*, any name that resolves to such an address or does not
+    resolve at all.
+    """
+    from backend.utils.outbound_url import destination_host_blocked, destination_host_blocked_after_dns
+
+    blocked = destination_host_blocked_after_dns(hostname) if resolve else destination_host_blocked(hostname)
+    if not blocked:
+        return False
     h = hostname.strip().lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
         return "localhost targets are not allowed"
-    try:
-        infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
-    except socket.gaierror:
-        return False
-    for fam, _, _, _, sockaddr in infos:
-        if fam not in (socket.AF_INET, socket.AF_INET6):
-            continue
-        ip_str = sockaddr[0]
+    if resolve and not destination_host_blocked(hostname):
+        # The name passed the literal rule and was still refused: it either has no address
+        # (usually a typo) or resolves privately. Only the second is a private address.
+        import socket
+
         try:
-            ip = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
-        if ip.is_loopback or ip.is_private or ip.is_link_local:
-            return "That host resolves to a private or loopback address"
-        if ip.is_multicast or ip.is_reserved:
-            return "That host resolves to a non-public address"
-    return False
+            socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError):
+            return "That host does not resolve to an address — check the spelling of the web address"
+    return "That host resolves to a private or loopback address"
 
 
 def _is_strong_dealer_dot_com_ddc(html: str) -> bool:
@@ -365,6 +367,7 @@ def extract_from_html(final_url: str, html: str) -> dict:
 
 
 _MAX_PASTED_HTML = 3_000_000  # bytes (UTF-8)
+_MAX_FETCHED_HTML = 6_000_000  # decoded bytes kept of a fetched homepage
 
 
 def infer_dealer_from_url(
@@ -390,7 +393,9 @@ def infer_dealer_from_url(
         return {"ok": False, "error": str(e)}
 
     parsed = urlparse(root)
-    blocked = _host_blocked(parsed.hostname or "")
+    # Pasted HTML is never fetched, so only the literal host rule applies there; a fetch
+    # also resolves the name (and every redirect hop is vetted again below).
+    blocked = _host_blocked(parsed.hostname or "", resolve=html is None)
     if blocked:
         return {"ok": False, "error": blocked}
 
@@ -415,8 +420,7 @@ def infer_dealer_from_url(
         )
         return extracted
 
-    session = requests.Session()
-    session.headers.update(
+    fetch_headers = (
         {
             "User-Agent": _USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -434,7 +438,19 @@ def infer_dealer_from_url(
         }
     )
     try:
-        r = session.get(root, timeout=timeout, allow_redirects=True)
+        from backend.utils.guarded_fetch import FetchBlocked, FetchUnresolved, guarded_get
+
+        try:
+            r = guarded_get(
+                root, headers=fetch_headers, timeout=timeout, max_bytes=_MAX_FETCHED_HTML, truncate=True,
+            )
+        except FetchUnresolved as e:
+            # A typo in the address is not a private address: say what is wrong.
+            logger.info("infer_dealer_from_url host did not resolve: %s", e)
+            return {"ok": False, "error": "That host does not resolve to an address — check the spelling of the web address"}
+        except FetchBlocked as e:
+            logger.info("infer_dealer_from_url fetch refused: %s", e)
+            return {"ok": False, "error": "That host resolves to a private or loopback address"}
         r.raise_for_status()
         ct = (r.headers.get("content-type") or "").lower()
         if "html" not in ct and "text/" not in ct:
@@ -446,7 +462,7 @@ def infer_dealer_from_url(
         if not final.startswith(("http://", "https://")):
             return {"ok": False, "error": "Unexpected redirect target"}
         fp = urlparse(final)
-        fb = _host_blocked(fp.hostname or "")
+        fb = _host_blocked(fp.hostname or "")  # every hop was already vetted by the fetch
         if fb:
             return {"ok": False, "error": fb}
         text = r.text or ""

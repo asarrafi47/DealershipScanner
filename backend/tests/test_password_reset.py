@@ -52,6 +52,24 @@ def test_request_and_complete_reset(reset_env) -> None:
     assert not authenticate_app_user("reset@example.com", "oldpassword1")
 
 
+def test_reset_token_is_single_use(reset_env) -> None:
+    """A used reset link must stop working: complete_password_reset clears the stored hash."""
+    uid = save_user("replay", "replay@example.com", "oldpassword1", role="general_user")
+    token = "replay-token-xyz"
+    token_hash = hash_reset_token(token)
+    set_user_password_reset_token(uid, token_hash, int(time.time()) + 3600)
+    assert get_user_id_by_password_reset_token_hash(token_hash) == uid
+
+    ok, _msg = complete_password_reset(token=token, new_password="newpassword9")
+    assert ok is True
+    assert get_user_id_by_password_reset_token_hash(token_hash) is None
+
+    ok2, _msg2 = complete_password_reset(token=token, new_password="attackerpass9")
+    assert ok2 is False
+    assert authenticate_app_user("replay@example.com", "newpassword9")
+    assert not authenticate_app_user("replay@example.com", "attackerpass9")
+
+
 def test_complete_rejects_expired_token(reset_env) -> None:
     uid = save_user("expired", "exp@example.com", "oldpassword1", role="general_user")
     token = "expired-token"

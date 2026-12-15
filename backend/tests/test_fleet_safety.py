@@ -244,9 +244,12 @@ def test_crashed_holder_releases_the_lease(pg_db, fleet_env, monkeypatch):
     monkeypatch.setattr(fs, "load_roster", lambda: ["a-com"])
     _stub_shards(monkeypatch)
     holder = _spawn_holder()
-    assert fs.acquire_fleet_lease() is None
-    holder.send_signal(signal.SIGKILL)  # a crash: no clean unlock
-    holder.wait()
+    try:
+        assert fs.acquire_fleet_lease() is None
+        holder.send_signal(signal.SIGKILL)  # a crash: no clean unlock
+    finally:
+        holder.kill()  # a failed assertion must not leave the holder sleeping for 120 s
+        holder.wait()
     for _ in range(50):  # the server notices the dead socket within moments
         lease = fs.acquire_fleet_lease()
         if lease:

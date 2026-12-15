@@ -40,6 +40,8 @@ def _lock_holder_alive() -> int | None:
     pid = int(m.group(0))
     try:
         os.kill(pid, 0)
+    except PermissionError:
+        return pid  # alive, just owned by another user (scan_lock._pid_alive agrees)
     except OSError:
         return None
     return pid
@@ -69,6 +71,9 @@ def run_discovery_capture(dealer_id: str, timeout_sec: int = 900) -> dict[str, A
     env.pop("SCANNER_ALLOW_BROWSER", None)  # the probe sets it for itself
     env["DEALER_LOGS_ROOT"] = str(LOG_ROOT)  # the probe's discovery.md is this run's discovery.md
     t0 = time.time()
+    # Reports from earlier days stay in this directory: only a report the probe
+    # writes during THIS call describes this run.
+    before_caps = set(marker_dir.glob("capture_*.json"))
     try:
         proc = subprocess.run([py, "-m", "backend.scripts.discovery_probe", "--no-paths", "--browser-capture", "--dealers", dealer_id],
                               cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout_sec)
@@ -76,7 +81,7 @@ def run_discovery_capture(dealer_id: str, timeout_sec: int = 900) -> dict[str, A
     except subprocess.TimeoutExpired:
         return {"error": f"capture timed out after {timeout_sec}s", "recipes_after": 0, "seconds": round(time.time() - t0)}
     out: dict[str, Any] = {"seconds": round(time.time() - t0), "rc": proc.returncode, "stdout_tail": tail, "recipes_after": 0}
-    caps = sorted(marker_dir.glob("capture_*.json"))
+    caps = sorted(set(marker_dir.glob("capture_*.json")) - before_caps)
     if caps:
         try:
             cap = json.loads(caps[-1].read_text())
@@ -84,6 +89,8 @@ def run_discovery_capture(dealer_id: str, timeout_sec: int = 900) -> dict[str, A
             out["endpoints"] = len(cap.get("endpoints") or [])
         except Exception as exc:  # noqa: BLE001
             out["error"] = f"capture report unreadable: {str(exc)[:80]}"
+    elif proc.returncode != 0:
+        out["error"] = f"probe exited {proc.returncode} without a capture report"
     print(f"discover {dealer_id:36s} {json.dumps(out)[:220]}", flush=True)
     return out
 

@@ -64,10 +64,15 @@ subtraction.
 """
 from __future__ import annotations
 
+import logging
 import os
+import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 #: Bounds on any MSRP we are willing to print, whichever source produced it.
 #: Matches the band ``_parse_msrp_from_sticker_text`` already applies, so the
@@ -304,33 +309,62 @@ def resolve_display_msrp(
 
 _BAND_CACHE: dict[tuple, tuple[int, int, int]] = {}
 _BAND_LOADED = False
+#: ``time.monotonic()`` before which a failed load is not retried, so a dead
+#: database is not queried on every page render.
+_BAND_RETRY_AT = 0.0
+_BAND_RETRY_AFTER_S = 60.0
+_BAND_LOCK = threading.Lock()
 
 
 def _load_bands() -> None:
-    """Load trim_msrp_bands once. Absent table or DB simply disables the check."""
-    global _BAND_LOADED
-    if _BAND_LOADED:
-        return
-    _BAND_LOADED = True
-    try:
-        from backend.db.inventory_pg import is_inventory_postgres, pg_connect
+    """Load trim_msrp_bands once. Absent table or DB simply disables the check.
 
-        if not is_inventory_postgres():
+    The loaded flag is set only after a successful read, so a transient failure
+    (pool not ready at cold start, statement timeout) is retried after
+    ``_BAND_RETRY_AFTER_S`` instead of disabling the check for the life of the
+    process. The table is built in a local dict and published in one step, so a
+    concurrent caller never sees a half-filled cache; a caller that arrives while
+    another thread is loading skips the check for that call rather than waiting.
+    """
+    global _BAND_LOADED, _BAND_RETRY_AT
+    if _BAND_LOADED or time.monotonic() < _BAND_RETRY_AT:
+        return
+    if not _BAND_LOCK.acquire(blocking=False):
+        return
+    try:
+        if _BAND_LOADED or time.monotonic() < _BAND_RETRY_AT:
             return
-        conn = pg_connect()
         try:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT year, make, model, trim, msrp_min, msrp_max, observations "
-                "FROM trim_msrp_bands"
+            from backend.db.inventory_pg import is_inventory_postgres, pg_connect
+
+            if not is_inventory_postgres():
+                _BAND_LOADED = True
+                return
+            bands: dict[tuple, tuple[int, int, int]] = {}
+            conn = pg_connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT year, make, model, trim, msrp_min, msrp_max, observations "
+                    "FROM trim_msrp_bands"
+                )
+                for year, make, model, trim, lo, hi, n in cur.fetchall():
+                    key = (int(year), str(make).lower(), str(model).lower(), str(trim or "").lower())
+                    bands[key] = (int(lo), int(hi), int(n))
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - a sanity check must never break a page render
+            _BAND_RETRY_AT = time.monotonic() + _BAND_RETRY_AFTER_S
+            logger.warning(
+                "trim_msrp_bands load failed; MSRP plausibility check skipped, retrying in %ds",
+                int(_BAND_RETRY_AFTER_S),
+                exc_info=True,
             )
-            for year, make, model, trim, lo, hi, n in cur.fetchall():
-                key = (int(year), str(make).lower(), str(model).lower(), str(trim or "").lower())
-                _BAND_CACHE[key] = (int(lo), int(hi), int(n))
-        finally:
-            conn.close()
-    except Exception:  # noqa: BLE001 - a sanity check must never break a page render
-        pass
+            return
+        _BAND_CACHE.update(bands)
+        _BAND_LOADED = True
+    finally:
+        _BAND_LOCK.release()
 
 
 def implausible_for_trim(car: dict[str, Any], msrp: float | int | None) -> str | None:

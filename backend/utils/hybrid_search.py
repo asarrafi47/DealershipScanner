@@ -27,6 +27,7 @@ from functools import lru_cache
 from typing import Any
 
 from backend.db.inventory_db import search_cars
+from backend.db.repositories.search.where import MAX_EQUIPMENT_NEEDLES
 from backend.utils.field_clean import compute_data_quality_score
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ def _semantic_car_ids(query_text: str, n_results: int) -> list[int]:
 
 # Full VIN: no I, O, Q; spaces ignored (NHTSA 17 character standard).
 _LISTING_VIN_FULL_RE = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$", re.I)
-_LISTING_ID_PREFIX_RE = re.compile(r"^(?:#|(?:id|car|carid)\s*:\s*)(\d{1,10})\s*$", re.I)
+_LISTING_ID_PREFIX_RE = re.compile(r"^(?:#|(?:id|car|carid)\s*:\s*)([0-9]{1,10})\s*$", re.I)
 
 
 def _normalize_listings_vin_query(q: str) -> str | None:
@@ -63,7 +64,8 @@ def _parse_listings_car_id_query(q: str) -> list[int] | None:
     if m:
         n = int(m.group(1))
         return [n] if n > 0 else None
-    if s.isdigit() and 1 <= len(s) <= 10:
+    # ASCII only: str.isdigit() is also True for superscripts, which int() rejects.
+    if s.isascii() and s.isdigit() and 1 <= len(s) <= 10:
         n = int(s)
         # A bare 4-digit value in the plausible model-year range (e.g. "2020") is
         # almost always a year filter, not a listing id. Require a '#'/'id:' prefix
@@ -329,7 +331,7 @@ def flask_request_to_search_cars_kwargs(request: Any) -> dict[str, Any]:
             return None
 
     pkg_needle = scalar("package_contains") or scalar("pkg")
-    package_filters = [v.strip() for v in g("package") if v.strip()]
+    package_filters = [v.strip() for v in g("package") if v.strip()][:MAX_EQUIPMENT_NEEDLES]
     eng_l_min = scalar("engine_l_min") or scalar("engine_displacement_l_min")
     eng_l_max = scalar("engine_l_max") or scalar("engine_displacement_l_max")
     interior_bucket_filters: list[str] = []

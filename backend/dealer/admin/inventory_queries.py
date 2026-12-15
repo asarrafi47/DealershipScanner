@@ -41,7 +41,8 @@ def _scope_sql(profile: dict[str, Any]) -> tuple[str, tuple[Any, ...]]:
     """
     Return SQL predicate (no leading ``AND``) plus bind values for dealer scoping.
 
-    ``admin``: empty predicate. ``dealer_staff`` without dealer/registry: ``0`` (no rows).
+    ``admin``: empty predicate. ``dealer_staff`` without dealer/registry: ``1 = 0`` (no rows; a boolean
+    expression, because Postgres rejects a bare integer as a ``WHERE`` / ``AND`` operand).
     """
     role = (profile.get("role") or "dealer_staff").strip().lower()
     if role == "admin":
@@ -62,7 +63,7 @@ def _scope_sql(profile: dict[str, Any]) -> tuple[str, tuple[Any, ...]]:
         except (TypeError, ValueError):
             pass
     if not parts:
-        return "0", ()
+        return "1 = 0", ()
     if len(parts) == 1:
         return parts[0], tuple(vals)
     return "(" + " OR ".join(parts) + ")", tuple(vals)
@@ -177,7 +178,7 @@ def list_inventory_rows(
         where_parts.append(pred)
         params.extend(pred_bind)
 
-    where_sql = " AND ".join(where_parts) if where_parts else "1"
+    where_sql = " AND ".join(where_parts) if where_parts else "1 = 1"
 
     sort_map = {
         "price": "price",
@@ -245,7 +246,8 @@ def export_inventory_rows(profile: dict[str, Any], *, limit: int = 5000) -> list
         f"""
         SELECT id, vin, stock_number, year, make, model, trim, condition, mileage, price, msrp,
                dealer_id, dealer_name, scraped_at, first_seen_at, last_price_change_at,
-               listing_active, data_quality_score, source_url, dealer_url
+               listing_active, data_quality_score, source_url, dealer_url,
+               gallery, exterior_color, interior_color, description, packages
         FROM cars
         WHERE {where_sql}
         ORDER BY dealer_id, make, model, vin

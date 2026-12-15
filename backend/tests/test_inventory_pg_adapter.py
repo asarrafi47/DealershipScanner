@@ -308,6 +308,10 @@ def test_or_ignore_terminator_inside_a_literal_is_kept():
 
 
 def test_unmapped_or_replace_warns_and_passes_through(caplog):
+    # The adapter memoizes and warns once per statement, and the sweep over every DML literal in
+    # the repo (which includes this very string) adapts it too: whichever runs first would eat the
+    # warning in a shuffled order. Start from an empty memo.
+    adapt_sql_for_postgres_execute.cache_clear()
     sql = "INSERT OR REPLACE INTO haiku_spec_cache (cache_key, make) VALUES (?, ?)"
     with caplog.at_level(logging.WARNING, logger="backend.db.inventory_pg"):
         out = adapt_sql_for_postgres_execute(sql)

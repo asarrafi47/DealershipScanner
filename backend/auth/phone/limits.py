@@ -35,11 +35,23 @@ REAL_SEND_OUTCOMES = ("pending", "sent")
 # definite vendor refusal is recorded at 0 and uses none of the day's sends.
 COSTED_SEND_OUTCOMES = ("provider_error",)
 # Rows a number is charged for: real texts and vendor refusals of a real attempt. Turnstile,
-# limit and cap refusals are left out, so a stranger cannot use up someone else's number.
+# limit and cap refusals are left out. The per-number limits count only rows from the asking
+# source (its device, or its address group), so sends asked for elsewhere do not use up this
+# requester's allowance; ``phone_all_sources_per_day`` bounds the texts to one number from every
+# source together.
 PHONE_COUNTED_OUTCOMES = ("pending", "sent", "provider_error", "blocked_voip")
 # Rows a source (address, device, address group) is charged for: everything it asked for except
 # the outcomes that cost nothing and are not the person's fault (card S6 (e)).
 SOURCE_EXCLUDED_OUTCOMES = ("unavailable", "blocked_cap")
+# The address-group counters (``prefix_per_day`` and the no-cookie group limit) are shared by everyone
+# behind one /24 or /48, so they also leave out a refused Turnstile token, which costs nothing and needs
+# no solve; the same request still counts against its own address and device.
+GROUP_EXCLUDED_OUTCOMES = SOURCE_EXCLUDED_OUTCOMES + ("blocked_turnstile",)
+# Lookups that ended in a refused line (VoIP, landline). Their cost is kept on the row, but it is
+# budgeted apart from the day's text spend (``Limits.refused_lookup_cents_per_day``), so refused lookups
+# can neither use up the spend cap nor grow without bound. The budget closes only the new-number pool: the
+# reserved seller pool and numbers that already have an account are never held by it.
+REFUSED_LOOKUP_OUTCOMES = ("blocked_voip",)
 
 BLOCKED_LIMIT = "blocked_limit"
 BLOCKED_CAP = "blocked_cap"
@@ -75,12 +87,14 @@ class Limits:
     daily_spend_cap_cents: int = 300
     phone_per_15min: int = 2
     phone_per_day: int = 3
+    phone_all_sources_per_day: int = 6
     ip_per_hour: int = 3
     ip_per_day: int = 5
     device_per_day: int = 3
     prefix_per_day: int = 6
     no_cookie_prefix_per_day: int = 2
     new_pool_prefix_per_day: int = 2
+    refused_lookup_cents_per_day: int = 100
     new_number_share_pct: int = 50
     resend_share_pct: int = 20
     dealer_share_pct: int = 10
@@ -115,12 +129,14 @@ def load_limits() -> Limits:
         daily_spend_cap_cents=int(g("sms.daily_spend_cap_cents")),
         phone_per_15min=int(g("sms.phone_per_15min")),
         phone_per_day=int(g("sms.phone_per_day")),
+        phone_all_sources_per_day=int(g("sms.phone_all_sources_per_day")),
         ip_per_hour=int(g("sms.ip_per_hour")),
         ip_per_day=int(g("sms.ip_per_day")),
         device_per_day=int(g("sms.device_per_day")),
         prefix_per_day=int(g("sms.prefix_per_day")),
         no_cookie_prefix_per_day=int(g("sms.no_cookie_prefix_per_day")),
         new_pool_prefix_per_day=int(g("sms.new_pool_prefix_per_day")),
+        refused_lookup_cents_per_day=int(g("sms.refused_lookup_cents")),
         new_number_share_pct=int(g("sms.new_number_share_pct")),
         resend_share_pct=int(g("sms.resend_share_pct")),
         dealer_share_pct=int(g("sms.dealer_share_pct")),
@@ -146,7 +162,8 @@ class Window(Protocol):
         ``costed_outcomes`` and its ``est_cost_cents`` is above 0."""
         ...
 
-    def cost_cents(self, *, since: datetime, until: datetime | None = None, **filters: Any) -> Decimal: ...
+    def cost_cents(self, *, since: datetime, until: datetime | None = None, outcomes: Any = None,
+                   exclude_outcomes: Any = None, **filters: Any) -> Decimal: ...
 
     def seller_challenges(self, *, user_id: int, since: datetime) -> int: ...
 
@@ -162,6 +179,9 @@ class SendAsk:
     pool: str
     cost_cents: Decimal  # text plus lookup estimate of this send
     user_id: int | None = None  # the account asking (required for the reserved seller pool)
+    # This device has completed a code check for this number before (``known_device``): it stays
+    # outside the all-sources ceiling; its per-number limits still apply.
+    recognized: bool = False
 
 
 def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str | None:
@@ -171,15 +191,33 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
     last_24h = now - timedelta(hours=24)
 
     # --- the person's own limits (rolling windows) ---------------------------------------------
-    def phone(since: datetime) -> int:
+    def phone_all(since: datetime) -> int:
         return window.count(since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash)
+
+    def phone(since: datetime) -> int:
+        """Rows for this number from the asking source: the same device or the same address group."""
+        by_group = window.count(
+            since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash,
+            ip_prefix_hash=ask.ip_prefix_hash,
+        )
+        if ask.device_hash is None:
+            return by_group
+        by_device = window.count(
+            since=since, outcomes=PHONE_COUNTED_OUTCOMES, phone_hash=ask.phone_hash, device_hash=ask.device_hash
+        )
+        return max(by_group, by_device)
 
     def source(since: datetime, **f: Any) -> int:
         return window.count(since=since, exclude_outcomes=SOURCE_EXCLUDED_OUTCOMES, **f)
 
+    def group(since: datetime, **f: Any) -> int:
+        return window.count(since=since, exclude_outcomes=GROUP_EXCLUDED_OUTCOMES, **f)
+
     if phone(now - timedelta(minutes=15)) >= limits.phone_per_15min:
         return BLOCKED_LIMIT
     if phone(last_24h) >= limits.phone_per_day:
+        return BLOCKED_LIMIT
+    if not ask.recognized and phone_all(last_24h) >= limits.phone_all_sources_per_day:
         return BLOCKED_LIMIT
     if source(now - timedelta(hours=1), ip_hash=ask.ip_hash) >= limits.ip_per_hour:
         return BLOCKED_LIMIT
@@ -187,16 +225,20 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
         return BLOCKED_LIMIT
     if ask.device_hash is not None and source(last_24h, device_hash=ask.device_hash) >= limits.device_per_day:
         return BLOCKED_LIMIT
-    if source(last_24h, ip_prefix_hash=ask.ip_prefix_hash) >= limits.prefix_per_day:
+    if group(last_24h, ip_prefix_hash=ask.ip_prefix_hash) >= limits.prefix_per_day:
         return BLOCKED_LIMIT
     if ask.device_hash is None and (
-        source(last_24h, ip_prefix_hash=ask.ip_prefix_hash, has_device_cookie=False) >= limits.no_cookie_prefix_per_day
+        group(last_24h, ip_prefix_hash=ask.ip_prefix_hash, has_device_cookie=False) >= limits.no_cookie_prefix_per_day
     ):
         return BLOCKED_LIMIT
 
     # --- pools and site caps (calendar day in the reset time zone) ------------------------------
     def real(**f: Any) -> int:
         return window.count(since=day, outcomes=REAL_SEND_OUTCOMES, costed_outcomes=COSTED_SEND_OUTCOMES, **f)
+
+    def refused_lookups_used_up() -> bool:
+        spent = window.cost_cents(since=day, outcomes=REFUSED_LOOKUP_OUTCOMES)
+        return spent >= limits.refused_lookup_cents_per_day
 
     if ask.pool == POOL_SELLER:
         if real(pool=POOL_SELLER) >= limits.reserved_sends:
@@ -218,12 +260,15 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
                 return POOL_BUSY
             if real(pool=POOL_NEW, ip_prefix_hash=ask.ip_prefix_hash) >= limits.new_pool_prefix_per_day:
                 return POOL_BUSY
+            if refused_lookups_used_up():
+                return POOL_BUSY
         if ask.pool == POOL_RESEND and real(pool=POOL_RESEND) >= limits.resend_pool_sends:
             return BLOCKED_CAP
 
     if real() >= limits.daily_send_cap:
         return BLOCKED_CAP
-    if window.cost_cents(since=day) + ask.cost_cents > limits.daily_spend_cap_cents:
+    spent_today = window.cost_cents(since=day, exclude_outcomes=REFUSED_LOOKUP_OUTCOMES)
+    if spent_today + ask.cost_cents > limits.daily_spend_cap_cents:
         return BLOCKED_CAP
     since_topup = limits.topup_at or datetime(2000, 1, 1, tzinfo=timezone.utc)
     stop_at = Decimal(limits.prepaid_cents) * limits.prepaid_stop_pct / 100

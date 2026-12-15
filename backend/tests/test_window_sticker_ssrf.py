@@ -3,6 +3,13 @@
 import pytest
 
 from backend.scanner.post_scan import window_sticker as ws
+from backend.tests import loopback_http as _loopback
+
+# The helper's fixtures, bound here by assignment so pytest finds them in this module.
+allow_loopback = _loopback.allow_loopback
+loopback_server = _loopback.loopback_server
+no_env_proxy = _loopback.no_env_proxy
+resolver = _loopback.resolver
 
 VIN = "W1K6G7GB6NA126084"
 
@@ -22,84 +29,51 @@ def test_ipacket_host_is_exact_not_suffix():
 
 
 @pytest.mark.parametrize("host", ["dealer.localhost", "inventory.internal", "cdn.127.0.0.1", "dealer.local"])
-def test_dealer_hint_hosts_resolving_private_are_not_fetched(monkeypatch, host):
+def test_dealer_hint_hosts_resolving_private_are_not_fetched(monkeypatch, host, no_env_proxy):
     def boom(*a, **k):
-        raise AssertionError("requests.get must not run")
+        raise AssertionError("no request may be sent")
 
-    monkeypatch.setattr("requests.get", boom)
+    # The address check runs in the connection adapter; nothing may reach the pool.
+    monkeypatch.setattr("urllib3.connectionpool.HTTPConnectionPool.urlopen", boom)
     with pytest.raises(ValueError):
         ws.fetch_listing_sticker(f"http://{host}/window-sticker/{VIN}.pdf", VIN)
 
 
-class _Resp:
-    def __init__(self, status=200, headers=None, body=b"x" * 10):
-        self.status_code = status
-        self.headers = headers or {}
-        self._body = body
-        self.closed = False
-
-    @property
-    def content(self):
-        return self._content
-
-    @property
-    def text(self):
-        return self._content.decode("utf-8", "replace")
-
-    def raise_for_status(self):
-        pass
-
-    def iter_content(self, chunk_size=1):
-        for i in range(0, len(self._body), chunk_size):
-            yield self._body[i : i + chunk_size]
-
-    def close(self):
-        self.closed = True
+PUBLIC_IP = "93.184.215.14"
+NAME = "dealer-cdn.example.com"
 
 
-def _allow_public(monkeypatch):
-    monkeypatch.setattr(
-        "backend.utils.outbound_url.destination_host_blocked_after_dns",
-        lambda h: h in ("localhost", "metadata.internal") or h.startswith("169.254"),
+def _sticker_url(server, path=None):
+    return server.url(NAME, path or f"/window-sticker/{VIN}.pdf")
+
+
+def test_redirect_to_internal_host_is_refused(loopback_server, resolver, allow_loopback, no_env_proxy):
+    """A hop to a private address is refused before anything is sent to it."""
+    resolver.table[NAME] = ["127.0.0.1"]
+    resolver.table["metadata.example.net"] = ["169.254.169.254"]
+    loopback_server.routes[f"/window-sticker/{VIN}.pdf"] = (
+        302, {"Location": "http://metadata.example.net/latest/meta-data"}, b"",
     )
-
-
-def test_redirect_to_internal_host_is_refused(monkeypatch):
-    _allow_public(monkeypatch)
-    calls = []
-
-    def fake_get(url, **kw):
-        calls.append((url, kw.get("allow_redirects")))
-        return _Resp(302, {"location": "http://169.254.169.254/latest/meta-data"})
-
-    monkeypatch.setattr("requests.get", fake_get)
     with pytest.raises(ValueError):
-        ws.fetch_listing_sticker(f"https://dealer-cdn.example.com/window-sticker/{VIN}.pdf", VIN)
-    assert calls == [(f"https://dealer-cdn.example.com/window-sticker/{VIN}.pdf", False)]
+        ws.fetch_listing_sticker(_sticker_url(loopback_server), VIN)
+    assert [h["path"] for h in loopback_server.seen] == [f"/window-sticker/{VIN}.pdf"]
 
 
-def test_public_redirect_followed_by_hand(monkeypatch):
-    _allow_public(monkeypatch)
-    seq = [_Resp(301, {"location": "/final.pdf"}), _Resp(200, {"content-type": "text/plain"}, b"hello")]
-    urls = []
-
-    def fake_get(url, **kw):
-        urls.append(url)
-        assert kw["allow_redirects"] is False
-        return seq.pop(0)
-
-    monkeypatch.setattr("requests.get", fake_get)
-    out = ws.fetch_listing_sticker(f"https://dealer-cdn.example.com/window-sticker/{VIN}.pdf", VIN)
-    assert urls[1] == "https://dealer-cdn.example.com/final.pdf"
+def test_public_redirect_followed_by_hand(loopback_server, resolver, allow_loopback, no_env_proxy):
+    resolver.table[NAME] = ["127.0.0.1"]
+    loopback_server.routes[f"/window-sticker/{VIN}.pdf"] = (301, {"Location": "/final.pdf"}, b"")
+    loopback_server.routes["/final.pdf"] = (200, {"Content-Type": "text/plain"}, b"hello")
+    out = ws.fetch_listing_sticker(_sticker_url(loopback_server), VIN)
+    assert [h["path"] for h in loopback_server.seen] == [f"/window-sticker/{VIN}.pdf", "/final.pdf"]
     assert out["content"] == b"hello"
 
 
-def test_body_byte_cap(monkeypatch):
-    _allow_public(monkeypatch)
+def test_body_byte_cap(monkeypatch, loopback_server, resolver, allow_loopback, no_env_proxy):
+    resolver.table[NAME] = ["127.0.0.1"]
     monkeypatch.setattr(ws, "_STICKER_MAX_BYTES", 100)
-    monkeypatch.setattr("requests.get", lambda *a, **k: _Resp(200, {}, b"a" * 500))
+    loopback_server.routes[f"/window-sticker/{VIN}.pdf"] = (200, {}, b"a" * 500)
     with pytest.raises(ValueError):
-        ws.fetch_listing_sticker(f"https://dealer-cdn.example.com/window-sticker/{VIN}.pdf", VIN)
+        ws.fetch_listing_sticker(_sticker_url(loopback_server), VIN)
 
 
 def test_vin_in_url_fallback_requires_vin_shape():

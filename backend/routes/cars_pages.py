@@ -82,6 +82,13 @@ from backend.routes.car_detail.sticker import _car_window_sticker_preview_url
 logger = logging.getLogger(__name__)
 
 
+def _burst_allowed_for_viewer(scope: str) -> bool:
+    """The per-minute guard of a packages scope for this request: its address and, when signed
+    in, its account (two buckets, either one refuses)."""
+    uid = session.get("user_id")
+    return chat_web.burst_allowed(scope, chat_web.request_ip(), pair=str(uid) if uid else None)
+
+
 def _serve_car_window_sticker_preview(car_id: int):
     """Render page 1 of stored Monroney PDF as PNG (same gate as chat/packages; SEC-072/073)."""
     car = get_car_by_id(car_id, include_inactive=False)
@@ -97,14 +104,17 @@ def _serve_car_window_sticker_preview(car_id: int):
     )
 
     # A sticker model call made here is counted against the shopper (card C3, kind "sticker").
-    chat_web.bind_sticker_guard().run(ensure_window_sticker_for_car, car_id, allow_vision_fallback=False)
+    # Past the per-minute limit nothing is fetched on this request; a stored sticker still serves.
+    fetch_allowed = _burst_allowed_for_viewer(chat_web.BURST_STICKER_VIEW)
+    if fetch_allowed:
+        chat_web.bind_sticker_guard().run(ensure_window_sticker_for_car, car_id, allow_vision_fallback=False)
     path = window_sticker_visual_local_path(
         car.get("vin"),
         dealer_id=car.get("dealer_id"),
         dealership_registry_id=car.get("dealership_registry_id"),
     )
     if not path:
-        abort(404)
+        abort(404 if fetch_allowed else 429)
     png = ensure_sticker_preview_png(path)
     if not png or not png.is_file():
         abort(503)
@@ -246,6 +256,8 @@ def api_car_window_sticker(car_id: int):
         dealership_registry_id=car.get("dealership_registry_id"),
     )
     if not path:
+        if not _burst_allowed_for_viewer(chat_web.BURST_STICKER_VIEW):
+            return jsonify({"ok": False, "error": "rate_limited"}), 429
         # counted against the shopper when it calls the model (card C3, kind "sticker")
         chat_web.bind_sticker_guard().run(ensure_window_sticker_for_car, car_id, allow_vision_fallback=False)
         path = window_sticker_visual_local_path(
@@ -535,6 +547,12 @@ def api_car_packages_ensure(car_id: int):
             )
         )
 
+    # Past this point the request would start a pipeline thread (fetches, PDF work, model calls),
+    # so it is counted per account and per address. Cooldown and in-flight answers above are not:
+    # car_packages.js polls those every couple of seconds.
+    if not _burst_allowed_for_viewer(chat_web.BURST_PACKAGES):
+        return jsonify({"ok": False, "error": "rate_limited"}), 429
+
     if budget > 0:
         # Whatever the panel build cost comes out of the SAME budget — the
         # deadline belongs to the request, not to the inner call. Never floor to
@@ -557,6 +575,9 @@ def api_car_packages_ensure(car_id: int):
         payload = _packages_ensure_payload(car_id, status)
     elif outcome == ENSURE_INFLIGHT:
         payload["window_sticker_ensure_skipped"] = ENSURE_INFLIGHT
+    elif outcome == ENSURE_COOLDOWN:
+        # Every pipeline slot was busy: nothing was started, the stored panel is the answer.
+        payload["window_sticker_ensure_skipped"] = ENSURE_COOLDOWN
     elif outcome == ENSURE_TIMEOUT and not _packages_ensure_worker_alive(car_id):
         # It landed in the gap between join() giving up and this check. The
         # worker dropped the panel cache on its way out, so rebuild rather than
@@ -627,8 +648,13 @@ def api_car_chat(car_id: int):
         pass
 
     body = request.get_json() or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
 
-    message = (body.get("message") or body.get("q") or "").strip()
+    message = body.get("message") or body.get("q") or ""
+    if not isinstance(message, str):
+        return jsonify({"ok": False, "error": "message_required"}), 400
+    message = message.strip()
     if not message:
         return jsonify({"ok": False, "error": "message_required"}), 400
     if len(message) > Config.CHAT_MAX_MESSAGE_CHARS:
@@ -684,7 +710,10 @@ def api_compare_chat():
     if not id_list:
         return jsonify({"ok": False, "error": "car_ids_required"}), 400
 
-    message = (body.get("message") or body.get("q") or "").strip()
+    message = body.get("message") or body.get("q") or ""
+    if not isinstance(message, str):
+        return jsonify({"ok": False, "error": "message_required"}), 400
+    message = message.strip()
     if not message:
         return jsonify({"ok": False, "error": "message_required"}), 400
     if len(message) > Config.CHAT_MAX_MESSAGE_CHARS:

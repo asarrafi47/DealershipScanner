@@ -154,7 +154,7 @@
             <article class="result-card${c.public_incomplete ? " result-card--incomplete" : ""}">
                 <a href="${carHref}" class="result-card-link">
                     <div class="result-image-wrap">
-                        <img class="result-image" src="${imgSrcAttr}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/static/placeholder.svg';">
+                        <img class="result-image" src="${imgSrcAttr}" alt="" loading="lazy" decoding="async">
                     </div>
                     <div class="result-content">
                         <div class="result-title-row">
@@ -204,9 +204,32 @@
         }
     }
 
+    /**
+     * Broken-photo fallback for .result-image: swap in the placeholder once. This used to be an
+     * inline onerror attribute on the card <img>, which the production CSP (script-src without
+     * 'unsafe-inline') blocks. Image error events do not bubble, so one capture-phase listener on
+     * the grid covers every card, including the ones rendered later by innerHTML.
+     */
+    function wireCardImageFallback(grid) {
+        if (!grid || typeof grid.addEventListener !== "function") return;
+        grid.addEventListener(
+            "error",
+            function (e) {
+                const img = e.target;
+                if (!img || img.tagName !== "IMG" || !img.classList.contains("result-image")) return;
+                // One swap only: if the placeholder itself fails, do not loop.
+                if (img.dataset.fallback) return;
+                img.dataset.fallback = "1";
+                img.src = "/static/placeholder.svg";
+            },
+            true
+        );
+    }
+
     DSL.cardConditionToken = cardConditionToken;
     DSL.cardMileageNotListed = cardMileageNotListed;
     DSL.cardMileageLineHidden = cardMileageLineHidden;
     DSL.renderCardHtml = renderCardHtml;
     DSL.cssSingleQuotedUrl = cssSingleQuotedUrl;
+    DSL.wireCardImageFallback = wireCardImageFallback;
 })(window);

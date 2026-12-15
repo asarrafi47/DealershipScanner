@@ -86,3 +86,60 @@ def test_narrate_caches_repeat_requests(client, monkeypatch):
     assert r1.status_code == 200 and r2.status_code == 200
     assert r2.get_json().get("cached") is True
     assert len(calls) == 1  # generated once; second request served from cache
+
+
+def test_narrate_cache_is_only_touched_under_the_cache_lock(client, monkeypatch):
+    """get + move_to_end, and insert + evict, are each one critical section (CONC-10)."""
+    import threading
+    from collections import OrderedDict
+
+    class _TrackedLock:
+        def __init__(self):
+            self._lock = threading.Lock()
+            self.held = False
+
+        def __enter__(self):
+            self._lock.acquire()
+            self.held = True
+            return self
+
+        def __exit__(self, *exc):
+            self.held = False
+            self._lock.release()
+            return False
+
+    lock = _TrackedLock()
+    unguarded: list[str] = []
+
+    class _GuardedCache(OrderedDict):
+        def _check(self, op):
+            if not lock.held:
+                unguarded.append(op)
+
+        def get(self, *a, **k):
+            self._check("get")
+            return super().get(*a, **k)
+
+        def move_to_end(self, *a, **k):
+            self._check("move_to_end")
+            return super().move_to_end(*a, **k)
+
+        def __setitem__(self, *a, **k):
+            self._check("setitem")
+            return super().__setitem__(*a, **k)
+
+        def popitem(self, *a, **k):
+            self._check("popitem")
+            return super().popitem(*a, **k)
+
+    guarded = _GuardedCache()
+    OrderedDict.__setitem__(guarded, (0, "preloaded"), "old entry")  # so the insert evicts
+    monkeypatch.setattr(bp_mod, "_cache_lock", lock)
+    monkeypatch.setattr(bp_mod, "_cache", guarded)
+    monkeypatch.setattr(bp_mod, "_CACHE_MAX", 1)
+
+    assert client.get("/api/car/1/narrate").status_code == 200  # miss: insert + evict
+    r2 = client.get("/api/car/1/narrate")  # hit: get + move_to_end
+    assert r2.status_code == 200 and r2.get_json()["cached"] is True
+    assert unguarded == []
+    assert (0, "preloaded") not in guarded  # the eviction path (popitem) ran

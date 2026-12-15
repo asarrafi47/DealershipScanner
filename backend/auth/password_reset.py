@@ -21,6 +21,7 @@ from backend.db.users_db import (
 from backend.config import Config
 from backend.utils.ip_rate_limit import allow_request
 from backend.utils.mfa_delivery import send_transactional_email
+from backend.utils.registration_validation import email_format_error
 from backend.utils.runtime_env import is_production_env
 
 _log = logging.getLogger(__name__)
@@ -97,6 +98,8 @@ def request_password_reset(*, login_input: str) -> bool:
     email = (user.get("email") or "").strip().lower()
     if not email or "@" not in email or is_placeholder_email(email):
         return True  # a phone account has no mailbox (card S7)
+    if email_format_error(email):
+        return True  # not one plain address (an older account may hold a list): mail goes to none
     # Throttle before issuing a token: a throttled request must not rotate the token and
     # invalidate the link already emailed. The response stays the same (no enumeration).
     if not allow_request(
@@ -150,7 +153,8 @@ def complete_password_reset(*, token: str, new_password: str) -> tuple[bool, str
         profile.get("username") or "user",
         profile.get("email") or "user@local",
         new_password,
-        min_password_len=8,
+        min_password_len=Config.MIN_PASSWORD_LENGTH,
+        strict_email=False,
     )
     if fmt_err:
         return False, fmt_err
@@ -161,5 +165,11 @@ def complete_password_reset(*, token: str, new_password: str) -> tuple[bool, str
     # Card S10: a reset signs the account out everywhere.
     from backend.auth.phone.session_epoch import REASON_PASSWORD_RESET, revoke_user_sessions
 
-    revoke_user_sessions(int(uid), reason=REASON_PASSWORD_RESET)
+    if revoke_user_sessions(int(uid), reason=REASON_PASSWORD_RESET) is None:
+        # The password is changed, but the mark that signs the other browsers out was not stored.
+        _log.error("event=reset_revoke_failed user_id=%s", uid)
+        return True, (
+            "Your password has been updated. You can log in now. We could not sign out your other "
+            'browsers just now: after you log in, use "Sign out everywhere" on your account page.'
+        )
     return True, "Your password has been updated. You can log in now."

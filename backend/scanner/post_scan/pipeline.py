@@ -822,6 +822,29 @@ def _interior_vision_model() -> str:
     return model_for("vision")
 
 
+# Decoded bytes kept of one gallery image; a longer body is refused.
+_INTERIOR_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _download_interior_image(image_url: str) -> bytes:
+    """Bytes of a gallery image. The URL comes from a feed, so the fetch is vetted per
+    hop, pinned to the vetted address, and read through a byte cap and a deadline."""
+    from backend.utils.guarded_fetch import guarded_get
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/*",
+    }
+    r = guarded_get(
+        image_url, headers=headers, timeout=12.0, max_bytes=_INTERIOR_IMAGE_MAX_BYTES, deadline_s=30.0,
+    )
+    r.raise_for_status()
+    return r.content
+
+
 def _analyze_interior_with_claude(image_url: str) -> dict[str, Any] | None:
     """
     Call Claude Haiku vision to classify the interior color from an image URL.
@@ -838,26 +861,30 @@ def _analyze_interior_with_claude(image_url: str) -> dict[str, Any] | None:
         return None
 
     try:
-        import requests as _req
         from io import BytesIO
 
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-            ),
-            "Accept": "image/*",
-        }
-        r = _req.get(image_url, headers=headers, timeout=12.0)
-        r.raise_for_status()
-        raw = r.content
+        raw = _download_interior_image(image_url)
         if len(raw) < 800:
             logger.debug("Interior vision: image too small (%d bytes) for %s", len(raw), image_url[:80])
             return None
 
+        from backend.utils.image_limits import open_image_capped, raw_image_b64
+
         try:
             from PIL import Image as _PILImage
-            img = _PILImage.open(BytesIO(raw)).convert("RGB")
+        except ImportError:
+            # The scanner image carries no Pillow: forward the bytes as they are, but
+            # only when they are an image (never a page or a JSON body).
+            b64 = raw_image_b64(raw)
+            if b64 is None:
+                logger.debug("Interior vision: response is not an image for %s", image_url[:80])
+                return None
+        else:
+            opened = open_image_capped(raw)
+            if opened is None:
+                logger.debug("Interior vision: unreadable or oversized image for %s", image_url[:80])
+                return None
+            img = opened.convert("RGB")
             max_dim = 800
             w, h = img.size
             if w > max_dim or h > max_dim:
@@ -865,8 +892,6 @@ def _analyze_interior_with_claude(image_url: str) -> dict[str, Any] | None:
             buf = BytesIO()
             img.save(buf, format="JPEG", quality=75)
             b64 = base64.b64encode(buf.getvalue()).decode()
-        except Exception:
-            b64 = base64.b64encode(raw[:300_000]).decode()
 
     except Exception as e:
         logger.debug("Interior vision: image fetch failed for %s: %s", image_url[:80], e)

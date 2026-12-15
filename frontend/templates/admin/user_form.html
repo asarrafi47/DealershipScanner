@@ -99,7 +99,7 @@
         </h2>
         <p class="user-form__hint">Permanently removes this user and their saved vehicles. Cannot be undone.</p>
         <form method="post" action="{{ url_for('store_admin.admin_users_edit', user_id=user.id) }}"
-            onsubmit="return confirm('Delete user #{{ user.id }} ({{ user.username }})? This cannot be undone.');">
+            data-confirm="Delete user #{{ user.id }} ({{ user.username }})? This cannot be undone.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="delete">
             <button type="submit" class="icon-button icon-button--danger">

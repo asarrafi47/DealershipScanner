@@ -5,7 +5,7 @@ Reads from local kmac vault when available; generates missing production keys.
 Does not print secret values.
 
 Usage:
-  export VAULT_URL=https://kmac-vault-production.up.railway.app
+  export VAULT_URL=<https url of the Railway vault>   # required: there is no default address
   export VAULT_TOKEN=<railway-vault-token>
   PYTHONPATH=. python3 deploy/railway/push-dealer-secrets-to-vault.py
 """
@@ -44,8 +44,25 @@ GENERATORS: dict[str, callable] = {
 }
 
 
+def _remote_vault_url_ok(url: str) -> bool:
+    """https, or plain http only for a loopback or a Railway private-network (``*.railway.internal``) host."""
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if not host or parts.username or parts.password:
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and (
+        host in ("localhost", "127.0.0.1") or host == "railway.internal" or host.endswith(".railway.internal")
+    )
+
+
 def _remote_vault_config() -> tuple[str, str]:
-    url = (os.environ.get("VAULT_URL") or "https://kmac-vault-production.up.railway.app").rstrip("/")
+    url = (os.environ.get("VAULT_URL") or "").strip().rstrip("/")
+    if not url:
+        raise SystemExit("VAULT_URL is required (the Railway vault address; there is no default).")
+    if not _remote_vault_url_ok(url):
+        raise SystemExit("VAULT_URL must be https://, or http:// only for localhost, 127.0.0.1 or *.railway.internal.")
     token = (os.environ.get("VAULT_TOKEN") or "").strip()
     if not token:
         raise SystemExit("VAULT_TOKEN is required (Railway kmac-vault bearer token).")

@@ -22,6 +22,13 @@ dealer-log files, the recipe mirror and the bundle in the scan loop store (table
 database) and records the outcome in ``publisher.rc`` of the run directory. It needs ``LOOP_STORE=db``; it exits 1 on
 any failure (the fleet ignores it).
 
+  python backend/scripts/ops_publish.py prune-cloud --prefix P [--older-than-days N] [--yes]
+
+``prune-cloud`` lists, or with ``--yes`` deletes, the files under a store prefix that a cloud session wrote (the
+``writer`` column says ``cloud``; Railway's own files are never touched), optionally only those not written within
+the last N days. It is the owner's way to free the cloud quota (``backend/scanner/loop/store.py``) and needs
+``LOOP_STORE=db`` and the database URL of the web service.
+
 Exit status: 0 done, 2 a usage, input or scrub error (nothing is written then); publish: 1 a failure.
 """
 
@@ -147,6 +154,32 @@ def publish_command(args, env) -> int:
     return 0
 
 
+def prune_cloud_command(args, env) -> int:
+    from backend.scanner.loop import store as loop_store
+    from backend.scripts import ops_publisher as pub
+
+    if not pub.configured(env):
+        print("ops_publish: LOOP_STORE is not set to db", file=sys.stderr)
+        return 2
+    if not loop_store.prefix_ok(args.prefix):
+        print("ops_publish: --prefix is not a store prefix", file=sys.stderr)
+        return 2
+    if args.older_than_days is not None and args.older_than_days < 1:
+        print("ops_publish: --older-than-days must be 1 or more", file=sys.stderr)
+        return 2
+    store = pub.open_store(env)
+    entries = store.cloud_entries(args.prefix, args.older_than_days)
+    print("ops_publish: " + str(len(entries)) + " cloud-written file(s) under " + args.prefix + ", "
+          + str(sum(e.size for e in entries)) + " bytes")
+    for entry in entries[:20]:
+        print(entry.path + "\t" + str(entry.size))
+    if not args.yes:
+        print("ops_publish: nothing deleted; run again with --yes to delete these files")
+        return 0
+    print("ops_publish: deleted " + str(store.delete_cloud(args.prefix, args.older_than_days)) + " file(s)")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ops_publish.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -165,6 +198,10 @@ def _parser() -> argparse.ArgumentParser:
     publish.add_argument("--run-dir", required=True, metavar="DIR", help="the fleet run directory (fleet_<UTC stamp>)")
     publish.add_argument("--now", help="publication time, ISO 8601 UTC")
     publish.add_argument("--no-catch-up", action="store_true", help="publish only this run")
+    prune = sub.add_parser("prune-cloud", help="list or delete the files cloud sessions wrote under a store prefix")
+    prune.add_argument("--prefix", required=True, help="a store prefix such as findings/ or proposals/abc-com/")
+    prune.add_argument("--older-than-days", type=int, default=None, metavar="N", help="only files not written for N days")
+    prune.add_argument("--yes", action="store_true", help="delete (without it the command only lists)")
     return parser
 
 
@@ -178,6 +215,8 @@ def main(argv=None, env=None) -> int:
         if args.now is not None:
             args.now = bundle._iso(args.now)
         return publish_command(args, env)
+    if args.command == "prune-cloud":
+        return prune_cloud_command(args, env)
     try:
         if not args.dry_run and not args.out:
             raise CliError("--out is required unless --dry-run is given")

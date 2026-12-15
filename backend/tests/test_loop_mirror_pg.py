@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import psycopg
 import pytest
 
 from backend.scripts import ops_publisher
@@ -63,6 +64,6 @@ def test_pg_store_round_trip_caps_and_retention(pg_db):
     with pytest.raises(ls.StoreError, match="full"):
         small.put("findings/b.md", b"x")
     assert s.delete_prefix("findings/") == 1
-    with pytest.raises(Exception):  # the table's own check: a path the application would never write
+    with pytest.raises(psycopg.errors.CheckViolation):  # the table's own check: a path the application would never write
         with pg_db.connect() as conn:
             conn.execute("INSERT INTO public.loop_files (path, body, sha256, size) VALUES ('', ''::bytea, 'x', 0)")

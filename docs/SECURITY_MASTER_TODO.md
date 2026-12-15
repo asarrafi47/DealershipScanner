@@ -32,8 +32,8 @@
 | 2     | Identity, sessions, CSRF     | 0          | none |
 | 3     | Input validation & stability | 0          | none |
 | 4     | Frontend XSS & CSP           | 0          | none |
-| 5     | APIs, abuse, LLM surfaces    | 1          | SEC-113 (Not started) |
-| 6     | Dev / operator tooling       | 3          | SEC-096 (In progress), SEC-097 (In progress), SEC-112 (Not started) |
+| 5     | APIs, abuse, LLM surfaces    | 2          | SEC-113 (Not started), SEC-115 (In progress) |
+| 6     | Dev / operator tooling       | 3          | SEC-096 (In progress), SEC-097 (In progress), SEC-112 (In progress) |
 
 SEC-096 (email verification) and SEC-097 (password reset) sit in the Phase 6 section for history, although they are identity work. Moving rows between phases is left to the re-scoping pass (remediation P18B.5).
 
@@ -716,6 +716,27 @@ SEC-096 (email verification) and SEC-097 (password reset) sit in the Phase 6 sec
 | **Validation** | When built: a request that reaches the origin without the secret header is refused (403) before any view runs; a request with it passes; `backend/tests/test_client_ip.py` is unchanged. |
 | **Last verified** | 2026-10-18 (gap confirmed by the P3.2 review; no code yet) |
 
+### SEC-114 — 2026-12 deep security audit: hardening wave 1
+
+| Field | Content |
+|-------|---------|
+| **Status** | Done |
+| **Scope** | Per-address rate limits (`backend/utils/client_ip.py` `rate_limit_ip`, `backend/routes/_shared.py`, auth and dev routes), account forms and admin guards (`backend/routes/account.py`, `backend/db/users_db/admin.py`, `backend/utils/csv_cells.py`, `backend/utils/registration_validation.py`), public search cost bounds (`backend/db/dealerships_db.py`, `backend/utils/query_parser.py`, `backend/db/repositories/search/where.py`, `backend/utils/market_price.py`, `backend/vector/pgvector_service.py`), outbound fetch guards and media limits (`backend/utils/guarded_fetch.py`, `backend/utils/image_limits.py`, `backend/enrichment/`, `backend/scanner/post_scan/`, `backend/dealer/routes.py`), caps and visibility rules (`backend/db/repositories/`, `backend/db/comments_db.py`, `backend/routes/`), loop store and API (`backend/scanner/loop/`, `backend/routes/loop_api.py`), production configuration guards (`backend/utils/runtime_env.py`, `backend/utils/session_secret.py`, `backend/utils/mfa_delivery.py`, `backend/main.py`), phone login limits (`backend/auth/phone/`), Stripe webhooks (`backend/billing/routes.py`), assistant transcript storage (`frontend/static/ai_chatbot.js`), container and local-run defaults, `release.yml` input validators, `dependabot.yml`. |
+| **Outcome** | About one hundred findings from a source audit (twelve areas, each re-checked by an independent verifier) are fixed, each with a regression test (`backend/tests/test_secfix_*.py`, `backend/tests/js/secfix_s8_late.test.js`). Details of what changed are in the CHANGELOG entry for 1.5.75; findings that were only partly closed, or that need an owner decision or an infrastructure change, are tracked in SEC-115 and in the private report, not here. |
+| **Go-live** | Ships with the next release. Before the next web deploy confirm the production `SECRET_KEY` (16+ random characters, 32+ recommended), that `ADMIN_PASSWORD` is not a placeholder, that no service sets a custom `FLASK_ENV`, and that `MFA_DELIVERY_MODE` is not `log` or `test` on web. |
+| **Validation** | `TESTS_BLOCK_NETWORK=1 python -m pytest backend/tests -m "not integration and not slow and not pg" -q` (all green on the integration branch, in default and shuffled order), the Postgres tier through `scripts/cloud/with_pg.sh`, `ruff check .`, `pip-audit` as CI runs it, `node --test backend/tests/js/*.test.js`. |
+| **Last verified** | 2026-12-15 |
+
+### SEC-115 — Follow-ups from the 2026-12 deep security audit
+
+| Field | Content |
+|-------|---------|
+| **Status** | In progress |
+| **Scope** | Items of the 2026-12 audit that were closed only in part, or that need an owner decision or a change outside the repository (Railway, GitHub and Cloudflare settings, the release workflow's trust model, container users, retained history). |
+| **Outcome** | Tracked privately by the owner. This row stays open until each item is closed or recorded as `Won't do` with its rationale in the Changelog. |
+| **Validation** | Per item, when it is built. |
+| **Last verified** | 2026-12-15 |
+
 ---
 
 ## Phase 6 — Dev / operator tooling
@@ -1016,11 +1037,11 @@ SEC-096 (email verification) and SEC-097 (password reset) sit in the Phase 6 sec
 
 | Field | Content |
 |-------|---------|
-| **Status** | Not started |
+| **Status** | In progress |
 | **Scope** | `backend/utils/web_researcher.py` (`fetch_page_text_http`, `_SafeRedirectHandler`), callers of `backend/utils/outbound_url.py` `validate_dev_scanner_url`, `backend/enrichment/service.py` (`_fetch_image_b64_optimized`), `backend/dealer/admin/onboard_api.py` (onboard URL check). No unit owns it yet: extend remediation P16.4's resolver helper, or add a unit. |
 | **Outcome** | Planned. (1) Resolve-then-connect: `destination_host_blocked_after_dns` resolves the host, then urllib resolves it again when it connects. The P3.8 review's probe got 8.8.8.8 on the first lookup and connected to 169.254.169.254:80 on the second. Since SEC-111 this HTTP path is the only car-chat research fetcher. The dev scanner URL check (SEC-089 in Phase 6) validates a URL that a scanner subprocess resolves again later. (2) `enrichment/service.py` `_fetch_image_b64_optimized` fetches server-side with only the literal-host check (`normalize_listing_image_url`, no DNS) and follows redirects without checking them (a 302 to 169.254.169.254 or a 100.x address is followed). (3) `dealer/admin/onboard_api.py` checks only the literal host (`normalize_safe_http_url`). Fix: one shared helper that resolves once, checks every answer with `ip_is_non_global`, connects to the checked address (an HTTP(S) connection that keeps the Host header and SNI), and re-checks every redirect hop; use it in all of these callers and add rebinding tests. Fold in the IDNA 2003 vs UTS #46 mismatch noted in SEC-106. |
 | **Validation** | When built: with a fake resolver that answers a public IP first and 169.254.169.254 second, no connection is made to the second address; each caller refuses a redirect to a non-global host. |
-| **Last verified** | 2026-10-18 (gap confirmed by the P3.3 and P3.8 reviews; no code yet) |
+| **Last verified** | 2026-12-15 (the shared guard `backend/utils/guarded_fetch.py` now covers the listing-page, sticker, interior-image, research-page and vision/gallery image fetchers and the scanner clients: every hop is vetted and the connection is pinned to the vetted address; the dev scanner URL check and `onboard_api` are not yet moved onto it) |
 
 ---
 
@@ -1028,6 +1049,7 @@ SEC-096 (email verification) and SEC-097 (password reset) sit in the Phase 6 sec
 
 | Date (UTC) | Change |
 |------------|--------|
+| 2026-12-15 | **SEC-114 (new, Done), SEC-115 (new, In progress), SEC-112 (now In progress):** deep security audit wave 1 (see the CHANGELOG entry for 1.5.75): IPv6 /64 rate-limit keys, bounded public search work, a shared guarded fetcher with address pinning, upload and image limits, per-user caps, production configuration guards, loop store hardening, phone login limits (flag still off), Stripe webhook checks. Validation: full offline tier in default and shuffled order, Postgres tier, `pip-audit`, JS unit tests. |
 | 2026-12-14 | **SEC-076:** CI `pip-audit` failed on `filelock` 4.2.4 (30 advisories, fixed in 4.3.0). CI and `Dockerfile.web` install CPU torch with `--index-url https://download.pytorch.org/whl/cpu` first; pip then takes torch's dependencies from that index only, whose newest `filelock` is 4.2.4, and the later PyPI install left it as satisfied. `requirements-web.txt` now carries a `filelock>=4.3.0` floor (a deploy image gets the fix too, not only CI), `backend/tests/test_requirements_hygiene.py` pins it. Validation: `python -m pytest backend/tests/test_requirements_hygiene.py -q`; `pip-audit --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w` on the installed environment. |
 | 2026-10-23 | **SEC-110 (P3.7), Done:** merged into `phase/N3` after the owner confirmed the live web `TRUSTED_PROXY_HOPS=2` (N3.13 Part A2). Status Done, Blocked on field and the unmerged-branch sentence removed, Summary Phase 1 at 0, the `TRUSTED_PROXY_HOPS` env row now says the script refuses to run without explicit values and still must not be run as written; `deploy/railway/README.md` section 7 notes that with `TRUSTED_PROXY_CIDRS=cloudflare` the hop count only bounds the walk, so it stays 2. |
 | 2026-10-18 | **Doc step for security wave 1 (remediation P3.9):** the Summary table counted 0 open items in every phase while SEC-096, SEC-097 and SEC-099 were In progress; it now counts and names the open rows, and `backend/tests/test_security_master_todo.py` fails when the table and the rows disagree. **SEC-095** corrected: Playwright adds `--no-sandbox` unless `chromium_sandbox=True`, so `PLAYWRIGHT_NO_SANDBOX` never sandboxed anything. **SEC-099** security property Done (own customer id only); billing go-live tracked separately. **SEC-083** records that prod deleted `ALLOW_APP_ADMIN_DEV_PASS_THROUGH` on 2026-10-08, so there is no prod exception. **SEC-076** Done (remediation P15B.1: crawl4ai and the other orphans removed, `lxml>=6.1.0` in requirements-scanner.txt and no lxml line in requirements.txt, pip-audit with no ignores). Env table: `TRUSTED_PROXY_CIDRS` added; `CAR_CHAT_WEB_RESEARCH*` rows corrected (HTTP-only research; `_PUBLIC` has no effect in any environment); the `TRUSTED_PROXY_HOPS` row says not to run `sync-vault-to-railway.sh` until SEC-110 merges (it silently sets hops to 1, its `variables delete` and `--mirror-secrets` calls ignore `RAILWAY_SERVICE`, and no set passes `--skip-deploys`), and the test fails when SEC-110's status or that warning disagrees with the script. How to use step 4 now names the five required row fields and where a row goes; the five pre-existing duplicate IDs are listed, and the test fails on a SEC heading outside a `## Phase N` section or on any new duplicate ID. Validation: `python -m pytest backend/tests/test_security_master_todo.py -q`. |

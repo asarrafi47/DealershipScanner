@@ -11,9 +11,14 @@ from typing import Any
 from backend.enrichment.verified_specs._coerce import int_or_none
 
 #: Engine-level catalog keys that a different engine family cannot lend this car.
+#: These are the keys of the catalog dicts this is applied to (``knowledge_engine``'s
+#: ``_epa_row_to_dict`` / ``lookup_epa_aggregate``): the gearbox is spelled
+#: ``transmission`` / ``gears`` there (``trany`` is only the raw ``epa_master`` column).
+#: ``drivetrain`` and ``body_style`` are deliberately not listed: they can carry across
+#: engine families of one model.
 ENGINE_LEVEL_EPA_KEYS: tuple[str, ...] = (
     "displacement", "cylinders", "engine_description", "city08", "highway08",
-    "city_e", "highway_e", "fuel_type", "atv_type", "trany",
+    "city_e", "highway_e", "fuel_type", "atv_type", "transmission", "gears",
 )
 
 

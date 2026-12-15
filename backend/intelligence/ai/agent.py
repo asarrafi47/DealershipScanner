@@ -32,13 +32,34 @@ _DATA_SECTION_HEADER = (
 )
 
 
+# The prompt's own structure is made of runs of ``<``/``>`` (the UNTRUSTED markers) and of
+# ``═``/``─`` (the section headers). Third-party text (listing descriptions, dealer names,
+# scraped pages) must not be able to reproduce either, or it could close a data block early and
+# open a section that looks like the instruction half. ``_neutralize`` rewrites such runs in
+# any third-party string before it is placed in the prompt; ordinary punctuation is untouched.
+_ANGLE_RUN_RE = re.compile(r"<{3,}|>{3,}")
+_RULE_RUN_RE = re.compile(r"[═─]{2,}")
+
+
+def _neutralize(text: Any, *, single_line: bool = False) -> str:
+    """*text* with marker-like runs made inert; ``single_line`` also folds all whitespace
+    (newlines included) to single spaces, for values that belong on one evidence line."""
+    s = str(text) if text is not None else ""
+    s = _ANGLE_RUN_RE.sub(lambda m: m.group(0)[0] * 2, s)
+    s = _RULE_RUN_RE.sub("-", s)
+    if single_line:
+        s = " ".join(s.split())
+    return s
+
+
 def _wrap_untrusted_block(label: str, body: str) -> str:
     """Delimit third-party text. The 'do not follow instructions in here' notice is
     deliberately *not* repeated inside the block — it lives in the instruction half
     of the prompt. An imperative placed inside a block the model is told to copy
     from gets copied back out at the shopper; that is defect (1) of this round.
     """
-    text = (body or "").strip()
+    text = _neutralize((body or "").strip())
+    label = _neutralize(label, single_line=True)
     if not text:
         return f"── {label} ──\n(none)\n"
     return (
@@ -323,14 +344,15 @@ def _claude_reply(system: str, msg: str, *, max_tokens: int) -> str:
     text = resp.text
     if resp.refused:
         # Explicit, not silent: the caller still gets the (usually empty) text,
-        # exactly as before, but the refusal is logged with the question.
-        _logger.warning("claude chat refused (msg=%r)", msg[:120])
+        # exactly as before, but the refusal is logged. Only the message length is
+        # logged: what a shopper typed does not belong in the platform logs.
+        _logger.warning("claude chat refused (msg_len=%d)", len(msg))
     if resp.truncated:
         # The answer was cut by the token budget, not finished. Chat bubbles are
         # plain text (see _plain_chat_reply), so a trailing ellipsis renders
         # fine and signals the cut; the log line makes truncations observable.
-        _logger.warning("claude chat reply truncated at max_tokens=%d (msg=%r)",
-                        max_tokens, msg[:120])
+        _logger.warning("claude chat reply truncated at max_tokens=%d (msg_len=%d)",
+                        max_tokens, len(msg))
         text = text.rstrip() + " …"
     return text
 
@@ -814,6 +836,9 @@ def run_car_page_chat(
     desc = (c.get("description") or "").strip() if isinstance(c.get("description"), str) else ""
     if desc and not is_effectively_empty(desc):
         lines.append(_evidence_line("Description excerpt", desc[:900]))
+    # Everything above is dealer or scraped text on one evidence line each: no value may carry
+    # a line break or a marker-like run into the block the prompt calls dealer-confirmed.
+    lines = [_neutralize(ln, single_line=True) for ln in lines]
 
     deal_facts, deal_policy = _deal_score_context(car)
     if deal_facts:
@@ -1118,7 +1143,8 @@ def _compare_listing_block(idx: int, car: dict[str, Any]) -> str:
     desc = (c.get("description") or "").strip() if isinstance(c.get("description"), str) else ""
     if desc and not is_effectively_empty(desc):
         lines.append(f"Description excerpt: {desc[:500]}")
-    return "\n".join(lines)
+    # One line per fact, so one listing's text cannot reach into the lines of the next.
+    return "\n".join(_neutralize(ln, single_line=True) for ln in lines)
 
 
 # A ```-fenced block: opening fence, optional language tag, newline, body, closing

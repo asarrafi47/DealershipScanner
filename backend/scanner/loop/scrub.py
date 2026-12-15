@@ -17,6 +17,7 @@ PARAM_MARK = "[redacted:param]"
 COUNT_KEYS = ("env_value", "url_param", "header_value", "control_chars")
 
 _NAME_PARTS = ("URL", "TOKEN", "KEY", "SECRET", "PASSWORD")
+_NAME_WORDS = frozenset({"PEPPER", "SALT", "SID"})  # whole ``_``-separated words: EMAIL_VERIFY_PEPPER, TWILIO_ACCOUNT_SID
 _CRED_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://([^/\s:@]+):([^/\s@]+)@([^/\s?#]+)")
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"})
 
@@ -32,13 +33,45 @@ _PARAM_RE = re.compile(r"([?&;#])([^=&#;\s]+)=([^&#;\s]*)")
 _KEY_NAME_RE = re.compile(
     r"(^|[_.-])(api[_.-]?)?(key|token|secret|password|passwd|pwd|auth|authorization|sig|signature|session|sessionid)$"
 )
-_HEADER_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?P<name>authorization|cookie|set-cookie|x-(?:[a-z0-9_-]{0,60}-)?key)"
-    r"(?P<q>[\"']?)(?P<sep>[ \t]*[:=][ \t]*)"
-    r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\n]*)",
-    re.IGNORECASE,
+_SEPARATORS_RE = re.compile(r"[_.\-\s]")
+# Names written without a separator (accessToken, clientSecret, jsessionid): these endings are credentials on their own.
+_COMPACT_SUFFIXES = ("token", "secret", "password", "passwd", "apikey", "accesskey", "secretkey", "privatekey",
+                     "subscriptionkey", "authkey", "sessionid", "sessid")
+_COMPACT_NAMES = frozenset({"sid"})
+# Header and JSON key names whose value is a credential, written ``Name: value``, ``name=value`` or ``"name": "value"``.
+# These names are redacted whatever follows them.
+_HEADER_NAME = (
+    r"authorization"
+    r"|x-(?:[a-z0-9_-]{0,60}-)?key"
+    r"|[a-z0-9_-]{0,60}(?:token|secret|password|passwd|(?:api|access|secret|private|subscription|auth)[_-]?key"
+    r"|authorization|sessionid|sessid)"
 )
-_HEADER_HINTS = ("authorization", "cookie", "x-")
+# Names that often hold ordinary words (``primary_key``, ``dealer-auth``, ``x-session``, ``Cookie``): redacted only when
+# the value looks like a credential, so a diagnosis such as ``dealer-auth: dead (HTTP 401)`` survives in a log.
+_HEADER_NAME_LOOSE = r"cookie|[a-z0-9_-]{0,60}[_-](?:key|auth|cookie|sid|session)"
+# A credential-looking value: a ``name=`` pair (a cookie) or a run of 12+ token characters, after an optional quote,
+# an optional ``[redacted:...]`` mark and an optional one-word scheme (``Bearer``, ``Basic``).
+_LOOKS_LIKE_CREDENTIAL = (
+    r"(?=[\"']?(?:\[redacted:[a-z]+\])?(?:[A-Za-z0-9_.%-]+=|(?:[A-Za-z]{2,12}[ \t]+)?[A-Za-z0-9._~+/=%-]{12}))"
+)
+_HEADER_START = r"(?<![A-Za-z0-9_-])(?P<name>"
+_HEADER_SEP = r")(?P<q>[\"']?)(?P<sep>[ \t]*[:=][ \t]*)"
+_HEADER_VALUE = r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\n]*)"
+_HEADER_RE = re.compile(_HEADER_START + _HEADER_NAME + _HEADER_SEP + _HEADER_VALUE, re.IGNORECASE)
+_HEADER_LOOSE_RE = re.compile(
+    _HEADER_START + _HEADER_NAME_LOOSE + _HEADER_SEP + _LOOKS_LIKE_CREDENTIAL + _HEADER_VALUE, re.IGNORECASE)
+_HEADER_HINTS = ("authorization", "cookie", "x-", "token", "secret", "passw", "key", "auth", "sid", "session",
+                 "subscription")
+# A bearer credential or a JWT written without a header name in front of it.
+_BEARER_RE = re.compile(r"\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE)
+# A token is tried where a run of token characters starts (after at most three ``word-`` pieces glued in front of it),
+# and every segment is bounded, so each run costs a bounded scan and a long body of ``eyJ`` repeats is linear in its
+# size, not one scan to the end of the text per ``eyJ``.
+_JWT_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?P<pre>(?:[A-Za-z0-9_]{1,40}-){0,3})"
+    r"eyJ[A-Za-z0-9_-]{5,4096}\.[A-Za-z0-9_-]{5,16384}\.[A-Za-z0-9_-]{0,4096}"
+)
+_DONE_RE = re.compile(r"(?:Bearer[ \t]+)?\[redacted:[a-z]+\]", re.IGNORECASE)  # a value that is already a mark
 _WS_RE = re.compile(r"\s+")
 
 
@@ -58,7 +91,7 @@ def secret_values(env) -> list:
         if not isinstance(name, str) or not isinstance(value, str):
             continue
         upper = name.upper()
-        if any(part in upper for part in _NAME_PARTS):
+        if any(part in upper for part in _NAME_PARTS) or not _NAME_WORDS.isdisjoint(upper.split("_")):
             add(value)
         if upper.startswith("RAILWAY_") and (upper.endswith("_ID") or upper.endswith("_DOMAIN")):
             add(value)
@@ -93,7 +126,11 @@ def _drop_controls(text: str):
 
 
 def _key_like(name: str) -> bool:
-    return bool(_KEY_NAME_RE.search(unquote_plus(name).lower()))
+    lowered = unquote_plus(name).lower()
+    if _KEY_NAME_RE.search(lowered):
+        return True
+    compact = _SEPARATORS_RE.sub("", lowered)
+    return compact.endswith(_COMPACT_SUFFIXES) or compact in _COMPACT_NAMES
 
 
 def _scrub_url(match, counts: dict) -> str:
@@ -120,10 +157,15 @@ def _scrub_header(match, counts: dict) -> str:
     else:
         cut = re.search(r"[\s&,;\"']", val)
         inner, rest = (val[: cut.start()], val[cut.start():]) if cut else (val, "")
-    if inner == "" or inner.startswith("[redacted:"):
+    if inner == "" or _DONE_RE.fullmatch(inner):
         return match.group(0)
     counts["header_value"] += 1
     return match.group("name") + match.group("q") + sep + quote + PARAM_MARK + quote + rest
+
+
+def _scrub_jwt(match, counts: dict) -> str:
+    counts["header_value"] += 1
+    return match.group("pre") + PARAM_MARK
 
 
 def _scrub(text: str, secrets: list, counts: dict) -> str:
@@ -139,8 +181,14 @@ def _scrub(text: str, secrets: list, counts: dict) -> str:
         counts["url_param"] += n
         text = _URL_RE.sub(lambda m: _scrub_url(m, counts), text)
     lowered = text.lower()
+    if "bearer" in lowered:
+        text, n = _BEARER_RE.subn(lambda m: m.group(1) + PARAM_MARK, text)
+        counts["header_value"] += n
+    if "eyJ" in text:
+        text = _JWT_RE.sub(lambda m: _scrub_jwt(m, counts), text)
     if any(hint in lowered for hint in _HEADER_HINTS):
         text = _HEADER_RE.sub(lambda m: _scrub_header(m, counts), text)
+        text = _HEADER_LOOSE_RE.sub(lambda m: _scrub_header(m, counts), text)
     return text
 
 

@@ -229,3 +229,147 @@ def test_apple_new_user_without_email_gets_relay_address(app_factory) -> None:
     created = get_user_by_apple_sub("001234.noemail.0001")
     assert created is not None
     assert created["email"].endswith("@privaterelay.appleid.com")
+
+
+# --- TEST-06: state check and real id_token verification ------------------------
+
+
+def test_apple_callback_with_wrong_state_is_rejected(app_factory) -> None:
+    app = _apple_app(app_factory)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["apple_oauth_state"] = "expected-state"
+    with (
+        patch("backend.auth.apple_oauth._exchange_code", return_value={"id_token": "x.y.z"}) as exch,
+        patch("backend.auth.apple_oauth._decode_id_token", return_value=_victim_claims()) as dec,
+    ):
+        r = client.get("/auth/apple/callback?code=abc&state=attacker", follow_redirects=False)
+    assert r.status_code in (302, 303)
+    assert "/login" in r.headers.get("Location", "")
+    exch.assert_not_called()
+    dec.assert_not_called()
+    with client.session_transaction() as sess:
+        assert not sess.get("user_id")
+
+
+def test_apple_callback_without_state_is_rejected(app_factory) -> None:
+    app = _apple_app(app_factory)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["apple_oauth_state"] = "expected-state"
+    with (
+        patch("backend.auth.apple_oauth._exchange_code", return_value={"id_token": "x.y.z"}) as exch,
+        patch("backend.auth.apple_oauth._decode_id_token", return_value=_victim_claims()) as dec,
+    ):
+        r_missing = client.get("/auth/apple/callback?code=abc", follow_redirects=False)
+        # No state was issued for this browser session: any state value is a forgery.
+        other = app.test_client()
+        r_unissued = other.get("/auth/apple/callback?code=abc&state=expected-state", follow_redirects=False)
+    for r in (r_missing, r_unissued):
+        assert r.status_code in (302, 303) and "/login" in r.headers.get("Location", "")
+    exch.assert_not_called()
+    dec.assert_not_called()
+    with other.session_transaction() as sess:
+        assert not sess.get("user_id")
+
+
+def test_apple_callback_state_is_single_use(app_factory) -> None:
+    app = _apple_app(app_factory)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["apple_oauth_state"] = "expected-state"
+    # A callback whose code exchange fails still consumes the state it presented.
+    with patch("backend.auth.apple_oauth._exchange_code", return_value=None) as first_exch:
+        first = client.get("/auth/apple/callback?code=abc&state=expected-state", follow_redirects=False)
+    first_exch.assert_called_once()
+    assert "/login" in first.headers.get("Location", "")
+    with (
+        patch("backend.auth.apple_oauth._exchange_code", return_value={"id_token": "x.y.z"}) as exch,
+        patch("backend.auth.apple_oauth._decode_id_token", return_value=_victim_claims()) as dec,
+    ):
+        # The same callback URL again (replay): there is no stored state left to match.
+        again = client.get("/auth/apple/callback?code=abc&state=expected-state", follow_redirects=False)
+    assert "/login" in again.headers.get("Location", "")
+    exch.assert_not_called()
+    dec.assert_not_called()
+    with client.session_transaction() as sess:
+        assert not sess.get("user_id")
+
+
+@pytest.fixture(scope="module")
+def _apple_test_keys():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    def _pair():
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        return pem, key.public_key()
+
+    return {"good": _pair(), "other": _pair()}
+
+
+@pytest.fixture
+def apple_decode(monkeypatch, _apple_test_keys):
+    """Run the real ``_decode_id_token``; only the JWKS lookup is replaced (it returns Apple's
+    public key, here a throwaway test key). Returns ``(decode, mint)``."""
+    from types import SimpleNamespace
+
+    import time as _time
+
+    import jwt
+
+    monkeypatch.setenv("APPLE_OAUTH_CLIENT_ID", "com.example.web")
+    _, public_key = _apple_test_keys["good"]
+    monkeypatch.setattr(
+        apple_oauth,
+        "_jwks_client",
+        SimpleNamespace(get_signing_key_from_jwt=lambda _tok: SimpleNamespace(key=public_key)),
+    )
+
+    def mint(*, signer: str = "good", **overrides) -> str:
+        now = int(_time.time())
+        claims = {
+            "iss": apple_oauth.APPLE_ISSUER,
+            "aud": "com.example.web",
+            "sub": "001234.real.0001",
+            "iat": now,
+            "exp": now + 600,
+        }
+        claims.update(overrides)
+        claims = {k: v for k, v in claims.items() if v is not None}
+        return jwt.encode(claims, _apple_test_keys[signer][0], algorithm="RS256", headers={"kid": "k1"})
+
+    return apple_oauth._decode_id_token, mint
+
+
+def test_apple_decode_accepts_a_correct_token(apple_decode) -> None:
+    decode, mint = apple_decode
+    claims = decode(mint())
+    assert claims is not None and claims["sub"] == "001234.real.0001"
+
+
+def test_apple_decode_rejects_wrong_audience(apple_decode) -> None:
+    decode, mint = apple_decode
+    assert decode(mint(aud="com.someone.else")) is None
+
+
+def test_apple_decode_rejects_wrong_issuer(apple_decode) -> None:
+    decode, mint = apple_decode
+    assert decode(mint(iss="https://evil.example")) is None
+
+
+def test_apple_decode_rejects_expired_token(apple_decode) -> None:
+    import time as _time
+
+    decode, mint = apple_decode
+    assert decode(mint(exp=int(_time.time()) - 3600)) is None
+
+
+def test_apple_decode_rejects_token_signed_by_another_key(apple_decode) -> None:
+    decode, mint = apple_decode
+    assert decode(mint(signer="other")) is None

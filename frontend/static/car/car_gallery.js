@@ -356,7 +356,20 @@ window.CarPage = window.CarPage || {};
         });
     }
 
-    /** Escape closes the lightbox; arrows page (outside text inputs). */
+    /**
+     * Arrow keys belong to the control that has focus: text fields, <select>s and
+     * contenteditable use them natively, and the VDP tab bar roves focus with them.
+     */
+    function targetOwnsArrowKeys(target) {
+        if (!target || typeof target.matches !== "function") return false;
+        return !!(
+            target.matches("input, textarea, select") ||
+            target.isContentEditable ||
+            target.closest(".car-vdp-tabs")
+        );
+    }
+
+    /** Escape closes the lightbox; arrows page (outside controls that use them). */
     function bindGalleryKeyboard(lightbox, galleryLength, goPrev, goNext) {
         document.addEventListener("keydown", function (e) {
             if (lightbox.isOpen() && e.key === "Escape") {
@@ -365,7 +378,9 @@ window.CarPage = window.CarPage || {};
                 return;
             }
             if (altMediaActive()) return;
-            if (!lightbox.isOpen() && e.target.matches("input, textarea")) return;
+            // With the lightbox open the arrows always page; otherwise leave them to a
+            // focused control, or to a handler that already consumed the key (the tab bar).
+            if (!lightbox.isOpen() && (e.defaultPrevented || targetOwnsArrowKeys(e.target))) return;
             if (galleryLength <= 1) return;
             if (e.key === "ArrowLeft") {
                 goPrev(e);

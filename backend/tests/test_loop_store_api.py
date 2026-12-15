@@ -118,6 +118,29 @@ def test_a_short_token_never_enables_the_api(monkeypatch):
     assert app.test_client().get("/api/loop/list", headers=_h("short")).status_code == 404
 
 
+def test_a_short_read_token_is_refused_while_a_strong_submit_token_enables_the_api(client, store, monkeypatch):
+    """The 24-character floor applies to each token, not only to switching the API on."""
+    store.put("findings/a.md", b"hi")
+    monkeypatch.setenv("LOOP_READ_TOKEN", "x")
+    assert client.get("/api/loop/list", headers=_h("x")).status_code == 401
+    assert client.get("/api/loop/file?path=findings/a.md", headers=_h("x")).status_code == 401
+    assert _submit(client, "findings/b.md", "ok", SUBMIT).status_code != 401  # the strong side still works
+
+
+def test_a_short_submit_token_is_refused_while_a_strong_read_token_enables_the_api(client, store, monkeypatch):
+    store.put("findings/a.md", b"hi")
+    monkeypatch.setenv("LOOP_SUBMIT_TOKEN", "y")
+    assert _submit(client, "findings/b.md", "ok", "y").status_code == 401
+    assert client.get("/api/loop/file?path=findings/a.md", headers=_h(READ)).data == b"hi"  # strong side works
+
+
+def test_two_short_tokens_leave_the_api_off(client, monkeypatch):
+    monkeypatch.setenv("LOOP_READ_TOKEN", "x")
+    monkeypatch.setenv("LOOP_SUBMIT_TOKEN", "y")
+    assert client.get("/api/loop/list", headers=_h("x")).status_code == 404
+    assert _submit(client, "findings/b.md", "ok", "y").status_code == 404
+
+
 def test_reads_need_the_read_token_and_submit_needs_the_submit_token(client, store):
     store.put("findings/a.md", b"hi")
     assert client.get("/api/loop/list").status_code == 401

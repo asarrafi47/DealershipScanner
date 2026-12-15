@@ -36,27 +36,38 @@ def hide_dealer(user_id: int, dealer_id: str, dealer_name: str | None = None) ->
     name = (str(dealer_name or "").strip() or None)
     if name and len(name) > _MAX_DEALER_NAME_LEN:
         name = name[:_MAX_DEALER_NAME_LEN]
+    from backend.db.inventory_pg import is_inventory_postgres
+
+    uid = int(user_id)
     with db_conn() as conn:
+        if is_inventory_postgres():
+            # One writer per user at a time, so the size check below cannot be overshot by
+            # concurrent requests (the lock is released by the commit or rollback).
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (f"hidden_dealers:{uid}",))
         row = conn.execute(
             "SELECT 1 FROM user_hidden_dealers WHERE user_id = ? AND dealer_id = ? LIMIT 1",
-            (int(user_id), key),
+            (uid, key),
         ).fetchone()
         if row is not None:
             return False
-        cnt_row = conn.execute(
-            "SELECT COUNT(*) FROM user_hidden_dealers WHERE user_id = ?",
-            (int(user_id),),
-        ).fetchone()
-        count = int(_first(cnt_row) or 0)
-        if count >= MAX_HIDDEN_DEALERS_PER_USER:
-            raise ValueError("hidden dealer list is full")
-        conn.execute(
+        # The size check and the insert are one statement: the row is only written while
+        # the user is under the maximum.
+        cur = conn.execute(
             "INSERT INTO user_hidden_dealers (user_id, dealer_id, dealer_name) "
-            "VALUES (?, ?, ?) ON CONFLICT (user_id, dealer_id) DO NOTHING",
-            (int(user_id), key, name),
+            "SELECT ?, ?, ? WHERE "
+            "(SELECT COUNT(*) FROM user_hidden_dealers WHERE user_id = ?) < ? "
+            "ON CONFLICT (user_id, dealer_id) DO NOTHING",
+            (uid, key, name, uid, MAX_HIDDEN_DEALERS_PER_USER),
         )
+        inserted = getattr(cur, "rowcount", None)
         conn.commit()
-    return True
+    if inserted is None:  # a cursor that does not report rowcount: look the row up instead
+        inserted = 1 if is_dealer_hidden(uid, key) else 0
+    if inserted:
+        return True
+    if is_dealer_hidden(uid, key):
+        return False  # a concurrent request hid the same rooftop first
+    raise ValueError("hidden dealer list is full")
 
 
 def unhide_dealer(user_id: int, dealer_id: str) -> bool:
@@ -135,10 +146,3 @@ def hidden_dealer_ids_for_user(user_id) -> set[str]:
             out.add(key)
     return out
 
-
-def _first(row):
-    if row is None:
-        return None
-    if isinstance(row, dict):
-        return next(iter(row.values()), None)
-    return row[0]

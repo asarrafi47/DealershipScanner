@@ -60,10 +60,11 @@ app = Flask(
 
 _raw_secret = Config.secret_key_raw()
 if is_production_env():
-    if not _raw_secret:
-        raise RuntimeError(
-            "SECRET_KEY or FLASK_SECRET_KEY must be set when FLASK_ENV=production (SEC-001)."
-        )
+    # Empty (SEC-001), shorter than 16 characters, or the .env.example / a bare placeholder value: refuse.
+    # A weaker key (16 to 31 characters, or one that starts like a placeholder) boots with a warning.
+    from backend.utils.session_secret import assert_production_secret_key
+
+    assert_production_secret_key(_raw_secret)
     app.secret_key = _raw_secret
 else:
     import secrets as _secrets_mod
@@ -191,7 +192,7 @@ from backend.dealer.admin.operator_api import register_admin_operator_api
 register_admin_operator_api(app)
 app.register_blueprint(dealer_portal_bp)
 app.register_blueprint(billing_bp)
-app.register_blueprint(twilio_webhook_bp)  # POST /webhooks/twilio/verify; 404 while the phone flag is off
+app.register_blueprint(twilio_webhook_bp)  # POST /webhooks/twilio/verify; 404 unless TWILIO_WEBHOOK_ENABLED and TWILIO_AUTH_TOKEN are both set
 app.register_blueprint(google_oauth_bp)
 app.register_blueprint(apple_oauth_bp)
 app.register_blueprint(ai_narrate_bp)

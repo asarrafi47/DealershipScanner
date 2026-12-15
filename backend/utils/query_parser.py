@@ -85,6 +85,9 @@ def _extract_best_token(tokens: list[str], choices: list[str], threshold: int = 
         if a.isdigit() or b.isdigit():
             continue
         candidates.append(f"{a} {b}")
+    # A repeated word scores the same every time (the first best match is kept), so
+    # each distinct candidate is matched once.
+    candidates = list(dict.fromkeys(candidates))
     for cand in candidates:
         if process_mod is not None:
             m = process_mod.extractOne(cand, choices)
@@ -432,9 +435,20 @@ def _apply_make_synonyms(text: str) -> str:
     return t
 
 
+# Words that open a cap on price or mileage ("under 30k", "at most 50,000 miles").
+_MILEAGE_CAP_WORD = r"(?:under|below|less\s+than|max(?:imum)?|at\s+most)"
+
+
 def _strip_price_and_year_segments(text: str) -> str:
     """Remove segments already interpreted so tokens are not double-counted."""
     t = text
+    # mileage caps first: "under 30,000 miles" / "under 45k mi" go whole, unit included
+    t = re.sub(
+        rf"\b{_MILEAGE_CAP_WORD}\s*\d[\d,]*(?:\.\d+)?\s*(?:k|thousand)?\s*(?:miles?|mi|mileage)\b",
+        " ",
+        t,
+        flags=re.I,
+    )
     # price patterns (same as extraction pass)
     t = re.sub(
         r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most)\s*"
@@ -444,7 +458,7 @@ def _strip_price_and_year_segments(text: str) -> str:
         flags=re.I,
     )
     t = re.sub(r"\$\s*([\d,]+(?:\.\d+)?)\s*(k|thousand)?\b", " ", t, flags=re.I)
-    t = re.sub(r"\b([\d,]+)\s*k\b(?!\s*miles)", " ", t, flags=re.I)
+    t = re.sub(r"\b([\d,]+)\s*k\b(?!\s*(?:miles?|mi|mileage)\b)", " ", t, flags=re.I)
     t = re.sub(
         r"\bunder\s+([\d,]+(?:\.\d+)?)\s*miles?\b",
         " ",
@@ -574,14 +588,72 @@ def _match_exterior_color(text: str, distinct_colors: list[str], *, interior_col
     return None
 
 
+# A number followed by a mileage unit or a payment marker is not a price cap: "30,000 miles",
+# "45k mi", "$1000 down", "$300/mo". These are cut out before any price pattern runs, so a
+# price regex cannot backtrack into the number ("30,") and read it as a $30 cap.
+_NON_PRICE_AMOUNT_RE = re.compile(
+    r"(?<![\w.,])\$?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|thousand)?\s*"
+    r"(?:(?:miles?|mi|mileage|km|kms|down|monthly)\b|(?:/|per\s+|a\s+)?\s*(?:mo|month)\b)"
+)
+_NON_PRICE_TAIL_RE = re.compile(
+    r"\s*(?:(?:miles?|mi|mileage|km|kms|down|monthly)\b|(?:/|per\s+|a\s+)?\s*(?:mo|month)\b)"
+)
+# "over 50k" / "at least $20,000" are lower bounds; the parser has no min_price filter, so
+# they are ignored instead of being read as a cap (which would invert the intent).
+_PRICE_LOWER_BOUND_RE = re.compile(
+    r"\b(?:over|above|more\s+than|greater\s+than|at\s+least|min(?:imum)?)\s*"
+    r"\$?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|thousand)?\b"
+)
+# "between 15k and 20k", "$25k to $35k", "$15,000 - $20,000": the cap is the upper end.
+_PRICE_RANGE_RE = re.compile(
+    r"(?<![\w.,$])(between\s+)?(\$?)\s*(\d[\d,]*(?:\.\d+)?)\s*(k|thousand)?"
+    r"(\s+(?:and|to)\s+|\s*[-\u2013\u2014]\s*)"
+    r"(\$?)\s*(\d[\d,]*(?:\.\d+)?)\s*(k|thousand)?\b"
+)
+
+
+# Units that mark a bare number pair as something other than money ("between 30 and 40 mpg").
+_NON_PRICE_PAIR_UNIT_RE = re.compile(
+    r"\s*(?:mpg|mpge|seats?|seaters?|passengers?|cyl(?:inders?)?|doors?|years?|yrs?|hp|horsepower)\b"
+)
+
+
 def _extract_max_price(text: str) -> tuple[float | None, str]:
     low = text.lower()
     max_price: float | None = None
+    # A mileage cap goes whole, cap word included: cutting only "50k miles" would leave a
+    # dangling "under" that then grabs the next number ("camry under 50k miles 2019" -> $2019).
+    low = re.sub(
+        rf"\b{_MILEAGE_CAP_WORD}\s*\$?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|thousand)?\s*(?:miles?|mi|mileage|km|kms)\b",
+        " ",
+        low,
+    )
 
     def consider(val: float) -> None:
         nonlocal max_price
         if max_price is None or val < max_price:
             max_price = val
+
+    def take_range(m: re.Match[str]) -> str:
+        between, lo_cur, lo_raw, lo_k, sep, hi_cur, hi_raw, hi_k = m.groups()
+        if not between and sep.strip() == "and":
+            return m.group(0)  # "under $20k and 2020 or newer" is not a range
+        lo = float(lo_raw.replace(",", "")) * (1000 if lo_k else 1)
+        hi = float(hi_raw.replace(",", "")) * (1000 if hi_k else 1)
+        if not (lo_cur or lo_k or hi_cur or hi_k):
+            # A bare "A to B" is a price range only after "between", not a pair of years, and
+            # only when both ends are price-sized ("between 30 and 40 mpg" is not money).
+            if not between or (1900 <= lo <= 2100 and 1900 <= hi <= 2100):
+                return m.group(0)
+            if min(lo, hi) < 1000 or _NON_PRICE_PAIR_UNIT_RE.match(m.string, m.end()):
+                return m.group(0)
+        if not _NON_PRICE_TAIL_RE.match(m.string, m.end()):
+            consider(max(lo, hi))
+        return " "
+
+    low = _PRICE_RANGE_RE.sub(take_range, low)
+    low = _NON_PRICE_AMOUNT_RE.sub(" ", low)
+    low = _PRICE_LOWER_BOUND_RE.sub(" ", low)
 
     for m in re.finditer(
         r"\b(?:under|below|less\s+than|max(?:imum)?|at\s+most)\s*"
@@ -608,7 +680,7 @@ def _extract_max_price(text: str) -> tuple[float | None, str]:
 def _extract_mileage_cap(text: str) -> int | None:
     low = text.lower()
     m = re.search(
-        r"\b(?:under|below|less\s+than|max)\s*([\d,]+)\s*k\s*miles?\b",
+        rf"\b{_MILEAGE_CAP_WORD}\s*([\d,]+)\s*k\s*(?:miles?|mi|mileage)\b",
         low,
     )
     if m:
@@ -618,7 +690,7 @@ def _extract_mileage_cap(text: str) -> int | None:
         except ValueError:
             return None
     m2 = re.search(
-        r"\b(?:under|below|less\s+than|max)\s*([\d,]+)\s*miles?\b",
+        rf"\b{_MILEAGE_CAP_WORD}\s*([\d,]+)\s*(?:miles?|mi|mileage)\b",
         low,
     )
     if not m2:
@@ -809,17 +881,76 @@ def _extract_feature_keyword(text: str) -> str | None:
 
 
 _WITH_EQUIPMENT_RE = re.compile(
-    r"\b(?:with|w/)\s+(?:the\s+)?([\w\s/&.+-]{2,48}?)(?:\s+package)?(?:\s|$|,|·)",
+    r"\b(?:with|w/)\s+(?:(?:the|a|an|some|any)\s+)?([\w\s/&.+-]{2,48}?)(?:\s+package)?(?:\s|$|,|·)",
     re.I,
 )
 _NAMED_PACKAGE_RE = re.compile(
     r"\b([\w\s/&.+-]{2,48}?\s+package)\b",
     re.I,
 )
+_LEADING_DETERMINER_RE = re.compile(r"^(?:(?:the|a|an|some|any)\s+)+")
+# First words of "with low miles" / "with no accidents" / "with clean title" / "with less than
+# 50,000 miles": condition and mileage talk, not equipment.
+_NON_EQUIPMENT_WORDS = frozenset({"low", "no", "clean", "less", "more", "good", "great", "mileage"})
 
 
-def _extract_all_package_search_terms(text: str, package_names: tuple[str, ...] | list[str]) -> list[str]:
-    """Collect every equipment / package substring mentioned in the query."""
+def _vehicle_identity_terms(filters: dict[str, Any]) -> list[str]:
+    """Make / model names already parsed out of the query (str or list, plus ``vehicle_or``)."""
+    terms: list[str] = []
+    branches = [filters, *(b for b in (filters.get("vehicle_or") or []) if isinstance(b, dict))]
+    for branch in branches:
+        for key in ("make", "model"):
+            v = branch.get(key)
+            if isinstance(v, (list, tuple)):
+                terms.extend(str(x) for x in v if x)
+            elif v:
+                terms.append(str(v))
+    return terms
+
+
+def _clean_free_text_needle(phrase: str, identity_words: frozenset[str] = frozenset()) -> str:
+    """Normalise an equipment phrase taken from the query text; "" when it is not equipment.
+
+    The package regex is not anchored to the equipment itself, so "bmw x5 with an m sport"
+    is cut back to what follows the last "with", a leading article and any leading make /
+    model words are dropped, and numbers and condition words are rejected.
+    """
+    p = re.sub(r"^.*\b(?:with|w/)\s+", "", (phrase or "").strip().lower())
+    p = _LEADING_DETERMINER_RE.sub("", p)
+    if identity_words:
+        words = p.split()
+
+        def is_identity(w: str) -> bool:
+            # "beamer" is the make BMW, so check the slang's canonical spelling too
+            for form in (w, _apply_make_synonyms(w)):
+                parts = [x for x in re.split(r"[^\w]+", form) if x]
+                if parts and all(x in identity_words for x in parts):
+                    return True
+            return False
+
+        while words and is_identity(words[0]):
+            words.pop(0)
+        p = " ".join(words)
+    p = p.strip()
+    if not p or p in _NON_EQUIPMENT_WORDS or re.fullmatch(r"[\d\s,.]+", p):
+        return ""
+    return p
+
+
+def _extract_all_package_search_terms(
+    text: str,
+    package_names: tuple[str, ...] | list[str],
+    *,
+    identity_terms: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Collect every equipment / package substring mentioned in the query.
+
+    ``identity_terms`` are the make / model names already parsed from the same query; they
+    are not equipment, so they are trimmed off the front of phrases taken from free text.
+    """
+    identity_words = frozenset(
+        w for t in identity_terms for w in re.split(r"[^\w]+", str(t).lower()) if w
+    )
     needles: list[str] = []
     seen: set[str] = set()
 
@@ -847,12 +978,12 @@ def _extract_all_package_search_terms(text: str, package_names: tuple[str, ...] 
     for m in _NAMED_PACKAGE_RE.finditer(text):
         phrase = m.group(1).strip().lower()
         core = re.sub(r"\s+package$", "", phrase).strip()
-        add(core if len(core) >= 3 else phrase)
+        add(_clean_free_text_needle(core if len(core) >= 3 else phrase, identity_words))
 
     for m in _WITH_EQUIPMENT_RE.finditer(text):
         phrase = m.group(1).strip().lower()
         if phrase and phrase not in {"a", "the", "an"}:
-            add(phrase)
+            add(_clean_free_text_needle(phrase, identity_words))
 
     return _prune_equipment_needles(needles, full_text=text)
 
@@ -992,11 +1123,13 @@ def _extract_trim_hint(working_stripped: str, trims: list[str], make: str | None
             seen.add(tl)
             candidates.append(t)
 
-    # Try multi-word matches first (longest-first order handles this naturally)
+    # Try multi-word matches first (longest-first order handles this naturally).
+    # ``tl in low`` is necessary for the word-boundary match, so the regex is only
+    # built for trims the query actually contains (not once per trim of the fleet).
     for t in candidates:
         tl = t.strip().lower()
         tlen = len(tl)
-        if tlen < 3:
+        if tlen < 3 or tl not in low:
             continue
         if re.search(rf"\b{re.escape(tl)}\b", low):
             # Skip generic single-word trims unless make context narrows it
@@ -1007,13 +1140,19 @@ def _extract_trim_hint(working_stripped: str, trims: list[str], make: str | None
     # Reverse pass: check if any query token appears as a substring of a DB trim.
     # Handles BMW-style shorthand: "40i" ⊂ "xDrive40i", "50i" ⊂ "M50i", etc.
     # Skip plain decimals (e.g. "5.0") — those are engine displacements, not trim names.
-    trim_lowers = {t.strip().lower() for t in candidates}
+    # The trims are searched as one newline-joined text: a token holds no whitespace, so
+    # it cannot match across two trims, and the boundary lookarounds treat the newline
+    # like a trim edge. Each distinct token is tried once, and a plain substring test
+    # (necessary for the match) skips the regex for tokens no trim contains.
+    joined = "\n".join({t.strip().lower() for t in candidates})
+    tried: set[str] = set()
     for tok in re.split(r"\s+", low):
-        if len(tok) < 3 or tok in _TRIM_SKIP_ALONE:
+        if len(tok) < 3 or tok in _TRIM_SKIP_ALONE or tok in tried:
             continue
+        tried.add(tok)
         if re.match(r"^\d+\.?\d*$", tok):  # pure numeric / decimal → skip
             continue
-        if any(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", tl) for tl in trim_lowers):
+        if tok in joined and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", joined):
             return tok
     return None
 
@@ -1062,6 +1201,19 @@ def _segment_looks_vehicle(segment: str, makes: list[str], all_models: list[str]
     return bool(re.search(r"\b(?:19|20)\d{2}\b", seg))
 
 
+# Each vehicle clause costs a fuzzy make/model match and a trim scan, so the number of
+# clauses one query may fan out into is bounded (a 200-character query could otherwise
+# hold ~100 one-letter clauses). Real multi-vehicle searches name two or three.
+_MAX_VEHICLE_SEGMENTS = 6
+_MIN_SEGMENT_ALNUM = 2
+
+
+def _bound_vehicle_segments(parts: list[str]) -> list[str]:
+    """Drop clauses too short to name a vehicle, then keep the first few."""
+    kept = [p for p in parts if sum(ch.isalnum() for ch in p) >= _MIN_SEGMENT_ALNUM]
+    return (kept or parts)[:_MAX_VEHICLE_SEGMENTS]
+
+
 def _split_vehicle_segments(raw: str, makes: list[str], all_models: list[str]) -> list[str]:
     """Split a query into OR vehicle clauses (e.g. BMW X5 or Honda Accord)."""
     text = (raw or "").strip()
@@ -1069,15 +1221,17 @@ def _split_vehicle_segments(raw: str, makes: list[str], all_models: list[str]) -
         return []
     parts = [p.strip() for p in _VEHICLE_SEGMENT_SPLIT_RE.split(text) if p.strip()]
     if len(parts) > 1:
-        return parts
+        return _bound_vehicle_segments(parts)
     if ";" in text:
         parts = [p.strip() for p in text.split(";") if p.strip()]
         if len(parts) > 1:
-            return parts
+            return _bound_vehicle_segments(parts)
     if "," in text:
         parts = [p.strip() for p in text.split(",") if p.strip()]
-        if len(parts) >= 2 and all(_segment_looks_vehicle(p, makes, all_models) for p in parts):
-            return parts
+        if len(parts) >= 2:
+            parts = parts[:_MAX_VEHICLE_SEGMENTS]
+            if all(_segment_looks_vehicle(p, makes, all_models) for p in parts):
+                return parts
     return [text]
 
 
@@ -1256,10 +1410,22 @@ def _parse_single_vehicle_identity(
 def _extract_years(text: str) -> tuple[int | None, int | None]:
     """Returns (min_year, max_year) for inventory filters."""
     low = text.lower()
-    m = re.search(r"\b((?:19|20)\d{2})\s*or\s*newer\b", low)
+    # Open-ended forms: "2020 or newer", "2020+", "since 2018" / "after 2018" are a minimum,
+    # "2015 or older" / "before 2020" a maximum. Without these a single year would become
+    # the exact range (y, y).
+    m = re.search(r"\b((?:19|20)\d{2})\s*or\s*newer\b", low) or re.search(
+        r"\b((?:19|20)\d{2})\+|\b(?:since|after|newer\s+than)\s+((?:19|20)\d{2})\b", low
+    )
     if m:
-        y = int(m.group(1))
+        y = int(next(g for g in m.groups() if g))
         return y, None
+    m = re.search(
+        r"\b((?:19|20)\d{2})\s*or\s*(?:older|earlier)\b|\b(?:before|older\s+than)\s+((?:19|20)\d{2})\b",
+        low,
+    )
+    if m:
+        y = int(next(g for g in m.groups() if g))
+        return None, y
     years = [int(x) for x in re.findall(r"\b((?:19|20)\d{2})\b", low)]
     if not years:
         return None, None
@@ -1365,7 +1531,9 @@ def parse_natural_query(query_text: str) -> dict[str, Any]:
     ]
     out.update(_merge_vehicle_hits(vehicle_hits))
 
-    pkg_terms = _extract_all_package_search_terms(raw, package_names)
+    pkg_terms = _extract_all_package_search_terms(
+        raw, package_names, identity_terms=_vehicle_identity_terms(out)
+    )
     if len(pkg_terms) >= 2:
         out["packages_json_contains_all"] = pkg_terms
     elif len(pkg_terms) == 1:

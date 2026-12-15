@@ -23,9 +23,9 @@ def _client_ip_hash() -> str | None:
     from backend.reviews.guards import hash_ip
 
     try:
-        from backend.utils.client_ip import client_ip
+        from backend.utils.client_ip import rate_limit_ip
 
-        return hash_ip(client_ip(request))
+        return hash_ip(rate_limit_ip(request))
     except Exception:
         return hash_ip(request.remote_addr)
 

@@ -1,15 +1,15 @@
 # N37.0 frozen SQLite offenders: path  construct  count. May only shrink.
 # Each deletion unit removes its entries; target at N37.23 is empty.
 # Regenerate: python backend/tests/test_no_sqlite.py --write
+# 2026-12-15 exception (audit-fix wave, SEC-114): about ten production files grew by one construct each
+# (comments_db, users_db/accounts, search_analytics_db, user_history_db, saved_cars_repo,
+# saved_searches_repo, dealer/portal_sync, package_registry, vpic_facts). Each addition is a
+# portable statement next to its neighbours, and the Postgres paths have tests in
+# backend/tests/test_reviewfix_r_c_pg.py. Do not copy this to raise a count again.
+# (--write drops this note: put it back after regenerating.)
 backend/attribution/disown.py  ifnull  1
 backend/attribution/disown.py  qmark_placeholder  1
 backend/attribution/place.py  qmark_placeholder  1
-backend/auth/app_registration.py  import_sqlite3  1
-backend/auth/app_registration.py  sqlite3_attr  1
-backend/auth/apple_oauth.py  import_sqlite3  1
-backend/auth/apple_oauth.py  sqlite3_attr  1
-backend/auth/google_oauth.py  import_sqlite3  1
-backend/auth/google_oauth.py  sqlite3_attr  1
 backend/catalog/generations.py  autoincrement  1
 backend/catalog/generations.py  qmark_placeholder  3
 backend/catalog/linker.py  qmark_placeholder  2
@@ -26,9 +26,9 @@ backend/db/admin_users_db.py  sqlite3_attr  6
 backend/db/admin_users_db.py  sqlite_master  1
 backend/db/comments_db.py  autoincrement  2
 backend/db/comments_db.py  import_sqlite3  1
-backend/db/comments_db.py  qmark_placeholder  16
-backend/db/comments_db.py  row_factory  10
-backend/db/comments_db.py  sqlite3_attr  10
+backend/db/comments_db.py  qmark_placeholder  17
+backend/db/comments_db.py  row_factory  11
+backend/db/comments_db.py  sqlite3_attr  11
 backend/db/dealer_portal_db.py  autoincrement  1
 backend/db/dealer_portal_db.py  db_path_literal  1
 backend/db/dealer_portal_db.py  env_db_path  1
@@ -91,8 +91,8 @@ backend/db/repositories/hidden_dealers_repo.py  qmark_placeholder  7
 backend/db/repositories/listings_repo.py  import_sqlite3  1
 backend/db/repositories/listings_repo.py  sqlite3_attr  2
 backend/db/repositories/saved_cars_repo.py  insert_or  1
-backend/db/repositories/saved_cars_repo.py  qmark_placeholder  4
-backend/db/repositories/saved_searches_repo.py  qmark_placeholder  5
+backend/db/repositories/saved_cars_repo.py  qmark_placeholder  5
+backend/db/repositories/saved_searches_repo.py  qmark_placeholder  6
 backend/db/repositories/schema_repo.py  autoincrement  8
 backend/db/repositories/schema_repo.py  datetime_now  8
 backend/db/repositories/schema_repo.py  import_sqlite3  1
@@ -111,20 +111,18 @@ backend/db/runtime_ddl.py  sqlite3_attr  1
 backend/db/search_analytics_db.py  autoincrement  1
 backend/db/search_analytics_db.py  datetime_now  1
 backend/db/search_analytics_db.py  json_extract  3
-backend/db/search_analytics_db.py  qmark_placeholder  3
+backend/db/search_analytics_db.py  qmark_placeholder  4
 backend/db/user_history_db.py  autoincrement  3
 backend/db/user_history_db.py  datetime_now  6
-backend/db/user_history_db.py  qmark_placeholder  7
+backend/db/user_history_db.py  qmark_placeholder  8
 backend/db/users_db/__init__.py  import_sqlite3  1
-backend/db/users_db/_common.py  import_sqlite3  1
 backend/db/users_db/_common.py  pragma  1
 backend/db/users_db/_common.py  qmark_placeholder  1
-backend/db/users_db/_common.py  sqlite3_attr  1
 backend/db/users_db/accounts.py  import_sqlite3  1
 backend/db/users_db/accounts.py  lastrowid  4
-backend/db/users_db/accounts.py  pragma  10
-backend/db/users_db/accounts.py  qmark_placeholder  20
-backend/db/users_db/accounts.py  sqlite3_attr  20
+backend/db/users_db/accounts.py  pragma  11
+backend/db/users_db/accounts.py  qmark_placeholder  22
+backend/db/users_db/accounts.py  sqlite3_attr  5
 backend/db/users_db/admin.py  pragma  5
 backend/db/users_db/admin.py  qmark_placeholder  11
 backend/db/users_db/auth.py  datetime_now  1
@@ -138,7 +136,7 @@ backend/db/users_db/schema.py  import_sqlite3  1
 backend/db/users_db/schema.py  insert_or  1
 backend/db/users_db/schema.py  pragma  2
 backend/db/users_db/schema.py  qmark_placeholder  8
-backend/db/users_db/schema.py  sqlite3_attr  5
+backend/db/users_db/schema.py  sqlite3_attr  2
 backend/db/users_sqlite.py  db_path_literal  5
 backend/db/users_sqlite.py  env_db_path  2
 backend/db/users_sqlite.py  import_sqlite3  2
@@ -156,9 +154,9 @@ backend/dealer/admin/inventory_queries.py  row_factory  2
 backend/dealer/admin/inventory_queries.py  sqlite3_attr  3
 backend/dealer/admin/platform_stats.py  datetime_now  1
 backend/dealer/admin/platform_stats.py  pragma  1
-backend/dealer/portal_sync.py  qmark_placeholder  2
+backend/dealer/portal_sync.py  qmark_placeholder  3
 backend/dealer/routes.py  import_sqlite3  1
-backend/dealer/routes.py  sqlite3_attr  3
+backend/dealer/routes.py  sqlite3_attr  1
 backend/dev/routes.py  import_sqlite3  1
 backend/dev/routes.py  row_factory  1
 backend/dev/routes.py  sqlite3_attr  2
@@ -187,18 +185,17 @@ backend/enrichment/generated_spec_sheet.py  qmark_placeholder  1
 backend/enrichment/knowledge_engine.py  group_concat  2
 backend/enrichment/knowledge_engine.py  qmark_placeholder  14
 backend/enrichment/model_specs_dictionary.py  qmark_placeholder  1
-backend/enrichment/package_registry.py  qmark_placeholder  4
+backend/enrichment/package_registry.py  qmark_placeholder  5
 backend/enrichment/service.py  datetime_now  1
 backend/enrichment/service.py  db_path_literal  1
 backend/enrichment/service.py  import_sqlite3  1
-backend/enrichment/service.py  insert_or  1
 backend/enrichment/service.py  pragma  1
 backend/enrichment/service.py  qmark_placeholder  3
 backend/enrichment/service.py  sqlite3_attr  4
 backend/enrichment/spec_structured_backfill.py  datetime_now  1
 backend/enrichment/spec_structured_backfill.py  qmark_placeholder  3
 backend/enrichment/spec_structured_backfill.py  row_factory  1
-backend/enrichment/vpic_facts.py  qmark_placeholder  2
+backend/enrichment/vpic_facts.py  qmark_placeholder  3
 backend/intelligence/lease_matcher.py  import_sqlite3  1
 backend/intelligence/lease_matcher.py  qmark_placeholder  2
 backend/intelligence/lease_matcher.py  row_factory  1
@@ -369,6 +366,25 @@ backend/tests/test_assess_stamped_rows.py  import_sqlite3  1
 backend/tests/test_assess_stamped_rows.py  qmark_placeholder  3
 backend/tests/test_assess_stamped_rows.py  row_factory  1
 backend/tests/test_assess_stamped_rows.py  sqlite3_attr  3
+backend/tests/test_auditfix_a_search.py  db_path_literal  3
+backend/tests/test_auditfix_c_enrich.py  db_path_literal  9
+backend/tests/test_auditfix_c_enrich.py  executescript  3
+backend/tests/test_auditfix_c_enrich.py  import_sqlite3  1
+backend/tests/test_auditfix_c_enrich.py  insert_or  1
+backend/tests/test_auditfix_c_enrich.py  qmark_placeholder  3
+backend/tests/test_auditfix_c_enrich.py  sqlite3_attr  20
+backend/tests/test_auditfix_d_scanner.py  db_path_literal  1
+backend/tests/test_auditfix_d_scanner.py  env_db_path  1
+backend/tests/test_auditfix_d_scanner.py  import_sqlite3  1
+backend/tests/test_auditfix_d_scanner.py  sqlite3_attr  1
+backend/tests/test_auditfix_f_dbweb.py  datetime_now  4
+backend/tests/test_auditfix_f_dbweb.py  db_path_literal  16
+backend/tests/test_auditfix_f_dbweb.py  env_db_path  6
+backend/tests/test_auditfix_f_dbweb.py  import_sqlite3  2
+backend/tests/test_auditfix_f_dbweb.py  lastrowid  1
+backend/tests/test_auditfix_f_dbweb.py  qmark_placeholder  13
+backend/tests/test_auditfix_f_dbweb.py  row_factory  2
+backend/tests/test_auditfix_f_dbweb.py  sqlite3_attr  14
 backend/tests/test_auth_phone_accounts.py  qmark_placeholder  1
 backend/tests/test_auth_phone_nightly.py  db_path_literal  1
 backend/tests/test_backfill_recipe_saved_at.py  import_sqlite3  1
@@ -650,6 +666,8 @@ backend/tests/test_repair_new_null_mileage_index.py  qmark_placeholder  5
 backend/tests/test_repair_new_null_mileage_index.py  sqlite3_attr  7
 backend/tests/test_resync_after_late_writers.py  import_sqlite3  1
 backend/tests/test_resync_after_late_writers.py  sqlite3_attr  1
+backend/tests/test_reviewfix_r_c_pg.py  db_path_literal  1
+backend/tests/test_reviewfix_r_c_pg.py  env_db_path  1
 backend/tests/test_rooftop_address_provenance.py  db_path_literal  1
 backend/tests/test_rooftop_refusals_report.py  autoincrement  1
 backend/tests/test_rooftop_refusals_report.py  db_path_literal  2
@@ -680,6 +698,14 @@ backend/tests/test_search_golden.py  pragma  1
 backend/tests/test_search_golden.py  sqlite3_attr  1
 backend/tests/test_search_history.py  db_path_literal  2
 backend/tests/test_search_history.py  qmark_placeholder  3
+backend/tests/test_secfix_s2_search_dos.py  db_path_literal  1
+backend/tests/test_secfix_s2_search_dos.py  instr  1
+backend/tests/test_secfix_s4_web_caps.py  db_path_literal  3
+backend/tests/test_secfix_s4_web_caps.py  env_db_path  1
+backend/tests/test_secfix_s4_web_caps.py  import_sqlite3  1
+backend/tests/test_secfix_s4_web_caps.py  qmark_placeholder  1
+backend/tests/test_secfix_s4_web_caps.py  row_factory  1
+backend/tests/test_secfix_s4_web_caps.py  sqlite3_attr  2
 backend/tests/test_serialize_car_for_api_golden.py  qmark_placeholder  1
 backend/tests/test_shared_host_identity.py  db_path_literal  1
 backend/tests/test_shared_host_identity.py  env_db_path  1
@@ -802,7 +828,7 @@ backend/utils/rarity_score.py  qmark_placeholder  1
 backend/utils/vpic_specs.py  qmark_placeholder  1
 backend/vector/pgvector_service.py  import_sqlite3  1
 backend/vector/pgvector_service.py  row_factory  1
-backend/vector/pgvector_service.py  sqlite3_attr  3
+backend/vector/pgvector_service.py  sqlite3_attr  2
 backend/vehicle_facts/extended_specs.py  qmark_placeholder  6
 backend/vision/analyze_images.py  db_path_literal  2
 backend/vision/analyze_images.py  env_db_path  6

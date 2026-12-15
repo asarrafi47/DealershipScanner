@@ -37,7 +37,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import requests
 
 # bare imports like `from scraping.xxx` and `from oem.intake.xxx` require backend/ on sys.path
 _backend_dir = str(Path(__file__).resolve().parents[1])
@@ -54,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_WORKERS = int(os.environ.get("ENRICHMENT_MAX_WORKERS", "4"))
 BATCH_COMMIT_SIZE = 50       # flush SQLite every N vehicles
+_WRITE_BUFFER_MAX = BATCH_COMMIT_SIZE * 20  # most updates held back while writes keep failing transiently
 PREFETCH_AHEAD = 20          # images to pre-download ahead of GPU
 VISION_MAX_DIM = 1600        # longest-edge cap for vision images
 
@@ -81,6 +81,24 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return float(val)
     except (ValueError, TypeError):
         return default
+
+
+_DISPLACEMENT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)")
+
+
+def _displacement_liters(val: Any) -> float | None:
+    """Engine displacement in liters from a number or a string such as "2.0L" /
+    "2.0 L"; None when *val* holds no positive number (never a placeholder value)."""
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        liters = float(val)
+    else:
+        m = _DISPLACEMENT_RE.match(str(val or ""))
+        if not m:
+            return None
+        liters = float(m.group(1))
+    return liters if liters > 0 else None
 
 
 def _is_field_empty(val: Any) -> bool:
@@ -249,11 +267,25 @@ def _save_haiku_cache(key: str, make: str, model: str, year: Any, trim: str | No
     conn = get_conn()
     try:
         _ensure_haiku_cache_table(conn)
+        # Portable upsert: ``INSERT OR REPLACE`` is SQLite-only and has no Postgres
+        # mapping in the SQL adapter, so it was a syntax error on the Postgres inventory.
         conn.execute(
             """
-            INSERT OR REPLACE INTO haiku_spec_cache
+            INSERT INTO haiku_spec_cache
                 (cache_key, make, model, year, trim, engine_l, cylinders, transmission, drivetrain, fuel_type, mpg_city, mpg_highway)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (cache_key) DO UPDATE SET
+                make = EXCLUDED.make,
+                model = EXCLUDED.model,
+                year = EXCLUDED.year,
+                trim = EXCLUDED.trim,
+                engine_l = EXCLUDED.engine_l,
+                cylinders = EXCLUDED.cylinders,
+                transmission = EXCLUDED.transmission,
+                drivetrain = EXCLUDED.drivetrain,
+                fuel_type = EXCLUDED.fuel_type,
+                mpg_city = EXCLUDED.mpg_city,
+                mpg_highway = EXCLUDED.mpg_highway
             """,
             (
                 key,
@@ -333,14 +365,17 @@ def _ask_haiku_specs(make: str, model: str, year: Any, trim: str | None) -> dict
             except (TypeError, ValueError):
                 specs[int_key] = None
     eng = specs.get("engine_l")
-    if eng is not None and not isinstance(eng, str):
-        try:
-            specs["engine_l"] = float(eng)
-        except (TypeError, ValueError):
-            specs["engine_l"] = None
+    if eng is not None and not _is_ev_label(eng):
+        # A displacement in liters. The model sometimes answers "2.0L" / "2.0 L";
+        # keep the number, and drop anything that is not one (never a made-up value).
+        specs["engine_l"] = _displacement_liters(eng)
 
-    with _haiku_cache_lock:
-        _save_haiku_cache(key, make, model, year, trim, specs)
+    # A failed cache write must not throw away the answer that was just paid for.
+    try:
+        with _haiku_cache_lock:
+            _save_haiku_cache(key, make, model, year, trim, specs)
+    except Exception as e:
+        logger.warning("Haiku spec cache write failed for %s: %s", car_desc, e)
 
     return specs
 
@@ -423,13 +458,33 @@ _DB_RETRY_ATTEMPTS = 3
 _DB_RETRY_BASE_DELAY = 0.5  # seconds; exponential backoff: 0.5, 1.0, 2.0
 
 
+def _is_retryable_db_error(exc: BaseException) -> bool:
+    """A transient write failure the batch's idempotent ``UPDATE ... WHERE id`` can rerun.
+
+    SQLite: "database is locked". Postgres (psycopg): ``OperationalError`` and its
+    subclasses, which cover a dropped connection, a deadlock victim
+    (``DeadlockDetected``) and a ``SerializationFailure``. Matched by class name so
+    this module does not import a driver.
+    """
+    if isinstance(exc, sqlite3.OperationalError):
+        return "locked" in str(exc).lower()
+    return any(
+        c.__name__ == "OperationalError" and c.__module__.startswith("psycopg")
+        for c in type(exc).__mro__
+    )
+
+
 def _image_to_jpeg_b64(raw: bytes, *, quality: int = VISION_JPEG_QUALITY) -> str | None:
     """Encode to RGB JPEG, capping the longest edge at VISION_MAX_DIM for speed."""
     try:
         from PIL import Image
 
-        im = Image.open(BytesIO(raw))
-        im = im.convert("RGB")
+        from backend.utils.image_limits import open_image_capped
+
+        opened = open_image_capped(raw)
+        if opened is None:  # unreadable, or a pixel grid over the cap
+            return None
+        im = opened.convert("RGB")
         w, h = im.size
         if max(w, h) > VISION_MAX_DIM:
             scale = VISION_MAX_DIM / max(w, h)
@@ -694,6 +749,10 @@ _GALLERY_UA = (
 )
 
 
+# Decoded bytes kept of one gallery image; a longer body is refused.
+_GALLERY_IMAGE_MAX_BYTES = 16 * 1024 * 1024
+
+
 def _fetch_image_b64_optimized(
     url: str, timeout: int = 25, *, referer: str | None = None
 ) -> str | None:
@@ -710,7 +769,14 @@ def _fetch_image_b64_optimized(
     if rfer.lower().startswith("http"):
         headers["Referer"] = rfer[:2000]
     try:
-        resp = requests.get(safe_url, timeout=timeout, headers=headers)
+        # The URL comes from a listing: every hop is vetted against the shared address
+        # rule, the connection is pinned to the vetted address, and the body is read
+        # through a byte cap and a deadline.
+        from backend.utils.guarded_fetch import guarded_get
+
+        resp = guarded_get(
+            safe_url, timeout=timeout, headers=headers, max_bytes=_GALLERY_IMAGE_MAX_BYTES, deadline_s=60.0,
+        )
         resp.raise_for_status()
         return _image_to_jpeg_b64(resp.content)
     except Exception as e:
@@ -1078,8 +1144,33 @@ class InventoryEnricher:
                 self._write_buffer.clear()
 
         if flush_batch is not None:
-            self._do_batch_write(flush_batch)
+            self._write_batch_or_requeue(flush_batch)
         return list(updates.keys())
+
+    def _write_batch_or_requeue(self, batch: list[tuple[int, dict[str, Any]]]) -> None:
+        """``_do_batch_write``, but a batch that could not be written goes back to the
+        front of the buffer (and the error still propagates). The buffer was already
+        emptied for this batch, so without this one failed flush discarded up to
+        ``BATCH_COMMIT_SIZE`` cars' updates that had been counted as healed."""
+        try:
+            self._do_batch_write(batch)
+        except BaseException as exc:
+            # Only a transient failure (locked, dropped connection, deadlock) is worth keeping:
+            # a batch that fails the same way every time would be re-run by every later save
+            # and block all writes after it, so it is dropped (and logged) as it always was.
+            if not isinstance(exc, Exception) or _is_retryable_db_error(exc):
+                with self._db_write_lock:
+                    self._write_buffer[:0] = batch
+                    overflow = len(self._write_buffer) - _WRITE_BUFFER_MAX
+                    if overflow > 0:  # a long outage must not grow the buffer without bound
+                        del self._write_buffer[:overflow]
+                        logger.error("enrichment write buffer is full; dropped the %d oldest updates", overflow)
+            else:
+                logger.error(
+                    "enrichment batch of %d updates failed with %s and was dropped",
+                    len(batch), type(exc).__name__,
+                )
+            raise
 
     def _do_batch_write(self, batch: list[tuple[int, dict[str, Any]]]) -> None:
         for attempt in range(1, _DB_RETRY_ATTEMPTS + 1):
@@ -1098,11 +1189,11 @@ class InventoryEnricher:
                 except Exception:
                     logger.exception("incomplete_listings sync after enrichment batch failed")
                 return
-            except sqlite3.OperationalError as e:
-                if "locked" in str(e).lower() and attempt < _DB_RETRY_ATTEMPTS:
+            except Exception as e:
+                if _is_retryable_db_error(e) and attempt < _DB_RETRY_ATTEMPTS:
                     delay = _DB_RETRY_BASE_DELAY * (2 ** (attempt - 1))
-                    logger.warning("DB locked on batch write (attempt %d/%d), retrying in %.1fs",
-                                   attempt, _DB_RETRY_ATTEMPTS, delay)
+                    logger.warning("Retryable DB error on batch write (%s; attempt %d/%d), retrying in %.1fs",
+                                   type(e).__name__, attempt, _DB_RETRY_ATTEMPTS, delay)
                     time.sleep(delay)
                 else:
                     raise
@@ -1114,7 +1205,7 @@ class InventoryEnricher:
             batch = self._write_buffer[:]
             self._write_buffer.clear()
         if batch:
-            self._do_batch_write(batch)
+            self._write_batch_or_requeue(batch)
 
     def apply_catalog_best(self, row: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         out: dict[str, Any] = {}
@@ -1160,8 +1251,12 @@ class InventoryEnricher:
                 out["engine_l"] = str(_best_eng).strip().title()
                 heal.append(f"{_best_eng} engine")
             else:
-                out["engine_l"] = _safe_float(_best_eng, default=0.1)
-                heal.append(f"{_best_eng}L engine")
+                # A value that is not a positive displacement ("abc", "", 0) writes
+                # nothing: the old default of 0.1 L put a bogus engine on the car.
+                liters = _displacement_liters(_best_eng)
+                if liters is not None:
+                    out["engine_l"] = liters
+                    heal.append(f"{liters}L engine")
         if best.get("transmission") and _is_missing(row.get("transmission")):
             out["transmission"] = str(best["transmission"])[:200]
             heal.append("transmission")
@@ -1403,7 +1498,12 @@ class InventoryEnricher:
                             prefetch.warm(ids[warm_idx], next_url)
                         warm_idx += 1
         finally:
-            self._flush_write_buffer()
+            try:
+                self._flush_write_buffer()
+            except Exception:
+                # The batch is back in the buffer; do not lose the run's stats over it.
+                logger.exception("Final enrichment batch flush failed; %d update(s) left unwritten",
+                                 len(self._write_buffer))
             prefetch.shutdown()
             self._prefetch_cache = None
 

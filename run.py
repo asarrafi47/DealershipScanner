@@ -51,6 +51,13 @@ if __name__ == "__main__":
 
     public = os.environ.get("PUBLIC", "0") not in ("0", "false", "no")
     host = "0.0.0.0" if public else "localhost"
+    if public:
+        # The Werkzeug debugger and /console run arbitrary Python: never on a socket other
+        # machines can reach, so PUBLIC=1 serves without the debugger.
+        print(
+            "WARNING: PUBLIC=1 binds all interfaces; the Werkzeug debugger is off.",
+            file=sys.stderr,
+        )
     port = int(os.environ.get("PORT", 5001))
     # Avoid duplicate request lines (Werkzeug dev server + werkzeug logger).
     werkzeug_log = logging.getLogger("werkzeug")
@@ -59,7 +66,7 @@ if __name__ == "__main__":
     print(f"Open in browser: http://localhost:{port}")
     # run.py is local / Cloudflare-tunnel dev only (see start.sh); not gunicorn prod.
     app.run(
-        debug=not is_production_env(),
+        debug=not is_production_env() and not public,
         host=host,
         port=port,
         use_reloader=False,

@@ -93,12 +93,16 @@ SPECS: dict[str, Spec] = {
         # Per-subject send limits and pool shares (DESIGN.md section 5).
         Spec("sms.phone_per_15min", "SMS_PHONE_PER_15MIN", 2, max_value=1000),
         Spec("sms.phone_per_day", "SMS_PHONE_PER_DAY", 3, max_value=1000),
+        Spec("sms.phone_all_sources_per_day", "SMS_PHONE_ALL_SOURCES_PER_DAY", 6, max_value=1000),
         Spec("sms.ip_per_hour", "SMS_IP_PER_HOUR", 3, max_value=1000),
         Spec("sms.ip_per_day", "SMS_IP_PER_DAY", 5, max_value=1000),
         Spec("sms.device_per_day", "SMS_DEVICE_PER_DAY", 3, max_value=1000),
         Spec("sms.prefix_per_day", "SMS_PREFIX_PER_DAY", 6, max_value=1000),
         Spec("sms.no_cookie_prefix_per_day", "SMS_NO_COOKIE_PREFIX_PER_DAY", 2, max_value=1000),
         Spec("sms.new_pool_prefix_per_day", "SMS_NEW_POOL_PREFIX_PER_DAY", 2, max_value=1000),
+        # What lookups that end in a refused line (VoIP, landline) may cost in a day; kept out of the text spend cap.
+        # Past it only the new-number pool is closed (never the reserved seller pool or numbers with an account).
+        Spec("sms.refused_lookup_cents", "SMS_REFUSED_LOOKUP_CENTS", 100, max_value=100_000),
         Spec("sms.new_number_share_pct", "SMS_NEW_NUMBER_SHARE_PCT", 50, max_value=100),
         Spec("sms.resend_share_pct", "SMS_RESEND_SHARE_PCT", 20, max_value=100),
         Spec("sms.dealer_share_pct", "SMS_DEALER_SIGNUP_SHARE_PCT", 10, max_value=100),

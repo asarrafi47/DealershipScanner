@@ -71,7 +71,7 @@ from backend.utils.car_serialize import (
     redact_sensitive_car_row,
     serialize_car_for_api,
 )
-from backend.utils.client_ip import client_ip
+from backend.utils.client_ip import client_ip, rate_limit_ip
 from backend.utils.ip_rate_limit import allow_request
 from backend.utils.registration_validation import registration_form_error
 from backend.utils.outbound_url import validate_dev_scanner_url
@@ -648,7 +648,7 @@ def admin_login():
         return redirect(url_for("dev.dev_dashboard"))
     registered = (request.args.get("registered") or "").strip().lower() in ("1", "true", "yes")
     if request.method == "POST":
-        ip = client_ip(request)
+        ip = rate_limit_ip(request)
         if not allow_request(f"dev_login:{ip}", max_events=_DEV_LOGIN_RPM, window_seconds=60.0):
             return (
                 render_template(
@@ -718,7 +718,7 @@ def admin_register():
             return render_template("dev_register.html", error=msg, registration_allowed=False), 403
         return render_template("dev_register.html", error=msg, registration_allowed=False)
     if request.method == "POST":
-        ip = client_ip(request)
+        ip = rate_limit_ip(request)
         if not allow_request(f"dev_register:{ip}", max_events=_DEV_REGISTER_RPM, window_seconds=60.0):
             return (
                 render_template(

@@ -126,7 +126,7 @@ def test_query_cars_ensures_the_schema_once_per_dsn(monkeypatch):
             pass
 
     ensured = []
-    monkeypatch.setattr(pv, "_connect", lambda: _Conn())
+    monkeypatch.setattr(pv, "_connect", lambda **kwargs: _Conn())
     monkeypatch.setattr(pv, "ensure_schema", lambda conn: ensured.append(1))
     monkeypatch.setattr(pv, "_embed_texts", lambda texts: [[0.0]])
     monkeypatch.setenv("PGVECTOR_URL", "postgresql://a/one")

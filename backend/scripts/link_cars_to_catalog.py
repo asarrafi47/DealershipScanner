@@ -19,6 +19,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -150,13 +151,39 @@ def link_fleet(*, dry_run: bool, only_missing: bool, dealers: tuple[str, ...] = 
     return {"stats": dict(stats), "confidence_hist": dict(sorted(conf_buckets.items()))}
 
 
+def _parse_dealers(ap: argparse.ArgumentParser, raw: str | None) -> tuple[str, ...]:
+    """``()`` (the whole fleet) only when ``--dealers`` was not given; a given but empty list is a usage error."""
+    if raw is None:
+        return ()
+    dealers = tuple(d.strip() for d in raw.split(",") if d.strip())
+    if not dealers:
+        ap.error("--dealers is empty; name the dealers, or leave the option out to relink the whole fleet")
+    return dealers
+
+
+def _parse_years(ap: argparse.ArgumentParser, raw: str | None) -> tuple[int, ...]:
+    """``()`` (every model year) only when ``--years`` was not given; a token that is not an integer is a usage error
+    (a typo must not widen the run to every year)."""
+    if raw is None:
+        return ()
+    tokens = [t.strip() for t in raw.split(",") if t.strip()]
+    if not tokens:
+        ap.error("--years is empty; list model years, or leave the option out to relink every year")
+    bad = [t for t in tokens if not re.fullmatch(r"[0-9]+", t)]
+    if bad:
+        ap.error("--years has a value that is not a year: " + ", ".join(repr(t) for t in bad))
+    return tuple(int(t) for t in tokens)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Link cars to the epa_master catalog")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--only-missing", action="store_true", help="Skip cars already linked")
-    ap.add_argument("--dealers", default="", help="comma-separated dealer_ids to relink (default: whole fleet)")
-    ap.add_argument("--years", default="", help="comma-separated model years to relink (default: all)")
+    ap.add_argument("--dealers", default=None, help="comma-separated dealer_ids to relink (default: whole fleet)")
+    ap.add_argument("--years", default=None, help="comma-separated model years to relink (default: all)")
     args = ap.parse_args()
+    dealers = _parse_dealers(ap, args.dealers)
+    years = _parse_years(ap, args.years)
 
     if not args.dry_run:
         ensure_link_columns()
@@ -166,8 +193,7 @@ def main() -> None:
     try:
         out = link_fleet(
             dry_run=args.dry_run, only_missing=args.only_missing,
-            dealers=tuple(d.strip() for d in args.dealers.split(",") if d.strip()),
-            years=tuple(int(y) for y in args.years.split(",") if y.strip().isdigit()),
+            dealers=dealers, years=years,
         )
     except CatalogUnavailableError as exc:
         print(f"catalog unavailable, no links written: {exc}", file=sys.stderr, flush=True)

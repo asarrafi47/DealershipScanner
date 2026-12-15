@@ -535,7 +535,13 @@ def test_general_answer_is_plain_text_too(client, monkeypatch):
     assert "CPO" in data["reply"] and "VIN" in data["reply"]
 
 
-def test_endpoint_reports_the_real_reason(client, monkeypatch):
+def test_endpoint_reports_the_real_reason_to_an_operator(client, monkeypatch):
+    """The reason (which piece is down) is for operators; ordinary viewers get the generic
+    sentence (test_secfix_s4_web_caps.py covers that side)."""
+    import types
+
+    monkeypatch.setattr(bp.paid_access, "current_access",
+                        lambda: types.SimpleNamespace(is_admin=True, dev_operator=False))
     monkeypatch.setattr("backend.db.inventory_db.get_car_by_id",
                         lambda cid, include_inactive=False: dict(_CAR, id=cid))
     monkeypatch.setattr(

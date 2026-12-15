@@ -33,12 +33,13 @@ from backend.db.users_db import (
     create_org,
     get_user_by_login,
     get_user_profile,
+    is_integrity_error,
     save_user,
     sync_env_admin_user_row,
     user_exists_by_email,
     user_exists_by_username,
 )
-from backend.utils.client_ip import client_ip as _client_ip
+from backend.utils.client_ip import canonical_ip, client_ip as _client_ip
 from backend.utils.dealer_vin_prefill import build_vehicle_prefill_from_vin
 from backend.utils.ip_rate_limit import allow_request, refund_event
 from backend.utils.registration_validation import (
@@ -70,6 +71,12 @@ _MT_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 _MAX_UPLOAD_BYTES = int(os.environ.get("DEALER_UPLOAD_MAX_BYTES", str(8 * 1024 * 1024)))
 _MAX_FILES_PER_REQUEST = int(os.environ.get("DEALER_UPLOAD_MAX_FILES", "8"))
 _MAX_GALLERY_IMAGES = int(os.environ.get("DEALER_GALLERY_MAX_IMAGES", "24"))
+# Per dealer account: total bytes kept under UPLOAD_ROOT/<user id>, and upload requests a minute.
+_DEALER_UPLOAD_QUOTA_BYTES = int(os.environ.get("DEALER_UPLOAD_QUOTA_BYTES", str(500 * 1024 * 1024)))
+_DEALER_UPLOAD_RPM = int(os.environ.get("RATE_LIMIT_DEALER_UPLOAD_PER_MIN", "30"))
+# Pillow names a JPEG "MPO" when it carries a multi-picture index (many phone cameras write one),
+# so a real photo from a phone must pass as JPEG too.
+_MT_PIL_FORMAT = {"image/jpeg": ("JPEG", "MPO"), "image/png": ("PNG",), "image/webp": ("WEBP",)}
 _DEALER_VIN_RPM = int(os.environ.get("RATE_LIMIT_DEALER_VIN_PER_MIN", "20"))
 _DEALER_AUTH_RPM = int(os.environ.get("RATE_LIMIT_DEALER_AUTH_PER_MIN", "20"))
 _MIN_DEALER_PASSWORD = Config.MIN_PASSWORD_LENGTH
@@ -104,7 +111,11 @@ def _signup_key(ip: str) -> str:
 def _turnstile_keys_set() -> bool:
     from backend.auth.phone import config as phone_config  # noqa: PLC0415
 
-    return bool(phone_config.turnstile_site_key() and phone_config.turnstile_secret_key())
+    return bool(
+        phone_config.turnstile_site_key()
+        and phone_config.turnstile_secret_key()
+        and not phone_config.turnstile_secret_is_test_value()
+    )
 
 
 def _turnstile_site_key() -> str:
@@ -206,13 +217,18 @@ def _dealer_register_post(ip: str):
         return _register_page(error="Organization (dealership) name is required."), False
     try:
         org_id = create_org(org_name)
-    except sqlite3.IntegrityError:
-        return _register_page(error="That organization name is already in use."), False
     except ValueError as e:
         return _register_page(error=str(e)), False
+    except Exception as ex:
+        # By class name: SQLCipher's IntegrityError is not a sqlite3.IntegrityError.
+        if not is_integrity_error(ex):
+            raise
+        return _register_page(error="That organization name is already in use."), False
     try:
         uid = save_user(username, email, password, role=ROLE_DEALERSHIP_OWNER, org_id=org_id)
-    except sqlite3.IntegrityError:
+    except Exception as ex:
+        if not is_integrity_error(ex):
+            raise
         return _register_page(error="That username or email is already registered."), False
     from backend.auth.session import finalize_app_session as _finalize_app_session, post_login_redirect as _post_login_redirect  # noqa: PLC0415
     session.clear()
@@ -226,7 +242,7 @@ def dealer_register():
     if request.method == "POST":
         ip = _client_ip(request)
         if not allow_request(
-            f"dealer_app_register:{ip}", max_events=_DEALER_AUTH_RPM, window_seconds=60.0
+            f"dealer_app_register:{canonical_ip(ip)}", max_events=_DEALER_AUTH_RPM, window_seconds=60.0
         ):
             return _register_page(error="Too many registration attempts. Try again later.", status=429)
         # Card S19 (3): checked before any form field, so a closed or paused door and a bot
@@ -304,6 +320,45 @@ def _vehicle_upload_dir(user_id: int, vehicle_id: int) -> Path:
     return p
 
 
+def _dealer_upload_bytes(user_id: int) -> int:
+    """Bytes already stored for one dealer account (all vehicles)."""
+    total = 0
+    root = UPLOAD_ROOT / str(user_id)
+    for dirpath, _dirs, names in os.walk(root):
+        for n in names:
+            try:
+                total += os.stat(os.path.join(dirpath, n)).st_size
+            except OSError:
+                continue
+    return total
+
+
+def _image_upload_problem(data: bytes, mime: str) -> str | None:
+    """Why *data* is not the image its declared type says, as a sentence for the dealer; ``None`` if it is.
+
+    The content is read, not just the client-declared type: the leading bytes must be
+    an image of that type, and (where Pillow is installed) the file must open, verify,
+    and declare a pixel grid under the shared cap.
+    """
+    from backend.utils.image_limits import open_image_capped, sniff_image_mime
+
+    if sniff_image_mime(data) != mime:
+        return "Skipped a file whose content is not the image type it claims."
+    try:
+        im = open_image_capped(data)
+    except ImportError:
+        return None
+    if im is None:
+        return "Skipped an unreadable or oversized image."
+    if im.format not in _MT_PIL_FORMAT.get(mime, ()):
+        return "Skipped a file whose content is not the image type it claims."
+    try:
+        im.verify()
+    except Exception:  # noqa: BLE001 - any decoder error means a damaged file
+        return "Skipped a damaged image."
+    return None
+
+
 def _safe_upload_basename(name: str) -> str | None:
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
@@ -353,7 +408,7 @@ def inventory_add_vin():
     if not uid:
         abort(403)
     ip = _client_ip(request)
-    if not allow_request(f"dealer_vin:{ip}", max_events=_DEALER_VIN_RPM, window_seconds=60.0):
+    if not allow_request(f"dealer_vin:{canonical_ip(ip)}", max_events=_DEALER_VIN_RPM, window_seconds=60.0):
         flash("Too many VIN lookups. Try again in a minute.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
     vin_raw = (request.form.get("vin") or "").strip().upper()
@@ -400,12 +455,16 @@ def inventory_upload_photos(vehicle_id: int):
     if not files:
         flash("Choose one or more images.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
+    if not allow_request(f"dealer_upload:{uid}", max_events=_DEALER_UPLOAD_RPM, window_seconds=60.0):
+        flash("Too many uploads. Try again in a minute.", "error")
+        return redirect(url_for("dealer_portal.inventory_listings"))
     gallery = list(car.get("gallery") or [])
     if len(gallery) >= _MAX_GALLERY_IMAGES:
         flash("Gallery is full; delete images before adding more.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
     saved = 0
     upload_dir = _vehicle_upload_dir(uid, vehicle_id)
+    stored_bytes = _dealer_upload_bytes(uid)
     for i, f in enumerate(files):
         if saved >= _MAX_FILES_PER_REQUEST:
             break
@@ -420,16 +479,23 @@ def inventory_upload_photos(vehicle_id: int):
         ext = _MT_EXT.get(mt)
         if not ext:
             continue
+        # Read at most one byte past the limit, so an oversized file is refused before
+        # anything is written.
+        data = f.stream.read(_MAX_UPLOAD_BYTES + 1)
+        if len(data) > _MAX_UPLOAD_BYTES:
+            flash("An image exceeded the size limit and was discarded.", "error")
+            continue
+        problem = _image_upload_problem(data, mt)
+        if problem:
+            flash(problem, "error")
+            continue
+        if stored_bytes + len(data) > _DEALER_UPLOAD_QUOTA_BYTES:
+            flash("Your photo storage limit is reached; delete photos before adding more.", "error")
+            break
         fname = secrets.token_urlsafe(16).replace("-", "")[:24] + ext
         dest = upload_dir / fname
-        f.save(dest)
-        try:
-            if dest.stat().st_size > _MAX_UPLOAD_BYTES:
-                dest.unlink(missing_ok=True)
-                flash("An image exceeded the size limit and was discarded.", "error")
-                continue
-        except OSError:
-            _log.warning("Could not stat uploaded file %s", dest)
+        dest.write_bytes(data)
+        stored_bytes += len(data)
         rel = f"/dealer-uploads/{uid}/{vehicle_id}/{fname}"
         gallery.append(rel)
         saved += 1
@@ -482,32 +548,22 @@ def inventory_update_vehicle(vehicle_id: int):
         return _refused_response()
     if not uid:
         abort(403)
-    if not ddb.get_vehicle(uid, vehicle_id):
+    current = ddb.get_vehicle(uid, vehicle_id)
+    if not current:
         abort(404)
 
-    def _opt_int(key: str) -> Any:
-        raw = (request.form.get(key) or "").strip()
-        if not raw:
-            return None
-        try:
-            return int(raw)
-        except ValueError:
-            return None
-
-    def _opt_float(key: str) -> Any:
-        raw = (request.form.get(key) or "").strip()
-        if not raw:
-            return None
-        try:
-            return float(raw)
-        except ValueError:
-            return None
-
     fields: dict[str, Any] = {}
+    cleared: list[str] = []
+    # title, make and model stay required (a blank is ignored). Every other field the form
+    # submits is clearable: a blank is an explicit "remove this value" and is stored as NULL
+    # (it used to be dropped, so a wrong price or trim could never be taken off a vehicle
+    # and the page still said "Vehicle updated."). A field absent from the form is untouched,
+    # and a non-numeric entry in a numeric field is ignored.
+    for k in ("title", "make", "model"):
+        v = (request.form.get(k) or "").strip()
+        if v:
+            fields[k] = v[:500]
     for k in (
-        "title",
-        "make",
-        "model",
         "trim",
         "transmission",
         "drivetrain",
@@ -519,28 +575,49 @@ def inventory_update_vehicle(vehicle_id: int):
         "stock_number",
         "notes",
     ):
+        if k not in request.form:
+            continue
         v = (request.form.get(k) or "").strip()
         if v:
             fields[k] = v[:2000] if k == "notes" else v[:500]
-    yi = _opt_int("year")
-    if yi is not None:
-        fields["year"] = yi
-    mi = _opt_int("mileage")
-    if mi is not None:
-        fields["mileage"] = mi
-    ci = _opt_int("cylinders")
-    if ci is not None:
-        fields["cylinders"] = ci
-    pr = _opt_float("price")
-    if pr is not None:
-        fields["price"] = pr
+        else:
+            fields[k] = None
+            cleared.append(k)
+    for k, parse in (("year", int), ("mileage", int), ("cylinders", int), ("price", float)):
+        if k not in request.form:
+            continue
+        raw = (request.form.get(k) or "").strip()
+        if not raw:
+            fields[k] = None
+            cleared.append(k)
+            continue
+        try:
+            fields[k] = parse(raw)
+        except ValueError:
+            continue
 
     if fields:
+        changed = any(current.get(k) != v for k, v in fields.items())
         ddb.update_vehicle_fields(uid, vehicle_id, fields)
-        from backend.dealer.portal_sync import sync_portal_vehicle_to_public_listings
+        from backend.dealer.portal_sync import (
+            SYNC_PUBLISHED,
+            clear_portal_vehicle_public_fields,
+            sync_portal_vehicle_to_public_listings,
+        )
 
-        _tell_sync_result(sync_portal_vehicle_to_public_listings(uid, ddb.get_vehicle(uid, vehicle_id) or {}))
-        flash("Vehicle updated.", "success")
+        vehicle = ddb.get_vehicle(uid, vehicle_id) or {}
+        result = sync_portal_vehicle_to_public_listings(uid, vehicle)
+        if cleared and result == SYNC_PUBLISHED:
+            # The public sync keeps a stored value when the incoming one is empty, so a value
+            # the seller just removed is cleared on the public row explicitly.
+            clear_portal_vehicle_public_fields(uid, str(vehicle.get("vin") or ""), cleared)
+        _tell_sync_result(result)
+        if changed:
+            flash("Vehicle updated.", "success")
+        else:
+            flash("No changes to save.", "info")
+    else:
+        flash("No changes to save.", "info")
     return redirect(url_for("dealer_portal.inventory_listings"))
 
 

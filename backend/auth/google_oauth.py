@@ -7,7 +7,6 @@ import os
 
 from backend.config import Config
 import secrets
-import sqlite3
 from urllib.parse import urlencode
 
 import requests
@@ -16,6 +15,7 @@ from flask import Blueprint, redirect, request, session, url_for
 from backend.auth.oauth_link import Resolution, resolve_by_email
 from backend.db.users_db import (
     get_user_by_google_sub,
+    is_integrity_error,
     save_oauth_user,
     sync_env_admin_user_row,
     user_exists_by_username,
@@ -70,9 +70,9 @@ def _login_rpm() -> int:
 
 
 def _client_ip() -> str:
-    from backend.utils.client_ip import client_ip as _client_ip_from_request
+    from backend.utils.client_ip import rate_limit_ip as _rate_limit_ip_from_request
 
-    return _client_ip_from_request(request)
+    return _rate_limit_ip_from_request(request)
 
 
 def _oauth_login_error(message: str):
@@ -157,7 +157,10 @@ def _resolve_or_create_user(info: dict) -> Resolution:
         return Resolution(error=REGISTRATION_ADMIN_BLOCKED_MSG)
     try:
         uid = save_oauth_user(username, email, google_sub, role=ROLE_GENERAL)
-    except sqlite3.IntegrityError:
+    except Exception as ex:
+        # By class name: SQLCipher's IntegrityError is not a sqlite3.IntegrityError.
+        if not is_integrity_error(ex):
+            raise
         # A concurrent callback for the same sub may have created the row. Never
         # fall back to an email or username match here: that would log in to an
         # account without the verified-email check above.
@@ -244,7 +247,8 @@ def callback():
 
     state = (request.args.get("state") or "").strip()
     expected = (session.pop("google_oauth_state", None) or "").strip()
-    if not state or not expected or not secrets.compare_digest(state, expected):
+    # Bytes, not str: compare_digest raises TypeError for a str with non-ASCII characters.
+    if not state or not expected or not secrets.compare_digest(state.encode("utf-8"), expected.encode("utf-8")):
         return _oauth_login_error("Google sign-in session expired. Try again.")
 
     code = (request.args.get("code") or "").strip()

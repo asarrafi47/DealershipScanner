@@ -375,6 +375,11 @@ class TestFetchListingHtmlIntegration:
         monkeypatch.delenv("SCANNER_LISTING_FETCH_CHAIN", raising=False)
 
     @pytest.fixture(autouse=True)
+    def _public_dns(self, fake_dns):
+        """The listing fetch resolves the host before it sends (address check), so
+        the made-up ``d.example`` name needs an answer."""
+
+    @pytest.fixture(autouse=True)
     def unreachable_curl_cffi(self, monkeypatch):
         from backend.scanner.net import client
 

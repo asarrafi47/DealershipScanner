@@ -27,8 +27,10 @@ test("CP.parseDepreciationMetadata defaults and parsing", () => {
 
 test("CP mileage helpers", () => {
     const CP = cp();
-    assert.equal(CP.computeAnnualMileage({ year: 2022, mileage: 40000 }), 10000);
-    assert.equal(CP.computeAnnualMileage({ year: 2025, mileage: 100 }), 12000);
+    // The page age uses the current calendar year; pin it so the numbers do not drift each January.
+    assert.equal(CP.computeAnnualMileage({ year: 2022, mileage: 40000 }, 2026), 10000);
+    assert.equal(CP.computeAnnualMileage({ year: 2022, mileage: 40000 }, 2027), 8000);
+    assert.equal(CP.computeAnnualMileage({ year: 2025, mileage: 100 }, 2026), 12000);
     assert.deepEqual(plain(CP.buildDepreciationMileageSteps(10000, 12000)), [10000, 22000, 34000, 46000, 58000, 70000]);
     assert.equal(CP.formatDepreciationMileage(NaN), "--");
     assert.equal(CP.formatDepreciationMileage(950), "950 mi");

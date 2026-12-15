@@ -189,7 +189,8 @@ def extract_cylinder_count(
             if 1 <= n <= 16:
                 return n
 
-    m = re.search(r"\b(\d{1,2})\s*(?:CYL|CYLINDER)S?\b", blob, re.I)
+    # Optional hyphen: "4-Cyl" / "6-Cylinder" are as common as "4 Cylinder".
+    m = re.search(r"\b(\d{1,2})\s*-?\s*(?:CYL|CYLINDER)S?\b", blob, re.I)
     if m:
         n = int(m.group(1))
         if 0 <= n <= 16:

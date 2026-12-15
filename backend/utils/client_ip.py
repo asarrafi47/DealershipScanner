@@ -306,6 +306,17 @@ def canonical_ip(ip: str | None) -> str:
     return str(addr)
 
 
+def rate_limit_ip(request: Request) -> str:
+    """The text a per-IP limiter counts for this request: :func:`client_ip` through :func:`canonical_ip`.
+
+    A client inside one IPv6 /64 can choose any address of it, so every limiter key (and every
+    hash used to count a reporter once) uses this form; IPv4 is unchanged. Keep :func:`client_ip`
+    for what must stay the exact address (an allowlist check, a remote-address field sent to a
+    verification service, a log line).
+    """
+    return canonical_ip(client_ip(request))
+
+
 def _came_through_cloudflare(request: Request) -> bool:
     """True when the request's last trusted hop is a Cloudflare address.
 

@@ -4,7 +4,7 @@ import time
 
 from backend.db.password_hash import hash_password
 
-from ._common import get_conn
+from ._common import get_conn, is_db_error, is_operational_error
 
 
 def create_org(name: str) -> int:
@@ -12,11 +12,13 @@ def create_org(name: str) -> int:
     if not nm:
         raise ValueError("Organization name is required.")
     conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute("INSERT INTO orgs (name) VALUES (?)", (nm,))
-    oid = int(cursor.lastrowid)
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO orgs (name) VALUES (?)", (nm,))
+        oid = int(cursor.lastrowid)
+        conn.commit()
+    finally:
+        conn.close()
     return oid
 
 
@@ -300,25 +302,22 @@ def save_oauth_user(
             )
             uid = int(cursor.lastrowid)
             conn.commit()
-            conn.close()
             return uid
-        except sqlite3.OperationalError as ex:
-            last_ex = ex
-            if "locked" not in str(ex).lower():
-                if conn:
-                    try:
-                        conn.close()
-                    except sqlite3.Error:
-                        pass
+        except Exception as ex:
+            # By class name: SQLCipher's errors are not sqlite3's (see ``_common``).
+            if not (is_operational_error(ex) and "locked" in str(ex).lower()):
                 raise
-            if conn:
+            last_ex = ex
+        finally:
+            # Hand the handle back on every path (success, locked retry, any other error).
+            if conn is not None:
                 try:
                     conn.close()
-                except sqlite3.Error:
+                except Exception:
                     pass
-            if attempt >= 5:
-                break
-            time.sleep(0.1 * (attempt + 1))
+        if attempt >= 5:
+            break
+        time.sleep(0.1 * (attempt + 1))
     if last_ex:
         raise last_ex
     raise RuntimeError("save_oauth_user failed")
@@ -365,25 +364,22 @@ def save_apple_oauth_user(
             )
             uid = int(cursor.lastrowid)
             conn.commit()
-            conn.close()
             return uid
-        except sqlite3.OperationalError as ex:
-            last_ex = ex
-            if "locked" not in str(ex).lower():
-                if conn:
-                    try:
-                        conn.close()
-                    except sqlite3.Error:
-                        pass
+        except Exception as ex:
+            # By class name: SQLCipher's errors are not sqlite3's (see ``_common``).
+            if not (is_operational_error(ex) and "locked" in str(ex).lower()):
                 raise
-            if conn:
+            last_ex = ex
+        finally:
+            # Hand the handle back on every path (success, locked retry, any other error).
+            if conn is not None:
                 try:
                     conn.close()
-                except sqlite3.Error:
+                except Exception:
                     pass
-            if attempt >= 5:
-                break
-            time.sleep(0.1 * (attempt + 1))
+        if attempt >= 5:
+            break
+        time.sleep(0.1 * (attempt + 1))
     if last_ex:
         raise last_ex
     raise RuntimeError("save_apple_oauth_user failed")
@@ -422,25 +418,22 @@ def save_user(username, email, password, *, role: str = "dealer_staff", org_id: 
                 )
             uid = int(cursor.lastrowid)
             conn.commit()
-            conn.close()
             return uid
-        except sqlite3.OperationalError as ex:
-            last_ex = ex
-            if "locked" not in str(ex).lower():
-                if conn:
-                    try:
-                        conn.close()
-                    except sqlite3.Error:
-                        pass
+        except Exception as ex:
+            # By class name: SQLCipher's errors are not sqlite3's (see ``_common``).
+            if not (is_operational_error(ex) and "locked" in str(ex).lower()):
                 raise
-            if conn:
+            last_ex = ex
+        finally:
+            # Hand the handle back on every path (success, locked retry, any other error).
+            if conn is not None:
                 try:
                     conn.close()
-                except sqlite3.Error:
+                except Exception:
                     pass
-            if attempt >= 5:
-                break
-            time.sleep(0.1 * (attempt + 1))
+        if attempt >= 5:
+            break
+        time.sleep(0.1 * (attempt + 1))
     if last_ex:
         raise last_ex
     raise RuntimeError("save_user failed after retries")
@@ -454,7 +447,6 @@ def delete_user_by_email(email: str) -> bool:
     e = (email or "").strip().lower()
     if not e or "@" not in e:
         return False
-    from backend.db import dealer_portal_db as ddb
 
     conn = get_conn()
     cursor = conn.cursor()
@@ -465,25 +457,54 @@ def delete_user_by_email(email: str) -> bool:
     else:
         cursor.execute("SELECT id FROM users WHERE lower(email) = ? LIMIT 1", (e,))
     row = cursor.fetchone()
+    conn.close()
     if not row:
-        conn.close()
         return False
     uid = int(row[0])
     org_id = int(row[1]) if len(row) > 1 and row[1] is not None else None
+    return delete_user_core(uid, org_id)
+
+
+def delete_user_core(uid: int, org_id: int | None = None) -> bool:
+    """
+    Remove the app user with this exact ``id`` and dependent rows (never a lookalike
+    account: callers that already hold the id must not round-trip through the email,
+    which can match a different row on a database with case-variant duplicate emails).
+    Also deletes their dealer vehicle rows; removes the empty org left behind.
+    ``org_id`` is read from the row when not given.
+    """
+    from backend.db import dealer_portal_db as ddb
+
+    conn = get_conn()
+    cursor = conn.cursor()
+    if org_id is None:
+        cursor.execute("PRAGMA table_info(users)")
+        ucols = {r[1] for r in cursor.fetchall()}
+        if "org_id" in ucols:
+            cursor.execute("SELECT id, org_id FROM users WHERE id = ?", (uid,))
+        else:
+            cursor.execute("SELECT id FROM users WHERE id = ?", (uid,))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return False
+        org_id = int(row[1]) if len(row) > 1 and row[1] is not None else None
     ddb.delete_vehicles_for_user(uid)
     from backend.dealer.portal_sync import retire_portal_listings_for_user
 
     retire_portal_listings_for_user(uid)
     try:
         cursor.execute("DELETE FROM org_invites WHERE used_by_user_id = ?", (uid,))
-    except sqlite3.Error:
-        pass
+    except Exception as ex:
+        if not is_db_error(ex):
+            raise
     for attempt in range(8):
         try:
             try:
                 conn.execute("PRAGMA busy_timeout=10000")
-            except sqlite3.Error:
-                pass
+            except Exception as ex:
+                if not is_db_error(ex):
+                    raise
             cursor.execute("DELETE FROM users WHERE id = ?", (uid,))
             if cursor.rowcount < 1:
                 conn.close()
@@ -491,18 +512,20 @@ def delete_user_by_email(email: str) -> bool:
             conn.commit()
             conn.close()
             break
-        except sqlite3.OperationalError as ex:
+        except Exception as ex:
+            if not is_operational_error(ex):
+                raise
             if "locked" not in str(ex).lower() or attempt >= 7:
                 try:
                     conn.close()
-                except sqlite3.Error:
+                except Exception:
                     pass
                 return False
             time.sleep(0.15 * (attempt + 1))
     else:
         try:
             conn.close()
-        except sqlite3.Error:
+        except Exception:
             pass
         return False
     if org_id and org_id > 0:
@@ -513,8 +536,9 @@ def delete_user_by_email(email: str) -> bool:
         if n == 0:
             try:
                 c2.execute("DELETE FROM orgs WHERE id = ?", (org_id,))
-            except sqlite3.Error:
-                pass
+            except Exception as ex:
+                if not is_db_error(ex):
+                    raise
         conn2.commit()
         conn2.close()
     return True

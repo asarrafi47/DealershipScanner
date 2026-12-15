@@ -1,4 +1,5 @@
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -7,9 +8,17 @@ import pgeocode
 _nomi = pgeocode.Nominatim("us")
 
 
+# ZIP spellings that mean a 5-digit ZIP: it lost its leading zero ("2108"), was float-cast
+# ("28173.0", 2108.0) or carries a +4 ("90210-1234"). Anything else is looked up as given.
+_ZIP_VARIANT_RE = re.compile(r"\d{3,5}(?:\.0)?|\d{5}[-\s]?\d{4}", re.ASCII)
+
+
 def zip_to_coords(zip_code):
     """Return (lat, lon) for a US zip code, or None if not found."""
-    result = _nomi.query_postal_code(str(zip_code).strip())
+    z = str(zip_code).strip()
+    if _ZIP_VARIANT_RE.fullmatch(z):
+        z = _format_zip_cell(z)
+    result = _nomi.query_postal_code(z)
     if result is None or math.isnan(result.latitude):
         return None
     return (result.latitude, result.longitude)

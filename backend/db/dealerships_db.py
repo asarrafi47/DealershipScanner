@@ -4,13 +4,13 @@ Dealership registry table (developer dashboard) in inventory.db.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-import pgeocode
 from thefuzz import fuzz
 
 from backend.db.inventory_db import DB_PATH, get_conn
@@ -118,15 +118,69 @@ def _normalize_dedupe_key(name: str, url: str, city: str, state: str) -> str:
     )
 
 
+def _distinct_rooftops(
+    city_a: str | None,
+    osm_a: str | None,
+    city_b: str | None,
+    osm_b: str | None,
+    street_a: str | None = None,
+    street_b: str | None = None,
+) -> bool:
+    """True when two registry rows are provably different stores despite a similar key.
+
+    Different rooftops share a name and site (multi-city groups), so a differing city, a
+    differing osm_id, or a differing street number means a distinct store, not a duplicate.
+    A blank on either side proves nothing and never separates two rows.
+    """
+    ca, cb = (city_a or "").strip().lower(), (city_b or "").strip().lower()
+    if ca and cb and ca != cb:
+        return True
+    oa, ob = (osm_a or "").strip(), (osm_b or "").strip()
+    if oa and ob and oa != ob:
+        return True
+    na = re.match(r"\s*(\d+)", street_a or "")
+    nb = re.match(r"\s*(\d+)", street_b or "")
+    return bool(na and nb and na.group(1) != nb.group(1))
+
+
+# A city name is a short label: letters (any script), digits, space, period, apostrophe and
+# hyphen. Anything longer or with other characters is not a place name in the registry.
+_GEOCODE_CITY_MAX_LEN = 64
+_GEOCODE_CITY_RE = re.compile(r"[\w .'\u2019\-]+")
+_GEOCODE_STATE_RE = re.compile(r"[A-Z]{2}")
+# pgeocode's own cap on the rows a place-name query hands back.
+_GEOCODE_TOP_K = 80
+
+
+@functools.lru_cache(maxsize=1)
+def _us_place_index() -> tuple[Any, Any]:
+    """``(places, lowercased place names)`` of the US postal table, built once per process.
+
+    Shares the table ``backend.db.geo`` already holds, so a lookup neither re-reads the
+    pgeocode data nor copies it; callers only read it.
+    """
+    from backend.db import geo
+
+    places = geo._nomi._data
+    return places, places["place_name"].str.lower()
+
+
 def geocode_city_state(city: str, state: str) -> tuple[float, float] | None:
-    """Resolve lat/lon using pgeocode Nominatim place names, filtered by state."""
+    """Resolve lat/lon using pgeocode place names, filtered by state.
+
+    The city is matched as literal text (never as a regular expression) and only after a
+    length and character check, so a request-supplied city costs one substring scan.
+    """
     city = (city or "").strip()
     state = (state or "").strip().upper()
-    if not city or len(state) != 2:
+    if not city or len(city) > _GEOCODE_CITY_MAX_LEN or not _GEOCODE_CITY_RE.fullmatch(city):
         return None
-    nomi = pgeocode.Nominatim("us")
-    df = nomi.query_location(city, top_k=80)
-    if df is None or df.empty:
+    if not _GEOCODE_STATE_RE.fullmatch(state):
+        return None
+    places, names_lower = _us_place_index()
+    hit = names_lower.str.contains(city.lower(), regex=False, na=False)
+    df = places[hit].iloc[:_GEOCODE_TOP_K]
+    if df.empty:
         return None
     if "state_code" in df.columns:
         df = df[df["state_code"] == state]
@@ -193,9 +247,7 @@ def upsert_discovery_row(row: dict[str, Any]) -> int:
             for cid, cname, curl, ccity, cstate, cosm in cursor.fetchall():
                 # Different rooftops share a name and site (multi-city groups); a
                 # differing city or osm_id means a distinct store, not a duplicate.
-                if city and (ccity or "").strip() and city.lower() != ccity.strip().lower():
-                    continue
-                if osm_id and (cosm or "").strip() and osm_id != cosm.strip():
+                if _distinct_rooftops(city, osm_id, ccity, cosm):
                     continue
                 score = fuzz.token_set_ratio(
                     _normalize_dedupe_key(name, row.get("dealer_website_url") or "", city, state),
@@ -626,32 +678,49 @@ def deduplicate_dealerships() -> dict[str, Any]:
     """
     Flag likely duplicates: the row with higher id points duplicate_of_id to the lower id.
     Uses token_set_ratio on a normalized key.
+
+    Rows that are provably different stores (a differing city, osm_id or street number, as in
+    ``upsert_discovery_row``) are never paired, and a row that is itself already a duplicate
+    never becomes the canonical row of another one, so flags cannot chain.
     """
     conn = get_conn()
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT id, name, website_url, city, state, duplicate_of_id
+        SELECT id, name, website_url, city, state, duplicate_of_id, osm_id, street_address
         FROM dealerships ORDER BY id ASC
         """
     )
     all_rows = [dict(r) for r in cursor.fetchall()]
+    keys = [
+        _normalize_dedupe_key(r["name"], r["website_url"], r["city"], r["state"])
+        for r in all_rows
+    ]
     flagged: list[dict[str, Any]] = []
     n = len(all_rows)
 
     for i in range(n):
+        a = all_rows[i]
+        if a.get("duplicate_of_id"):
+            continue
         for j in range(i + 1, n):
-            a, b = all_rows[i], all_rows[j]
+            b = all_rows[j]
             if b.get("duplicate_of_id"):
                 continue
-            ka = _normalize_dedupe_key(
-                a["name"], a["website_url"], a["city"], a["state"]
-            )
-            kb = _normalize_dedupe_key(
-                b["name"], b["website_url"], b["city"], b["state"]
-            )
-            score = fuzz.token_set_ratio(ka, kb)
+            sa, sb = (a["state"] or "").strip().upper(), (b["state"] or "").strip().upper()
+            if sa and sb and sa != sb:
+                continue
+            if _distinct_rooftops(
+                a["city"],
+                a.get("osm_id"),
+                b["city"],
+                b.get("osm_id"),
+                a.get("street_address"),
+                b.get("street_address"),
+            ):
+                continue
+            score = fuzz.token_set_ratio(keys[i], keys[j])
             if score >= _DEDUPE_THRESHOLD:
                 cursor.execute(
                     """
@@ -662,6 +731,7 @@ def deduplicate_dealerships() -> dict[str, Any]:
                     (a["id"], float(score) / 100.0, b["id"]),
                 )
                 if cursor.rowcount:
+                    b["duplicate_of_id"] = a["id"]
                     flagged.append(
                         {
                             "duplicate_id": b["id"],

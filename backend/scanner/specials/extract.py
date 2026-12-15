@@ -19,10 +19,13 @@ left ``None`` when absent — never guessed.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from typing import Any, Dict, List
 
 from bs4 import BeautifulSoup, Tag
+
+logger = logging.getLogger(__name__)
 
 Offer = Dict[str, Any]
 
@@ -78,7 +81,7 @@ _RE_DUE = re.compile(
 )
 _RE_MSRP = re.compile(r"MSRP(?:\s+of)?\s*[:=]?\s*" + _MONEY, re.I)
 _RE_MILES_YR = re.compile(
-    r"([\d,]+)\s*miles?\s*(?:per\s*year|/\s*year|/\s*yr|a\s*year|annually)", re.I
+    r"(\d[\d,]*)\s*miles?\s*(?:per\s*year|/\s*year|/\s*yr|a\s*year|annually)", re.I
 )
 _RE_EXPIRES = re.compile(
     r"expires?\s*[:\-]?\s*(\d{1,2}/\d{1,2}/\d{2,4})", re.I
@@ -90,6 +93,12 @@ def _txt(node: Tag | None, sep: str = " ") -> str:
     if node is None:
         return ""
     return re.sub(r"[ \t ]+", " ", node.get_text(sep, strip=True)).strip()
+
+
+def _int_or_none(raw: str | None) -> int | None:
+    """``"12,000"`` -> 12000; None for an empty or non-numeric capture."""
+    digits = (raw or "").replace(",", "").strip()
+    return int(digits) if digits.isdigit() else None
 
 
 def _money_to_float(raw: str | None) -> float | None:
@@ -276,7 +285,7 @@ def _offer_from_card(card: Tag, source_url: str) -> Offer | None:
         "payment": payment,
         "term_months": int(term) if term else None,
         "due_at_signing": due,
-        "mileage_per_year": int(miles.replace(",", "")) if miles else None,
+        "mileage_per_year": _int_or_none(miles),
         "msrp": msrp,
         "expires": expires,
         "fine_print": fine_print or None,
@@ -331,7 +340,11 @@ def extract_offers_from_html(html: str, source_url: str = "") -> List[Offer]:
     for card in cards:
         if not isinstance(card, Tag):
             continue
-        offer = _offer_from_card(card, source_url)
+        try:
+            offer = _offer_from_card(card, source_url)
+        except Exception:  # noqa: BLE001 - one malformed card must not drop the page's other offers
+            logger.warning("specials: skipped a card that could not be parsed (%s)", source_url, exc_info=True)
+            continue
         if not offer:
             continue
         h = offer["offer_hash"]

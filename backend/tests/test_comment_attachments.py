@@ -381,6 +381,27 @@ def test_deleting_a_comment_removes_its_photos(seeded, uploads):
     assert _stored_files(uploads) == []
 
 
+def _flag_from(ip: str, comment_id: int):
+    return _client(user_id=None, ip=ip).post(
+        f"/api/cars/{CAR_ID}/comments/{comment_id}/flag", headers={"X-CSRF-Token": CSRF}
+    )
+
+
+def test_a_photo_stops_being_served_once_flags_hide_its_comment(seeded, uploads):
+    hidden = _post(_client(), [(io.BytesIO(_png_bytes()), "a.png", "image/png")]).get_json()["comment"]
+    kept = _post(_client(user_id=78), [(io.BytesIO(_png_bytes()), "b.png", "image/png")]).get_json()["comment"]
+    hidden_url = hidden["attachments"][0]["url"]
+    kept_url = kept["attachments"][0]["url"]
+    assert app.test_client().get(hidden_url).status_code == 200
+
+    for n in range(comments_db.FLAG_HIDE_THRESHOLD):
+        assert _flag_from(f"198.51.100.{10 + n}", hidden["id"]).status_code == 200
+    assert comments_db.get_comment(SCOPE_CAR, hidden["id"])["is_hidden"] is True
+
+    assert app.test_client().get(hidden_url).status_code == 404
+    assert app.test_client().get(kept_url).status_code == 200  # an unflagged comment's photo is unchanged
+
+
 def test_another_user_cannot_delete_the_photos(seeded, uploads):
     rv = _post(_client(user_id=1), [(io.BytesIO(_png_bytes()), "a.png", "image/png")])
     comment = rv.get_json()["comment"]
