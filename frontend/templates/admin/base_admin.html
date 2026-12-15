@@ -26,6 +26,8 @@
         {% block content %}{% endblock %}
     </main>
 </div>
+{# Destructive forms carry data-confirm="..."; inline onsubmit handlers are blocked by the production CSP. #}
+<script src="{{ url_for('static', filename='confirm_forms.js') }}?v={{ static_cache_ver }}" defer nonce="{{ csp_nonce }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

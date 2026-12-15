@@ -309,10 +309,10 @@
         if (!card || !canvas) return;
 
         const surface = CP.setupHiDpiCanvas(canvas, ".depreciation-chart-frame");
-        if (!surface) {
-            requestAnimationFrame(renderDepreciationCurve);
-            return;
-        }
+        // No surface means the frame has no layout width yet (the Specs panel is hidden). Do not
+        // poll for one: the ResizeObserver set up in initDepreciationForecast (and the Specs tab
+        // handler, for browsers without one) draws as soon as the panel is shown.
+        if (!surface) return;
 
         const meta = CP.parseDepreciationMetadata(card);
         const annualMileage = getSelectedDepreciationAnnualMileage(card);
@@ -826,6 +826,12 @@
                     p.setAttribute("hidden", "");
                 }
                 if (!on) return;
+                // The charts cannot size their canvas while the panel is hidden. A
+                // ResizeObserver redraws them on reveal; this covers browsers without one.
+                if (target === "specs" && typeof ResizeObserver === "undefined") {
+                    renderDepreciationCurve();
+                    if (typeof CarPage.redrawTcoCostCurve === "function") CarPage.redrawTcoCostCurve();
+                }
                 // Both of these need the panel to be visible first: Leaflet measures its
                 // container on resize, and comment threads load lazily on reveal so a
                 // shopper who never opens the tab never pays for the request.

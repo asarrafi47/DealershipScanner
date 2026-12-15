@@ -201,7 +201,7 @@
             .map(function (id) {
                 const meta = carMetaById(id);
                 const safeImg = meta && meta.image ? safeCssBackgroundUrl(meta.image) : "";
-                const img = safeImg ? ' style="background-image:url(\'' + safeImg + "')" : "";
+                const img = safeImg ? ' style="background-image:url(\'' + safeImg + '\')"' : "";
                 const title = meta ? meta.title : "#" + id;
                 return (
                     '<span class="compare-tray__slot" data-car-id="' +

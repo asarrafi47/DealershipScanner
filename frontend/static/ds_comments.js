@@ -434,13 +434,19 @@
     };
 
     Widget.prototype.onFlag = function (id, tools) {
+        var self = this;
         fetch(this.url("/" + id + "/flag"), {
             method: "POST",
             credentials: "same-origin",
             headers: { "X-CSRF-Token": csrfToken() },
         })
-            .then(function () { tools.textContent = "Reported — thanks."; })
-            .catch(function () {});
+            .then(function (r) {
+                // fetch only rejects on a network error; a 401/403/429/5xx still resolves.
+                if (!r.ok) throw new Error(String(r.status));
+                tools.textContent = "Reported — thanks.";
+            })
+            // The Report button stays in place so the shopper can try again.
+            .catch(function () { self.say("Could not send that report. Try again.", true); });
     };
 
     var widgets = [];

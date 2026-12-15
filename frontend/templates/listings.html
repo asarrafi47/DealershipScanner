@@ -570,6 +570,9 @@
     const metaEl = document.getElementById("dealer-filter-meta");
     let lastKey = "";
     let dealerReloadTimer = null;
+    // Bumped by every loadDealers call that is not deduped; a response only paints while it
+    // is still the newest request, so a slow older answer cannot overwrite a newer list.
+    let dealerReqSeq = 0;
 
     function escHtml(s) {
         const d = document.createElement("div");
@@ -693,6 +696,7 @@
         const key = zip + "|" + radius + "|" + q;
         if (key === lastKey) return;
         lastKey = key;
+        const seq = ++dealerReqSeq;
 
         const geoKey = String(zip || "").trim() + "|" + String(radius || "");
         if (geoKey !== activeIdsGeoKey) {
@@ -734,14 +738,18 @@
         }
         fetch(url, { credentials: "same-origin" })
             .then(function (res) {
+                if (seq !== dealerReqSeq) return null;
                 if (res.status === 403) {
                     listEl.innerHTML = "";
                     if (premiumHint) premiumHint.hidden = false;
                     return null;
                 }
-                return res.ok ? res.json() : null;
+                // Any other failure (expired session, 5xx) is an error, not "no dealerships".
+                if (!res.ok) throw new Error("nearby-dealers " + res.status);
+                return res.json();
             })
             .then(function (data) {
+                if (seq !== dealerReqSeq) return;
                 if (metaEl) {
                     if (data && data.mode === "search" && q.length >= 2) {
                         metaEl.textContent = data.dealers && data.dealers.length
@@ -792,6 +800,9 @@
                 if (activeIds.size) notifyFilterChange();
             })
             .catch(function () {
+                if (seq !== dealerReqSeq) return;
+                // Let the next identical request retry instead of being deduped away.
+                lastKey = "";
                 listEl.innerHTML = '<p class="dealer-filter-empty">Could not load dealerships.</p>';
             });
     }
@@ -812,8 +823,10 @@
         const { zip: z, radius: r } = getZipAndRadius();
         clearTimeout(dealerReloadTimer);
         dealerReloadTimer = setTimeout(function () {
+            // lastKey is cleared so the list is re-fetched, but activeIdsGeoKey is not: the
+            // dealer ids from the URL survive the reload that follows every area load, and
+            // loadDealers still drops the selection when the ZIP or radius really changed.
             lastKey = "";
-            activeIdsGeoKey = "";
             loadDealers(z, r);
         }, 120);
     }
@@ -849,6 +862,8 @@
             scheduleLoadDealers();
         }
         if (e.target.id === "smart-search-input") {
+            // A new search text lists a different set of dealers: the earlier selection no longer applies.
+            activeIdsGeoKey = "";
             scheduleLoadDealers();
         }
     });

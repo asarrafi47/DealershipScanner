@@ -380,11 +380,40 @@ def _node_href(inputs: list[str]) -> list[str]:
 
 
 def _compare_tray_style(safe_img: str) -> str:
-    # compare.js syncTray: ' style="background-image:url(\'' + safeImg + "')"
+    # Models the markup of the OLD tray helper (only used by the test that documents the
+    # old injectable replace); the live tests below run the real syncTray instead.
     (style,) = _styles(
         '<span class="compare-tray__slot-thumb"' + " style=\"background-image:url('" + safe_img + "')\"" + "></span>"
     )
     return style
+
+
+def _compare_tray_html(images: list[str]) -> list[str]:
+    """The real compare.js syncTray() slot markup for one compare entry per image URL."""
+    import json
+    import shutil
+    import subprocess
+
+    harness = Path(__file__).resolve().parent / "js" / "_compare_tray_harness.js"
+    script = (
+        f"const {{ renderTrayHtml }} = require({json.dumps(str(harness))});"
+        f"const __in = {json.dumps(images)};"
+        "process.stdout.write(JSON.stringify(__in.map((u) => "
+        f"renderTrayHtml([{{ id: 7, title: 'T', image: u }}], {{ origin: {_JS_ORIGIN!r} }}))));"
+    )
+    proc = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(proc.stdout)
+
+
+def _compare_tray_real_style(images: list[str]) -> list[str]:
+    """The style attribute a browser's parser reads off the real tray thumbnail, per image."""
+    out = []
+    for html in _compare_tray_html(images):
+        thumb = re.search(r'<span class="compare-tray__slot-thumb"[^>]*></span>', html)
+        assert thumb, html
+        (style,) = _styles(thumb.group(0))
+        out.append(style)
+    return out
 
 
 def _dev_card_style(img_quoted: str) -> str:
@@ -412,8 +441,7 @@ def test_old_compare_tray_helper_was_injectable() -> None:
 @_needs_node
 def test_compare_tray_style_stays_one_url_token() -> None:
     payloads = _JS_HTTP_PAYLOADS + [p for p in INJECTION_PAYLOADS if p.startswith("/")]
-    for payload, out in zip(payloads, _compare_js(payloads), strict=True):
-        style = _compare_tray_style(out)
+    for payload, style in zip(payloads, _compare_tray_real_style(payloads), strict=True):
         assert _SAFE_CSS.match(style), f"{payload!r} rendered as CSS {style!r}"
 
 
@@ -427,13 +455,13 @@ def test_dev_incomplete_card_style_stays_one_url_token() -> None:
 @_needs_node
 def test_js_helpers_pass_cdn_urls_through() -> None:
     hrefs = _node_href(CDN_URLS)
-    compare_out = _compare_js(CDN_URLS)
+    compare_style = _compare_tray_real_style(CDN_URLS)
     dev_out = _dev_js(CDN_URLS)
-    for url, href, c_out, d_out in zip(CDN_URLS, hrefs, compare_out, dev_out, strict=True):
+    for url, href, c_style, d_out in zip(CDN_URLS, hrefs, compare_style, dev_out, strict=True):
         if url.isascii():
             assert href == url
         # After HTML parsing, CSS sees the browser's own href, unchanged.
-        assert _compare_tray_style(c_out) == f"background-image:url('{href}')"
+        assert c_style == f"background-image:url('{href}')"
         assert _dev_card_style(d_out) == f"background-image:url('{href}')"
 
 
