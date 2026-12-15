@@ -218,30 +218,26 @@ def _latest_price_drop_for_grid(car: dict[str, Any]) -> tuple[float | None, int 
     ``(amount, days_ago)`` for the most recent price drop within
     :data:`_PRICE_DROP_RECENT_DAYS`, else ``(None, None)``.
 
-    Cheap grid-card signal — compares only the last two ``price_provenance_json``
-    snapshots (scanner appends chronologically, so ``[-1]`` is newest). Does not
-    parse/expose the full history array; see ``_price_history_json_for_vdp`` for that.
+    Cheap grid-card signal. It compares the last two points of the same per-day
+    history the VDP shows (:func:`_price_history_for_vdp`: one point per UTC day, equal
+    neighbours dropped), so alternating same-day prices from two sources cannot make a
+    drop that the detail page does not show. Points whose "price" is an advertised
+    payment or deposit (``is_payment_shaped_price``) are ignored, so a monthly figure
+    is never read as the car's price falling to it.
     """
-    raw = car.get("price_provenance_json")
-    if not raw or not str(raw).strip():
+    hist = _price_history_for_vdp(car)
+    if len(hist) < 2:
         return None, None
-    try:
-        history = json.loads(raw) if isinstance(raw, str) else raw
-    except (json.JSONDecodeError, TypeError, ValueError):
+    from backend.utils.market_price import is_payment_shaped_price  # lazy: market_price imports the DB layer
+
+    year = car.get("year")
+    hist = [h for h in hist if not is_payment_shaped_price(h["price"], year=year)]
+    if len(hist) < 2:
         return None, None
-    if not isinstance(history, list) or len(history) < 2:
-        return None, None
-    prev, latest = history[-2], history[-1]
-    if not isinstance(prev, dict) or not isinstance(latest, dict):
-        return None, None
-    try:
-        prev_price = float(prev.get("price"))
-        latest_price = float(latest.get("price"))
-    except (TypeError, ValueError):
-        return None, None
+    prev_price, latest_price = hist[-2]["price"], hist[-1]["price"]
     if latest_price >= prev_price:
         return None, None
-    when = latest.get("date")
+    when = hist[-1].get("date")
     if not when:
         return None, None
     import re as _re
