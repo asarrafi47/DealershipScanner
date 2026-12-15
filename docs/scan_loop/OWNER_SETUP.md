@@ -63,7 +63,8 @@ and before the new web code boots. Do not redeploy the 2026-09-29 scanner deploy
 
 One **read** token and one **submit** token, each at least 24 characters, different from each other. Easiest: in
 Railway set both web variables to `${{ secret(32) }}` so Railway generates them; reveal them later only to paste
-into the claude.ai environment (step 6). Keep them out of chat, files and screenshots.
+into the claude.ai environment (step 6). Keep them out of chat, files and screenshots. If both variables hold the
+same value the API answers 503 to a caller that presents it, instead of letting the read token write.
 
 ## 3. Railway variables
 
@@ -80,6 +81,14 @@ Without the web tokens `/api/loop` answers 404, so nothing is exposed until you 
 the database URL. Stage the deploys and never change variables while a fleet is running.
 
 Check: `curl -s -o /dev/null -w '%{http_code}\n' https://<web host>/api/loop/list` prints 401 (not 404).
+
+What a session can leave in the store is limited apart from Railway's own data: the files written through the submit
+token may hold 32 MiB in all and 4,000 files per top-level folder (HTTP 507 once used up), there are at most 50
+unprocessed requests, and when the tick has published `config/roster.json` (every dealer id it knows) proposals and
+dealer notes are accepted only for those ids. At most two exports run at once (HTTP 429 with `Retry-After`; the
+client waits and retries). To free the session quota, list what sessions wrote with
+`python backend/scripts/ops_publish.py prune-cloud --prefix findings/ --older-than-days 90` and add `--yes` to delete
+it (needs `LOOP_STORE=db` and the database URL; Railway's own files are never deleted by it).
 
 ## 4. The first supervised run
 

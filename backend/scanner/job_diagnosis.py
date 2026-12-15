@@ -19,6 +19,11 @@ _log = logging.getLogger(__name__)
 _CATEGORIES = frozenset(
     {"infrastructure", "transient", "dealer_site", "code_bug", "configuration", "unknown"}
 )
+# The only environment a retry may change for the scanner child process. A diagnosis is built from scanner log text,
+# so it never names a variable freely: PUPPETEER_EXECUTABLE_PATH is the one documented retry knob.
+ALLOWED_RETRY_ENV = frozenset({"PUPPETEER_EXECUTABLE_PATH"})
+_BROWSER_BINARIES = frozenset({"chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+                               "headless_shell"})
 _STRATEGIES = frozenset(
     {
         "simple_retry",
@@ -30,6 +35,18 @@ _STRATEGIES = frozenset(
         "no_retry",
     }
 )
+
+
+def retry_env_ok(key: Any, value: Any) -> bool:
+    """True for a ``retry_env`` entry a retry may apply: an allowlisted name and, for the browser path, an absolute
+    path to a browser binary (no ``..``, no control characters)."""
+    if not isinstance(key, str) or key not in ALLOWED_RETRY_ENV or not isinstance(value, str):
+        return False
+    if key == "PUPPETEER_EXECUTABLE_PATH":
+        return (value.startswith("/") and len(value) <= 300 and ".." not in value.split("/")
+                and re.fullmatch(r"[\x20-\x7e]+", value) is not None
+                and value.rsplit("/", 1)[-1] in _BROWSER_BINARIES)
+    return True
 
 
 def _playwright_chromium_path() -> str | None:
@@ -212,9 +229,11 @@ def _normalize_diagnosis(raw: dict[str, Any]) -> dict[str, Any]:
             continue
         t = (a.get("type") or "").strip().lower()
         if t == "set_env" and a.get("key"):
-            clean_actions.append(
-                {"type": "set_env", "key": str(a["key"]), "value": str(a.get("value") or "")}
-            )
+            key, value = str(a["key"]), str(a.get("value") or "")
+            if retry_env_ok(key, value):
+                clean_actions.append({"type": "set_env", "key": key, "value": value})
+            else:
+                _log.warning("job diagnosis: set_env %r dropped (not an allowed retry variable)", key[:64])
         elif t == "set_profile" and a.get("value"):
             clean_actions.append({"type": "set_profile", "value": str(a["value"])})
         elif t == "use_python_scanner":
@@ -285,17 +304,19 @@ def apply_diagnosis_to_payload(
     """Merge retry hints from diagnosis into a new job payload."""
     out = dict(base_payload or {})
     out.pop("ai_diagnosis", None)
-    retry_env = dict(out.get("retry_env") or {})
+    retry_env = {str(k): str(v) for k, v in dict(out.get("retry_env") or {}).items() if retry_env_ok(str(k), str(v))}
     for action in diagnosis.get("retry_actions") or []:
         if not isinstance(action, dict):
             continue
         t = action.get("type")
         if t == "set_env" and action.get("key"):
-            retry_env[str(action["key"])] = str(action.get("value") or "")
+            if retry_env_ok(str(action["key"]), str(action.get("value") or "")):
+                retry_env[str(action["key"])] = str(action.get("value") or "")
         elif t == "set_profile" and action.get("value"):
             out["profile"] = str(action["value"])
         elif t == "use_python_scanner":
             out["use_python_scanner"] = True
+    out.pop("retry_env", None)
     if retry_env:
         out["retry_env"] = retry_env
     out["ai_diagnosis"] = {

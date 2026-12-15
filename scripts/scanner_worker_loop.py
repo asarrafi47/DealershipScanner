@@ -29,9 +29,14 @@ def _subprocess_env(payload: dict[str, Any]) -> dict[str, str]:
     # Scans are HTTP-only (docs/HTTP_ONLY_SCANS_PLAN.md); the discovery capture
     # sets SCANNER_ALLOW_BROWSER for itself, so it never leaks into a scan job.
     env.pop("SCANNER_ALLOW_BROWSER", None)
-    for key, val in (payload.get("retry_env") or {}).items():
-        if key:
-            env[str(key)] = str(val)
+    from backend.scanner.job_diagnosis import retry_env_ok
+
+    retry_env = payload.get("retry_env") or {}
+    for key, val in (retry_env.items() if isinstance(retry_env, dict) else ()):
+        if retry_env_ok(key, str(val)):
+            env[key] = str(val)
+        else:
+            _log.warning("ignoring retry_env %r: not an allowed retry variable", str(key)[:64])
     return env
 
 

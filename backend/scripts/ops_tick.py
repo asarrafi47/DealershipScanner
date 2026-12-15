@@ -30,7 +30,8 @@ if __package__ in (None, ""):  # run as a script: make ``backend`` importable
 
 from backend.scanner.loop import bundle  # noqa: E402
 from backend.scanner.loop import requests as req  # noqa: E402
-from backend.scanner.loop.config import MAX_PROPOSAL_BYTES, MAX_REQUEST_BYTES, load_loop_config  # noqa: E402
+from backend.scanner.loop import store as loop_store  # noqa: E402
+from backend.scanner.loop.config import DEALER_ID_RE, MAX_PROPOSAL_BYTES, MAX_REQUEST_BYTES, load_loop_config  # noqa: E402
 
 CANARY_MIN_STAMPED = 0.9
 HISTORY_KEEP = 20
@@ -389,6 +390,19 @@ def sync_down(store, clone: Path) -> None:
             status.write_bytes(data)
 
 
+def publish_roster(store, dealer_ids) -> bool:
+    """Store ``config/roster.json``, the dealer ids this tick knows, so the API refuses proposals and dealer notes for
+    any other id. Best effort and never an empty roster; returns whether the stored file changed."""
+    ids = sorted({d for d in dealer_ids if isinstance(d, str) and DEALER_ID_RE.fullmatch(d)})
+    if not ids:
+        return False
+    try:
+        return bool(store.put(loop_store.ROSTER_PATH, loop_store.roster_bytes(ids), "railway"))
+    except loop_store.StoreError as exc:
+        print("ops_tick: roster not published: " + str(exc), file=sys.stderr)
+        return False
+
+
 def sync_up(store, clone: Path) -> int:
     """Store the tick's statuses and ``fix_cycles/`` files; returns how many changed."""
     changed = 0
@@ -423,6 +437,7 @@ def main(argv=None, env=None) -> int:
     from backend.scripts import ops_tick_wiring as wiring  # real effects: store, gate, pipeline
 
     io, probe_rescan, ctx = wiring.build(env, config, clone)
+    publish_roster(store, ctx.get("manifest_ids") or ())
     executors = build_executors(config, io, probe_rescan, base / "rollback")
     counts = process(clone, base / "ledger.jsonl", config, ctx, executors, now, base / "rollback")
     counts["stored"] = sync_up(store, clone)

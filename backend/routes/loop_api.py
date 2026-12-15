@@ -8,8 +8,10 @@
 Two bearer tokens, both set only as variables of the web service (``LOOP_READ_TOKEN``, ``LOOP_SUBMIT_TOKEN``).
 Without them every route answers 404, so the API does not exist until the owner turns it on. The submit token can
 write only what ``store.submit_check`` allows: new request and proposal files (strictly parsed, never overwritten), a
-session's own ``summary.md`` and ``location.md``, and findings, scrubbed and size-capped. It can never write a
-recipe, a mirror, a bundle, a status or the config; applying anything is Railway's tick, not this API.
+session's own ``summary.md`` and ``location.md``, and findings, scrubbed and size-capped, within the cloud quota of
+``store.py`` (507 when it is used up). It can never write a recipe, a mirror, a bundle, a status or the config;
+applying anything is Railway's tick, not this API. Both tokens must differ: when they are equal every route answers 503
+to a caller that holds the token.
 Sessions are callers of a server API, not browsers: no cookies, no CSRF token (the bearer token proves the caller).
 """
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import threading
 
 from flask import Blueprint, Response, jsonify, request
 
@@ -26,6 +29,8 @@ from backend.scanner.loop import scrub, store as loop_store
 bp = Blueprint("loop_api", __name__, url_prefix="/api/loop")
 
 MAX_BODY = 600 * 1024
+MAX_CONCURRENT_EXPORTS = 2  # an export is built in memory on the web worker that also serves the public site
+_export_slots = threading.BoundedSemaphore(MAX_CONCURRENT_EXPORTS)
 _store_override = None
 
 
@@ -50,6 +55,13 @@ def _enabled() -> bool:
         len((os.environ.get("LOOP_SUBMIT_TOKEN") or "").strip()) >= 24
 
 
+def _tokens_distinct() -> bool:
+    """False when both tokens are set to one value: the read-only token would then also write."""
+    read = (os.environ.get("LOOP_READ_TOKEN") or "").strip()
+    submit = (os.environ.get("LOOP_SUBMIT_TOKEN") or "").strip()
+    return not (read and submit and hmac.compare_digest(read.encode(), submit.encode()))
+
+
 def _deny(code: int, error: str):
     resp = jsonify({"error": error})
     resp.status_code = code
@@ -62,6 +74,8 @@ def _guard(env_name: str):
         return _deny(404, "not found")
     if not _token_ok(env_name):
         return _deny(401, "unauthorized")
+    if not _tokens_distinct():  # checked after the token, so only a caller that holds it learns of the misconfiguration
+        return _deny(503, "LOOP_READ_TOKEN and LOOP_SUBMIT_TOKEN must differ")
     return None
 
 
@@ -98,13 +112,19 @@ def export():
     denied = _guard("LOOP_READ_TOKEN")
     if denied:
         return denied
-    prefixes = request.args.getlist("prefix")[:12]
+    prefixes = list(dict.fromkeys(request.args.getlist("prefix")))[:12]
     if not prefixes or not all(loop_store.prefix_ok(p) for p in prefixes):
         return _deny(400, "bad prefix")
+    if not _export_slots.acquire(blocking=False):
+        busy = _deny(429, "too many exports running; retry shortly")
+        busy.headers["Retry-After"] = "5"
+        return busy
     try:
         data = loop_store.export_tar(get_store(), prefixes)
     except loop_store.StoreError as exc:
         return _deny(413, str(exc))
+    finally:
+        _export_slots.release()
     return Response(data, mimetype="application/gzip", headers={"Cache-Control": "no-store"})
 
 
@@ -115,7 +135,10 @@ def submit():
         return denied
     if request.content_length is None or request.content_length > MAX_BODY:
         return _deny(413, "body too large")
-    body = request.get_json(silent=True)
+    try:
+        body = request.get_json(silent=True)
+    except (ValueError, RecursionError):  # a body nested deeper than the JSON decoder can follow
+        body = None
     if not isinstance(body, dict) or set(body) != {"path", "text"} or not all(isinstance(v, str) for v in body.values()):
         return _deny(400, "expected {path, text}")
     path, text = body["path"], body["text"]
@@ -123,21 +146,20 @@ def submit():
         return _deny(400, "bad path")
     store = get_store()
     exists = store.exists(path)
-    if path.startswith("requests/") and not exists:
-        pending = [e for e in store.list("requests/") if e.path.endswith(".json") and not e.path.endswith(".status.json")
-                   and not store.exists(e.path[:-5] + ".status.json")]
-        if len(pending) >= loop_requests.MAX_UNPROCESSED:
-            return _deny(429, "too many unprocessed requests")
+    if path.startswith("requests/") and not exists and store.pending_request_count() >= loop_requests.MAX_UNPROCESSED:
+        return _deny(429, "too many unprocessed requests")
     if path.startswith(("workspace/", "findings/")):
         text, _counts = scrub.scrub_text(text, os.environ)
     try:
         data = text.encode("utf-8")  # a lone surrogate in a requests/ or proposals/ body cannot be encoded
-        loop_store.submit_check(path, data, exists)
+        loop_store.submit_check(path, data, exists, loop_store.load_roster(store))
         scrub.assert_clean({path: data}, os.environ)
         if path.startswith(("requests/", "proposals/")):  # never overwritten: the insert itself settles a race
             changed = store.put_new(path, data, "cloud")
         else:
             changed = store.put(path, data, "cloud")
+    except loop_store.QuotaError as exc:
+        return _deny(507, str(exc))
     except loop_store.StoreError as exc:
         message = str(exc)
         return _deny(409 if message == "exists" else 400, message)

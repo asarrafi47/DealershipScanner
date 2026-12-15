@@ -17,6 +17,7 @@ PARAM_MARK = "[redacted:param]"
 COUNT_KEYS = ("env_value", "url_param", "header_value", "control_chars")
 
 _NAME_PARTS = ("URL", "TOKEN", "KEY", "SECRET", "PASSWORD")
+_NAME_WORDS = frozenset({"PEPPER", "SALT", "SID"})  # whole ``_``-separated words: EMAIL_VERIFY_PEPPER, TWILIO_ACCOUNT_SID
 _CRED_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://([^/\s:@]+):([^/\s@]+)@([^/\s?#]+)")
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"})
 
@@ -32,13 +33,30 @@ _PARAM_RE = re.compile(r"([?&;#])([^=&#;\s]+)=([^&#;\s]*)")
 _KEY_NAME_RE = re.compile(
     r"(^|[_.-])(api[_.-]?)?(key|token|secret|password|passwd|pwd|auth|authorization|sig|signature|session|sessionid)$"
 )
+_SEPARATORS_RE = re.compile(r"[_.\-\s]")
+# Names written without a separator (accessToken, clientSecret, jsessionid): these endings are credentials on their own.
+_COMPACT_SUFFIXES = ("token", "secret", "password", "passwd", "apikey", "accesskey", "secretkey", "privatekey",
+                     "subscriptionkey", "authkey", "sessionid", "sessid")
+_COMPACT_NAMES = frozenset({"sid"})
+# Header and JSON key names whose value is a credential, written ``Name: value``, ``name=value`` or ``"name": "value"``.
+_HEADER_NAME = (
+    r"authorization|cookie"
+    r"|[a-z0-9_-]{0,60}(?:token|secret|password|passwd|apikey|accesskey|secretkey|privatekey|subscriptionkey"
+    r"|authorization|sessionid|sessid)"
+    r"|[a-z0-9_-]{0,60}[_-](?:key|auth|cookie|sid|session)"
+)
 _HEADER_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?P<name>authorization|cookie|set-cookie|x-(?:[a-z0-9_-]{0,60}-)?key)"
+    r"(?<![A-Za-z0-9_-])(?P<name>" + _HEADER_NAME + r")"
     r"(?P<q>[\"']?)(?P<sep>[ \t]*[:=][ \t]*)"
     r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\n]*)",
     re.IGNORECASE,
 )
-_HEADER_HINTS = ("authorization", "cookie", "x-")
+_HEADER_HINTS = ("authorization", "cookie", "x-", "token", "secret", "passw", "key", "auth", "sid", "session",
+                 "subscription")
+# A bearer credential or a JWT written without a header name in front of it.
+_BEARER_RE = re.compile(r"\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE)
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
+_DONE_RE = re.compile(r"(?:Bearer[ \t]+)?\[redacted:[a-z]+\]", re.IGNORECASE)  # a value that is already a mark
 _WS_RE = re.compile(r"\s+")
 
 
@@ -58,7 +76,7 @@ def secret_values(env) -> list:
         if not isinstance(name, str) or not isinstance(value, str):
             continue
         upper = name.upper()
-        if any(part in upper for part in _NAME_PARTS):
+        if any(part in upper for part in _NAME_PARTS) or not _NAME_WORDS.isdisjoint(upper.split("_")):
             add(value)
         if upper.startswith("RAILWAY_") and (upper.endswith("_ID") or upper.endswith("_DOMAIN")):
             add(value)
@@ -93,7 +111,11 @@ def _drop_controls(text: str):
 
 
 def _key_like(name: str) -> bool:
-    return bool(_KEY_NAME_RE.search(unquote_plus(name).lower()))
+    lowered = unquote_plus(name).lower()
+    if _KEY_NAME_RE.search(lowered):
+        return True
+    compact = _SEPARATORS_RE.sub("", lowered)
+    return compact.endswith(_COMPACT_SUFFIXES) or compact in _COMPACT_NAMES
 
 
 def _scrub_url(match, counts: dict) -> str:
@@ -120,7 +142,7 @@ def _scrub_header(match, counts: dict) -> str:
     else:
         cut = re.search(r"[\s&,;\"']", val)
         inner, rest = (val[: cut.start()], val[cut.start():]) if cut else (val, "")
-    if inner == "" or inner.startswith("[redacted:"):
+    if inner == "" or _DONE_RE.fullmatch(inner):
         return match.group(0)
     counts["header_value"] += 1
     return match.group("name") + match.group("q") + sep + quote + PARAM_MARK + quote + rest
@@ -139,6 +161,12 @@ def _scrub(text: str, secrets: list, counts: dict) -> str:
         counts["url_param"] += n
         text = _URL_RE.sub(lambda m: _scrub_url(m, counts), text)
     lowered = text.lower()
+    if "bearer" in lowered:
+        text, n = _BEARER_RE.subn(lambda m: m.group(1) + PARAM_MARK, text)
+        counts["header_value"] += n
+    if "eyJ" in text:
+        text, n = _JWT_RE.subn(PARAM_MARK, text)
+        counts["header_value"] += n
     if any(hint in lowered for hint in _HEADER_HINTS):
         text = _HEADER_RE.sub(lambda m: _scrub_header(m, counts), text)
     return text
