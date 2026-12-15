@@ -130,7 +130,13 @@ def _parse_car_history_highlights(car_dict):
         car_dict["history_highlights"] = []
 
 
+# ``cars.id`` is a 64-bit integer: a larger value is no car, and SQLite refuses to bind it.
+MAX_CAR_ID = 2**63 - 1
+
+
 def get_car_by_id(car_id, *, include_inactive: bool = True):
+    if isinstance(car_id, int) and not -MAX_CAR_ID - 1 <= car_id <= MAX_CAR_ID:
+        return None
     try:
         with db_conn(row_factory=sqlite3.Row) as conn:
             cursor = conn.cursor()
@@ -169,7 +175,7 @@ def get_cars_by_ids(car_ids: list[int], *, active_only: bool = False) -> list[di
             i = int(raw)
         except (TypeError, ValueError):
             continue
-        if i <= 0 or i in seen:
+        if i <= 0 or i > MAX_CAR_ID or i in seen:
             continue
         seen.add(i)
         ordered_unique.append(i)

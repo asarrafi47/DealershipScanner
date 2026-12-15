@@ -60,6 +60,9 @@ class Config:
     RATE_LIMIT_LISTINGS_BUILD_PER_MIN = _int("RATE_LIMIT_LISTINGS_BUILD_PER_MIN", 20)
     RATE_LIMIT_COORDS_TO_ZIP_PER_MIN = _int("RATE_LIMIT_COORDS_TO_ZIP_PER_MIN", 30)
     RATE_LIMIT_NHTSA_RECALLS_PER_MIN = _int("RATE_LIMIT_NHTSA_RECALLS_PER_MIN", 30)
+    # Signed-in endpoints that read the whole listings table per distinct request.
+    RATE_LIMIT_MARKET_STATS_PER_MIN = _int("RATE_LIMIT_MARKET_STATS_PER_MIN", 30)
+    RATE_LIMIT_NEARBY_DEALERS_PER_MIN = _int("RATE_LIMIT_NEARBY_DEALERS_PER_MIN", 60)
     # AI-app connector (``/mcp``, docs/connector/DESIGN.md): per client IP, per failed sign-in, per token.
     RATE_LIMIT_CONNECTOR_IP_PER_MIN = _int("RATE_LIMIT_CONNECTOR_IP_PER_MIN", 120)
     RATE_LIMIT_CONNECTOR_FAIL_PER_MIN = _int("RATE_LIMIT_CONNECTOR_FAIL_PER_MIN", 10)

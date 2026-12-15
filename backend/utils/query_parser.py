@@ -85,6 +85,9 @@ def _extract_best_token(tokens: list[str], choices: list[str], threshold: int = 
         if a.isdigit() or b.isdigit():
             continue
         candidates.append(f"{a} {b}")
+    # A repeated word scores the same every time (the first best match is kept), so
+    # each distinct candidate is matched once.
+    candidates = list(dict.fromkeys(candidates))
     for cand in candidates:
         if process_mod is not None:
             m = process_mod.extractOne(cand, choices)
@@ -1104,11 +1107,13 @@ def _extract_trim_hint(working_stripped: str, trims: list[str], make: str | None
             seen.add(tl)
             candidates.append(t)
 
-    # Try multi-word matches first (longest-first order handles this naturally)
+    # Try multi-word matches first (longest-first order handles this naturally).
+    # ``tl in low`` is necessary for the word-boundary match, so the regex is only
+    # built for trims the query actually contains (not once per trim of the fleet).
     for t in candidates:
         tl = t.strip().lower()
         tlen = len(tl)
-        if tlen < 3:
+        if tlen < 3 or tl not in low:
             continue
         if re.search(rf"\b{re.escape(tl)}\b", low):
             # Skip generic single-word trims unless make context narrows it
@@ -1119,13 +1124,19 @@ def _extract_trim_hint(working_stripped: str, trims: list[str], make: str | None
     # Reverse pass: check if any query token appears as a substring of a DB trim.
     # Handles BMW-style shorthand: "40i" ⊂ "xDrive40i", "50i" ⊂ "M50i", etc.
     # Skip plain decimals (e.g. "5.0") — those are engine displacements, not trim names.
-    trim_lowers = {t.strip().lower() for t in candidates}
+    # The trims are searched as one newline-joined text: a token holds no whitespace, so
+    # it cannot match across two trims, and the boundary lookarounds treat the newline
+    # like a trim edge. Each distinct token is tried once, and a plain substring test
+    # (necessary for the match) skips the regex for tokens no trim contains.
+    joined = "\n".join({t.strip().lower() for t in candidates})
+    tried: set[str] = set()
     for tok in re.split(r"\s+", low):
-        if len(tok) < 3 or tok in _TRIM_SKIP_ALONE:
+        if len(tok) < 3 or tok in _TRIM_SKIP_ALONE or tok in tried:
             continue
+        tried.add(tok)
         if re.match(r"^\d+\.?\d*$", tok):  # pure numeric / decimal → skip
             continue
-        if any(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", tl) for tl in trim_lowers):
+        if tok in joined and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", joined):
             return tok
     return None
 
@@ -1174,6 +1185,19 @@ def _segment_looks_vehicle(segment: str, makes: list[str], all_models: list[str]
     return bool(re.search(r"\b(?:19|20)\d{2}\b", seg))
 
 
+# Each vehicle clause costs a fuzzy make/model match and a trim scan, so the number of
+# clauses one query may fan out into is bounded (a 200-character query could otherwise
+# hold ~100 one-letter clauses). Real multi-vehicle searches name two or three.
+_MAX_VEHICLE_SEGMENTS = 6
+_MIN_SEGMENT_ALNUM = 2
+
+
+def _bound_vehicle_segments(parts: list[str]) -> list[str]:
+    """Drop clauses too short to name a vehicle, then keep the first few."""
+    kept = [p for p in parts if sum(ch.isalnum() for ch in p) >= _MIN_SEGMENT_ALNUM]
+    return (kept or parts)[:_MAX_VEHICLE_SEGMENTS]
+
+
 def _split_vehicle_segments(raw: str, makes: list[str], all_models: list[str]) -> list[str]:
     """Split a query into OR vehicle clauses (e.g. BMW X5 or Honda Accord)."""
     text = (raw or "").strip()
@@ -1181,15 +1205,17 @@ def _split_vehicle_segments(raw: str, makes: list[str], all_models: list[str]) -
         return []
     parts = [p.strip() for p in _VEHICLE_SEGMENT_SPLIT_RE.split(text) if p.strip()]
     if len(parts) > 1:
-        return parts
+        return _bound_vehicle_segments(parts)
     if ";" in text:
         parts = [p.strip() for p in text.split(";") if p.strip()]
         if len(parts) > 1:
-            return parts
+            return _bound_vehicle_segments(parts)
     if "," in text:
         parts = [p.strip() for p in text.split(",") if p.strip()]
-        if len(parts) >= 2 and all(_segment_looks_vehicle(p, makes, all_models) for p in parts):
-            return parts
+        if len(parts) >= 2:
+            parts = parts[:_MAX_VEHICLE_SEGMENTS]
+            if all(_segment_looks_vehicle(p, makes, all_models) for p in parts):
+                return parts
     return [text]
 
 

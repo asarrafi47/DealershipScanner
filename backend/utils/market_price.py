@@ -437,6 +437,29 @@ def _load_active_listing_rows() -> list[dict[str, Any]]:
     ]
 
 
+_MIN_COHORT_RADIUS_MI = 5.0
+_MAX_COHORT_RADIUS_MI = 250.0
+
+
+def _canonical_geo_scope(z: str, r: float) -> tuple[str, float]:
+    """The (ZIP, radius) the cohort index is built and cached for.
+
+    Every spelling of one ZIP and every fractional radius used to be its own cache entry
+    (and its own full read of the active listings), so the key space is bounded here:
+    a ZIP outside the postal table, or a radius of 0, filters nothing and is the
+    nationwide index; a ZIP is its 5 digits; the radius is a whole number of 5..250 miles.
+    """
+    if not z or r <= 0:
+        return "", 0.0
+    from backend.db.geo import zip_to_coords
+
+    if zip_to_coords(z) is None:
+        return "", 0.0
+    digits = "".join(ch for ch in z if ch.isdigit())
+    canonical = digits[:5].zfill(5)
+    return canonical, float(min(max(round(r), _MIN_COHORT_RADIUS_MI), _MAX_COHORT_RADIUS_MI))
+
+
 def get_cohort_index(
     *,
     zip_code: str | None = None,
@@ -451,6 +474,7 @@ def get_cohort_index(
     if math.isnan(r) or r < 0:
         # NaN != NaN, so a NaN radius could never hit its own cache entry.
         r = 0.0
+    z, r = _canonical_geo_scope(z, r)
     cache_key = (z, round(r, 2))
     cached = _cache_get(cache_key, version)
     if cached is not None:

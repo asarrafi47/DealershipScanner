@@ -41,6 +41,21 @@ def reset_query_schema_check() -> None:
     global _query_schema_dsn
     _query_schema_dsn = None
 
+
+def _ensure_schema_once(conn) -> None:
+    """``ensure_schema`` once per process and DSN, for the read paths of a web request.
+
+    ensure_schema is DDL (``CREATE ... IF NOT EXISTS`` still takes a ShareLock on each
+    embeddings table), so running it on every request made reads wait behind any open
+    write transaction on those tables (a reindex).
+    """
+    global _query_schema_dsn
+    url = _pg_url()
+    if _query_schema_dsn != url:
+        ensure_schema(conn)
+        _query_schema_dsn = url
+
+
 _KNOWLEDGE_THRESHOLD = 0.40
 
 
@@ -97,13 +112,38 @@ def _embed_texts(texts: list[str]) -> list[list[float]]:
     return [v.tolist() for v in vecs]
 
 
-def _connect():
+# Limits for connections opened while a web request waits on the answer (``interactive``):
+# a blackholed host, a slow scan or a lock held elsewhere must end the request instead of
+# pinning a worker thread. Reindex and ingest keep untimed connections, their statements
+# legitimately run for minutes.
+_INTERACTIVE_CONNECT_TIMEOUT_S = 10
+_INTERACTIVE_SESSION_OPTIONS = (
+    "-c statement_timeout=15000 -c lock_timeout=5000 "
+    "-c idle_in_transaction_session_timeout=60000"
+)
+
+
+def _interactive_connect_kwargs(url: str) -> dict[str, Any]:
+    """``psycopg.connect`` keywords for an interactive connection, minus what the DSN sets."""
+    low = url.lower()
+    kwargs: dict[str, Any] = {}
+    if "connect_timeout=" not in low:
+        kwargs["connect_timeout"] = _INTERACTIVE_CONNECT_TIMEOUT_S
+    if "options=" not in low:
+        kwargs["options"] = _INTERACTIVE_SESSION_OPTIONS
+    return kwargs
+
+
+def _connect(*, interactive: bool = False):
     import psycopg
 
     url = _pg_url()
     if not url:
         raise RuntimeError("PGVECTOR_URL or DATABASE_URL must be set for pgvector indexes")
-    conn = psycopg.connect(url)
+    if interactive:
+        conn = psycopg.connect(url, **_interactive_connect_kwargs(url))
+    else:
+        conn = psycopg.connect(url)
     try:
         from pgvector.psycopg import register_vector
 
@@ -198,18 +238,14 @@ def query_cars(query_text: str, n_results: int = 100) -> list[int]:
     q = (query_text or "").strip()
     if not q:
         return []
-    global _query_schema_dsn
     n = max(1, min(int(n_results), 300))
-    conn = _connect()
+    conn = _connect(interactive=True)
     try:
         # Once per process (per DSN), not per search: ensure_schema is nine DDL
         # statements, and CREATE INDEX IF NOT EXISTS takes a ShareLock on each
         # embeddings table even when the index exists, so every /listings?q= used to
         # wait behind any open write transaction on them (a reindex) and block it.
-        url = _pg_url()
-        if _query_schema_dsn != url:
-            ensure_schema(conn)
-            _query_schema_dsn = url
+        _ensure_schema_once(conn)
         qv = _embed_texts([q])[0]
         with conn.cursor() as cur:
             cur.execute(
@@ -438,9 +474,9 @@ def _knowledge_doc_id(year: Any, make: str, model: str, trim: str = "") -> str:
 def get_model_knowledge(year: Any, make: str, model: str) -> tuple[str, str] | tuple[None, None]:
     try:
         q = f"{year} {make} {model} engine specs reliability powertrain review"
-        conn = _connect()
+        conn = _connect(interactive=True)
         try:
-            ensure_schema(conn)
+            _ensure_schema_once(conn)
             qv = _embed_texts([q])[0]
             y = str(year)
             mk = (make or "").strip().lower()
@@ -581,9 +617,9 @@ def master_catalog_query(
     n_results: int = 5,
 ) -> tuple[list[str], list[dict[str, Any]], list[float], list[str]]:
     """Returns (ids, metadatas_as_dict, distances, documents)."""
-    conn = _connect()
+    conn = _connect(interactive=True)
     try:
-        ensure_schema(conn)
+        _ensure_schema_once(conn)
         n = max(1, min(n_results, 50))
         with conn.cursor() as cur:
             cur.execute(
