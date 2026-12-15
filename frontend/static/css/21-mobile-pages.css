@@ -1,0 +1,2176 @@
+/* Mobile browser stylesheet — Home, dashboard, account, sign in/up, premium and billing, legal, find dealers, recalls, 404.
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * WHAT IS HERE (this partial owns the "pages" area): the marketing landing page (.lps-*), the signed-in home
+ * (.db-*, .reco-*, .saved-*), the dashboard and account pages (.hub-*, .dash-hub-*, .account-profile__*), premium
+ * (.pp-*), the status pages (.auth-card--status: 404, billing required / success, premium success), find dealers
+ * (.find-dealers-*) and the NHTSA recall lookup (.nhtsa-recalls-*).
+ *
+ * The shell (18-mobile-shell.css) owns the navigation, banners, footer and global form/button rules; this file
+ * only adds what is specific to these pages. Sections:
+ *   1. Landing                      5. Premium (plan cards, feature list, ?embed=1)
+ *   2. Signed-in home               6. Status pages (404, billing, premium success)
+ *   3. Dashboard + account          7. Find dealers
+ *   4. (account forms and lists)    8. NHTSA recalls
+ *   9. Small tablets (768-1023)
+ */
+
+/* ===================================================================================================
+   1. LANDING (/ for signed-out visitors) — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .lps-container {
+        padding-left: var(--shell-gutter, 16px);
+        padding-right: var(--shell-gutter, 16px);
+    }
+
+    /* ---- hero ---- */
+    .lps-stage {
+        padding: 32px 0 36px;
+    }
+
+    .lps-eyebrow {
+        font-size: 12px;
+        letter-spacing: 0.2em;
+    }
+
+    .lps-headline {
+        font-size: clamp(34px, 10.2vw, 46px);
+        line-height: 1.08;
+        letter-spacing: -0.02em;
+        margin-top: 14px;
+    }
+
+    /* The search is one stack a thumb can work top to bottom: the sentence field, ZIP and radius side by side,
+       the full-width Search button, then the live count. The two wrappers dissolve (display: contents) so
+       `order` can interleave their children; the focus underline that lived on .lps-search-main goes with them. */
+    .lps-search {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin: 28px 0 0;
+    }
+
+    .lps-search-main,
+    .lps-search-sub {
+        display: contents;
+    }
+
+    .lps-search-main::after {
+        display: none;
+    }
+
+    .lps-search-main svg {
+        position: absolute;
+        left: 14px;
+        top: 15px;
+        width: 22px;
+        height: 22px;
+        z-index: 1;
+        pointer-events: none;
+    }
+
+    .lps-search .lps-search-input {
+        order: 1;
+        grid-column: 1 / -1;
+        width: 100%;
+        height: 52px;
+        min-height: 52px;
+        padding: 0 14px 0 46px;
+        background-color: #fff;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--main-radius);
+        font-size: 17px;
+        transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .lps-search .lps-search-input:focus {
+        border-color: var(--navy);
+        box-shadow: 0 0 0 3px rgba(28, 53, 82, 0.14);
+    }
+
+    .lps-mini {
+        order: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .lps-mini-label {
+        font-size: 12px;
+        letter-spacing: 0.16em;
+        color: var(--text-muted);
+    }
+
+    .lps-mini input,
+    .lps-mini select {
+        width: 100%;
+        height: 48px;
+        min-height: 48px;
+        padding: 0 12px;
+        background-color: #fff;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--main-radius);
+        font-size: 16px;
+    }
+
+    .lps-mini select {
+        padding-right: 34px;
+        background-image: var(--select-chevron);
+        background-repeat: no-repeat;
+        background-position: right 14px center;
+    }
+
+    .lps-mini input:focus,
+    .lps-mini select:focus {
+        border-color: var(--navy);
+        box-shadow: 0 0 0 3px rgba(28, 53, 82, 0.14);
+    }
+
+    .lps-search-go {
+        order: 3;
+        grid-column: 1 / -1;
+        width: 100%;
+        min-height: 52px;
+        justify-content: center;
+        padding: 0 20px;
+        background: var(--navy);
+        border-radius: var(--main-radius);
+        color: #fff;
+        font-size: 16px;
+        letter-spacing: 0.02em;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .lps-search-go:active {
+        background: var(--navy-deep);
+    }
+
+    .lps-search-count {
+        order: 4;
+        grid-column: 1 / -1;
+        margin: 2px 0 0;
+        text-align: center;
+        font-size: 14px;
+    }
+
+    /* ---- sections ---- */
+    .lps-reveal {
+        transform: translateY(18px);
+    }
+
+    .lps-kicker {
+        font-size: 12px;
+        letter-spacing: 0.2em;
+    }
+
+    .lps-dialogue {
+        padding: 40px 0 44px;
+    }
+
+    .lps-dialogue-inner {
+        gap: 20px;
+    }
+
+    .lps-q {
+        font-size: clamp(22px, 6.2vw, 28px);
+        margin-top: 12px;
+    }
+
+    .lps-a {
+        font-size: 16px;
+        line-height: 1.65;
+    }
+
+    .lps-dialogue-note {
+        margin-top: 18px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        line-height: 1.6;
+    }
+
+    .lps-data {
+        padding: 44px 0;
+    }
+
+    .lps-data-grid {
+        gap: 20px;
+    }
+
+    .lps-data-lede {
+        font-size: clamp(24px, 6.8vw, 30px);
+    }
+
+    .lps-data-cols {
+        font-size: 16px;
+        line-height: 1.7;
+    }
+
+    .lps-data-cols p + p {
+        margin-top: 14px;
+    }
+
+    /* ---- on the lot: a swipe row with the next card peeking, instead of four photos stacked ---- */
+    .lps-lot {
+        padding: 44px 0 48px;
+    }
+
+    .lps-lot-head {
+        align-items: flex-end;
+        margin-bottom: 14px;
+        gap: 4px 16px;
+    }
+
+    .lps-lot-title {
+        font-size: clamp(24px, 6.8vw, 30px);
+        margin-top: 8px;
+    }
+
+    .lps-lot-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+    }
+
+    .lps-lot-row {
+        display: flex;
+        grid-template-columns: none;
+        gap: 14px;
+        margin: 0 calc(var(--shell-gutter, 16px) * -1);
+        padding: 4px var(--shell-gutter, 16px) 8px;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        scroll-padding-left: var(--shell-gutter, 16px);
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .lps-lot-row::-webkit-scrollbar {
+        display: none;
+    }
+
+    .lps-car {
+        flex: 0 0 min(74vw, 300px);
+        min-width: 0;
+        scroll-snap-align: start;
+    }
+
+    .lps-car-img {
+        height: 172px;
+    }
+
+    .lps-car-body {
+        padding-top: 12px;
+    }
+
+    .lps-car-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 16px;
+        line-height: 1.3;
+    }
+
+    .lps-car-meta {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 13px;
+        line-height: 1.4;
+    }
+
+    .lps-car-price {
+        font-size: 17px;
+        margin-top: 6px;
+    }
+
+    /* ---- closing call to action + footer ---- */
+    .lps-closefoot-grid {
+        padding-top: 44px;
+        gap: 22px;
+    }
+
+    .lps-closefoot-title {
+        font-size: clamp(28px, 8vw, 34px);
+    }
+
+    .lps-closefoot-sub {
+        font-size: 16px;
+    }
+
+    .lps-cta-row {
+        flex-direction: column;
+        gap: 12px;
+        width: 100%;
+    }
+
+    .lps-cta-row .lps-btn {
+        flex: none;
+        width: 100%;
+        min-height: 52px;
+        justify-content: center;
+        padding: 14px 20px;
+        text-align: center;
+    }
+
+    .lps-foot-links {
+        margin-top: 32px;
+        padding: 14px 0 calc(16px + env(safe-area-inset-bottom, 0px));
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0;
+        font-size: 13px;
+    }
+
+    .lps-foot-links .lp-footer-copy {
+        padding: 4px 0 2px;
+    }
+
+    .lps-foot-links > div {
+        display: flex;
+        flex-wrap: wrap;
+        margin-left: -12px;
+    }
+
+    .lps-foot-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin-left: 0;
+        padding: 0 12px;
+        font-size: 14px;
+    }
+}
+
+/* ===================================================================================================
+   2. SIGNED-IN HOME (/home) — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    /* ---- hero: the greeting, then one row of actions ---- */
+    .db-hero--compact {
+        padding: 18px var(--shell-gutter, 16px) 20px;
+    }
+
+    .db-hero--compact .db-hero__inner {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+    }
+
+    .db-hero--compact .db-hero-eyebrow {
+        margin-bottom: 6px;
+        font-size: 12px;
+        letter-spacing: 0.16em;
+    }
+
+    .db-hero--compact .db-hero-title {
+        font-size: clamp(24px, 7vw, 30px);
+        line-height: 1.12;
+        word-break: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .db-hero--compact .db-hero__actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px;
+        width: 100%;
+        justify-content: stretch;
+    }
+
+    .db-hero--compact .db-hero-cta,
+    .db-hero--compact .db-hero-secondary {
+        width: auto;
+        min-height: 48px;
+        padding: 0 16px;
+        font-size: 15px;
+        white-space: nowrap;
+        text-decoration: none;
+    }
+
+    .db-hero--compact .db-hero-cta {
+        gap: 8px;
+    }
+
+    .db-eyebrow {
+        font-size: 12px;
+        letter-spacing: 0.14em;
+    }
+
+    /* ---- the feed ---- */
+    .db-layout {
+        padding-left: var(--shell-gutter, 16px);
+        padding-right: var(--shell-gutter, 16px);
+        padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .db-layout--compact {
+        padding-top: 20px;
+        gap: 32px;
+    }
+
+    .find-cars-card.find-cars-card--slim {
+        padding: 18px 0;
+    }
+
+    .find-cars-card--slim .find-cars-label {
+        font-size: 20px;
+        line-height: 1.2;
+    }
+
+    .db-panel-header {
+        display: block;
+        margin-bottom: 16px;
+    }
+
+    .db-section-title {
+        font-size: 24px;
+        line-height: 1.2;
+    }
+
+    .db-section-hint {
+        margin-top: 8px;
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .db-panel-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin-top: 2px;
+        font-size: 15px;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .db-panel-link::after {
+        content: "\2192";
+        margin-left: 6px;
+    }
+
+    /* the premium upsell is a single call to action: a full-width outlined button */
+    #premium-upsell-section .db-panel-link {
+        display: flex;
+        justify-content: center;
+        min-height: 48px;
+        margin-top: 14px;
+        border: 1px solid var(--navy);
+        border-radius: var(--main-radius);
+    }
+
+    /* ---- recommendations: a swipe row (the arrows and the 5 s auto-advance in home.html move a transform
+       that is neutralised below, so the finger is the only thing that scrolls it) ---- */
+    .db-panel-header .reco-nav {
+        display: none;
+    }
+
+    .reco-track-outer {
+        margin: 0 calc(var(--shell-gutter, 16px) * -1);
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        scroll-padding-left: var(--shell-gutter, 16px);
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .reco-track-outer::-webkit-scrollbar {
+        display: none;
+    }
+
+    .reco-track {
+        padding: 0 var(--shell-gutter, 16px);
+        /* !important: home.html writes an inline translateX() on this element (arrows and autoplay) */
+        transform: none !important;
+        transition: none;
+    }
+
+    /* the track's own padding does not extend the scrollable area, so the last card ended flush with the screen edge;
+       a 1px item at the end adds the track's 16px gap after the last card */
+    .reco-track::after {
+        content: "";
+        flex: 0 0 1px;
+    }
+
+    .reco-card {
+        flex: 0 0 min(78vw, 290px);
+        scroll-snap-align: start;
+    }
+
+    .reco-card-image {
+        height: 180px;
+    }
+
+    .reco-card-body {
+        padding-top: 12px;
+    }
+
+    .reco-card-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 16px;
+        line-height: 1.3;
+    }
+
+    .reco-card-trim,
+    .reco-card-meta {
+        font-size: 13px;
+    }
+
+    .reco-card-price {
+        font-size: 17px;
+    }
+
+    /* ---- recently viewed / compared / saved: two photos across ---- */
+    .saved-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px 12px;
+    }
+
+    .saved-image {
+        height: auto;
+        aspect-ratio: 4 / 3;
+    }
+
+    .saved-info {
+        padding: 10px 0 14px;
+    }
+
+    .saved-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 15px;
+        line-height: 1.3;
+    }
+
+    .saved-trim {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-size: 13px;
+        margin-bottom: 6px;
+    }
+
+    .saved-price {
+        font-size: 17px;
+    }
+
+    .saved-meta {
+        font-size: 13px;
+        line-height: 1.35;
+    }
+
+    .saved-empty {
+        padding: 24px 0 28px;
+    }
+
+    .saved-empty-title {
+        font-size: 18px;
+    }
+
+    .saved-empty-sub {
+        font-size: 15px;
+    }
+
+    .saved-empty-cta {
+        display: flex;
+        width: 100%;
+        margin-top: 20px;
+    }
+}
+
+/* 360-374px phones (many Android): the two hero actions need 335px and the row is 328px wide, so the arrow icon was
+   squeezed to a dot. The icon keeps its size and the buttons give up a little padding. */
+@media (max-width: 767px) {
+    .db-hero-cta-icon {
+        flex: 0 0 auto;
+    }
+}
+
+@media (max-width: 374px) {
+    .db-hero--compact .db-hero__actions {
+        gap: 8px;
+    }
+
+    .db-hero--compact .db-hero-cta,
+    .db-hero--compact .db-hero-secondary {
+        padding: 0 12px;
+    }
+}
+
+/* the narrowest phones (iPhone SE 1st gen, zoomed layouts): the two hero actions stack instead of squeezing */
+@media (max-width: 359px) {
+    .db-hero--compact .db-hero__actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ===================================================================================================
+   3. DASHBOARD + ACCOUNT (hub pages) — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    /* the page header: back link on top (a breadcrumb a thumb can hit), then kicker, title, lead */
+    .hub-topbar,
+    .hub-topbar--compact {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 0;
+        padding: 6px var(--shell-gutter, 16px) 18px;
+    }
+
+    .hub-topbar__copy {
+        min-width: 0;
+    }
+
+    .hub-topbar .hub-topbar__back,
+    .secondary-button.hub-topbar__back {
+        order: -1;
+        align-self: flex-start;
+        min-height: 44px;
+        margin-left: -2px;
+        padding: 0 8px 0 2px;
+        font-size: 15px;
+        text-decoration: none;
+    }
+
+    .hub-topbar--compact .hub-kicker,
+    .hub-kicker {
+        margin-bottom: 6px;
+        font-size: 12px;
+        letter-spacing: 0.16em;
+    }
+
+    .hub-topbar--compact .hub-title,
+    .hub-title {
+        margin-bottom: 8px;
+        font-size: clamp(28px, 7.6vw, 32px);
+        line-height: 1.1;
+        overflow-wrap: anywhere;
+    }
+
+    .hub-topbar--compact .hub-lead,
+    .hub-lead {
+        max-width: none;
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    /* links inside a sentence stay inline; vertical padding only grows the area a finger hits */
+    .hub-lead a,
+    .hub-note a,
+    .hub-section__sub a,
+    .account-profile__meta dd a,
+    .pp-status a,
+    .auth-card--status .auth-footer a {
+        padding: 10px 2px;
+        margin: -10px -2px;
+    }
+
+    /* a paragraph that is only a link (billing: "View plans and upgrade") is a button. Keyed on the --cta hook,
+       not :only-child, which also matched "Saving searches is part of Premium . <a>See plans</a>." on the profile */
+    .hub-section__sub.hub-section__sub--cta > a {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        margin: 8px 0 0;
+        padding: 0 16px;
+        border: 1px solid var(--navy);
+        border-radius: var(--main-radius);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .hub-main.hub-main--compact {
+        padding: 12px var(--shell-gutter, 16px) calc(88px + env(safe-area-inset-bottom, 0px));
+        gap: 8px;
+    }
+
+    .hub-section {
+        padding: 20px 0 12px;
+    }
+
+    .hub-main > .hub-section:first-child {
+        padding-top: 8px;
+    }
+
+    .hub-section__title {
+        margin-bottom: 12px;
+        font-size: 12px;
+        letter-spacing: 0.16em;
+    }
+
+    .hub-section__sub,
+    .hub-note {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .hub-section--empty .primary-button {
+        width: 100%;
+    }
+
+    /* ---- activity: label left, figure right, rows tall enough to read as a list ---- */
+    .dash-hub-stat {
+        min-height: 52px;
+        align-items: center;
+        padding: 10px 0;
+    }
+
+    .dash-hub-stat__label {
+        font-size: 16px;
+    }
+
+    .dash-hub-stat__value {
+        font-size: 24px;
+    }
+
+    .dash-hub-stat__value--muted {
+        font-size: 16px;
+    }
+
+    .dash-hub-trend {
+        min-height: 52px;
+        align-items: center;
+        padding: 10px 0;
+    }
+
+    .dash-hub-trend__label {
+        font-size: 16px;
+    }
+
+    .dash-hub-trend__count {
+        flex: none;
+        font-size: 14px;
+        white-space: nowrap;
+    }
+
+    .dash-hub-trend__label {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    /* ---- quick actions: a settings-style list, title over caption, chevron at the right ---- */
+    .dash-hub-action {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px 12px;
+        min-height: 64px;
+        padding: 12px 0;
+    }
+
+    .dash-hub-action__title {
+        grid-column: 1;
+        font-size: 16px;
+    }
+
+    .dash-hub-action__sub {
+        grid-column: 1;
+        grid-row: 2;
+        font-size: 14px;
+    }
+
+    .dash-hub-action::after {
+        content: "\203A";
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        color: var(--text-faint);
+        font-size: 26px;
+        line-height: 1;
+    }
+}
+
+/* ===================================================================================================
+   4. ACCOUNT FORMS AND LISTS — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .hub-main.account-profile {
+        max-width: none;
+    }
+
+    .account-profile__form {
+        margin-top: 16px;
+    }
+
+    .account-profile__meta {
+        margin-top: 12px;
+    }
+
+    /* one label column, so "Member" and "Premium . Billing" start at the same x */
+    .account-profile__meta dt {
+        min-width: 6.75rem;
+        font-size: 12px;
+    }
+
+    .account-profile__meta dd {
+        font-size: 16px;
+    }
+
+    .account-profile__meta dd > a:only-child {
+        display: inline-flex;
+        align-items: center;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0;
+        margin: 0;
+    }
+
+    .account-profile__ok {
+        font-size: 15px;
+    }
+
+    .auth-form {
+        gap: 18px;
+    }
+
+    .field-group label {
+        font-size: 13px;
+        line-height: 1.35;
+    }
+
+    .field-group input {
+        min-height: 48px;
+        padding: 12px 14px;
+    }
+
+    /* the show/hide eye: 36px -> 44px, kept inside the 48px field */
+    .field-group--password .password-input-wrap input {
+        padding-right: 52px;
+    }
+
+    .password-toggle {
+        right: 2px;
+        width: 44px;
+        height: 44px;
+    }
+
+    .account-profile__form .primary-button {
+        min-height: 50px;
+    }
+
+    /* signing out everywhere is a deliberate, rarer action: outlined, so it does not shout next to Save */
+    #sign-out-everywhere .primary-button {
+        background: transparent;
+        border: 1px solid var(--navy);
+        color: var(--navy);
+    }
+
+    #sign-out-everywhere .primary-button:active {
+        background: var(--navy-soft);
+    }
+
+    /* hidden dealerships: the name may be very long, the button stays reachable */
+    .account-profile__hidden-row {
+        gap: 12px;
+        padding: 12px 0;
+    }
+
+    .account-profile__hidden-name {
+        display: flex;
+        align-items: center;
+        flex: 1 1 auto;
+        min-height: 44px;
+        font-size: 16px;
+        line-height: 1.35;
+    }
+
+    .account-profile__hidden-remove,
+    .account-profile__history-btn {
+        min-height: 44px;
+        padding: 0 14px;
+        font-size: 14px;
+        text-decoration: none;
+    }
+
+    /* recent / saved searches: label, caption, then one row of equal buttons */
+    .account-profile__section-head {
+        align-items: center;
+    }
+
+    .account-profile__history-row {
+        gap: 10px;
+        padding: 14px 0;
+    }
+
+    .account-profile__history-label {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 16px;
+        line-height: 1.4;
+    }
+
+    .account-profile__history-meta {
+        font-size: 14px;
+    }
+
+    .account-profile__history-actions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+        gap: 8px;
+        width: 100%;
+    }
+
+    .account-profile__section-head .account-profile__history-btn {
+        flex: 0 0 auto;
+    }
+
+    /* billing page: plan summary and the Stripe portal button */
+    .hub-section .primary-button {
+        min-height: 50px;
+    }
+
+    .account-billing__features li {
+        padding: 12px 0;
+        font-size: 16px;
+    }
+}
+
+/* ===================================================================================================
+   5. PREMIUM (/premium, /premium?embed=1) — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .pp {
+        padding: 28px var(--shell-gutter, 16px) calc(56px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .pp-head {
+        margin-bottom: 28px;
+    }
+
+    .pp-head h1 {
+        font-size: clamp(30px, 8.4vw, 36px);
+        line-height: 1.1;
+        margin-bottom: 14px;
+    }
+
+    .pp-kicker {
+        font-size: 15px;
+    }
+
+    .pp-lede {
+        font-size: 16px;
+        line-height: 1.55;
+        margin-bottom: 12px;
+    }
+
+    .pp-status {
+        font-size: 16px;
+        line-height: 1.5;
+    }
+
+    /* ---- the plans, when billing is on: one block per plan (name and price, trial note, one full-width button).
+       The wide comparison table cannot sit on a phone; the "What each one does" list below says which tier each
+       feature starts at, and the plans are cumulative, so the dot matrix is left out here. The table is turned into a
+       one-column grid and its cells are placed by hand: header cell then footer cell, plan by plan. ---- */
+    .pp-plans--billing {
+        display: block;
+        overflow: visible;
+        margin: 0 0 44px;
+    }
+
+    .pp-prices-inline {
+        display: none;
+    }
+
+    body.premium-embed .pp-prices-inline {
+        display: block;
+    }
+
+    .pp-plans--billing .pp-table {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        min-width: 0;
+        border-collapse: separate;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .pp-plans--billing .pp-table thead,
+    .pp-plans--billing .pp-table tfoot,
+    .pp-plans--billing .pp-table tr {
+        display: contents;
+    }
+
+    .pp-plans--billing .pp-table tbody,
+    .pp-plans--billing .pp-table thead th.pp-table__feature,
+    .pp-plans--billing .pp-table tfoot th,
+    .pp-plans--billing .pp-table tfoot td:nth-child(2) {
+        display: none;
+    }
+
+    .pp-plans--billing .pp-table thead th {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding: 20px 0 8px;
+        border: 0;
+        border-top: 1px solid var(--border-light);
+        text-align: left;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.2;
+    }
+
+    .pp-plans--billing .pp-table thead th:nth-child(2) { grid-row: 1; }
+    .pp-plans--billing .pp-table thead th:nth-child(3) { grid-row: 2; }
+    .pp-plans--billing .pp-table thead th:nth-child(4) { grid-row: 4; }
+    .pp-plans--billing .pp-table thead th:nth-child(5) { grid-row: 6; }
+    .pp-plans--billing .pp-table thead th:nth-child(6) { grid-row: 8; }
+
+    .pp-plans--billing .pp-table tfoot td:nth-child(3) { grid-row: 3; }
+    .pp-plans--billing .pp-table tfoot td:nth-child(4) { grid-row: 5; }
+    .pp-plans--billing .pp-table tfoot td:nth-child(5) { grid-row: 7; }
+    .pp-plans--billing .pp-table tfoot td:nth-child(6) { grid-row: 9; }
+
+    .pp-plans--billing .pp-table .pp-price {
+        margin: 0;
+        font-size: 24px;
+        text-align: right;
+    }
+
+    .pp-plans--billing .pp-table .pp-price small {
+        display: block;
+        font-size: 13px;
+        line-height: 1.3;
+    }
+
+    .pp-plans--billing .pp-table tfoot td {
+        display: flex;
+        flex-direction: column-reverse;
+        gap: 10px;
+        padding: 0 0 22px;
+        border: 0;
+        text-align: left;
+    }
+
+    .pp-plans--billing .pp-table tfoot td > * {
+        margin: 0;
+    }
+
+    .pp-plans--billing .pp-link {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 20px;
+        background: var(--navy);
+        border-radius: var(--main-radius);
+        color: #fff;
+        font-size: 16px;
+        text-align: center;
+        text-decoration: none;
+    }
+
+    .pp-plans--billing .pp-link:active {
+        background: var(--navy-deep);
+    }
+
+    .pp-plans--billing .pp-current {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        border: 1px solid var(--navy);
+        border-radius: var(--main-radius);
+        font-size: 16px;
+    }
+
+    .pp-plans--billing .pp-muted {
+        font-size: 14px;
+        text-align: left;
+    }
+
+    /* ---- what each one does ---- */
+    .pp-notes h2 {
+        font-size: 24px;
+        margin-bottom: 8px;
+    }
+
+    .pp-note {
+        gap: 6px;
+        padding: 16px 0;
+    }
+
+    .pp-note dt {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        font-size: 17px;
+        line-height: 1.3;
+    }
+
+    .pp-from {
+        flex: 0 0 auto;
+        margin-top: 0;
+        font-size: 13px;
+        text-align: right;
+    }
+
+    .pp-note dd {
+        font-size: 16px;
+        line-height: 1.55;
+        max-width: none;
+    }
+
+    /* ---- the iOS app's web view (?embed=1): no site chrome; keep clear of the home bar and the sides ---- */
+    body.premium-embed .pp {
+        padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(32px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    }
+
+    body.premium-embed .pp-head {
+        margin-bottom: 20px;
+    }
+
+    body.premium-embed .pp-head h1 {
+        font-size: 28px;
+    }
+
+    body.premium-embed .pp-prices-inline {
+        margin: -4px 0 20px;
+        font-size: 16px;
+    }
+
+    body.premium-embed .pp-note {
+        padding: 14px 0;
+    }
+}
+
+/* ===================================================================================================
+   6. STATUS PAGES — 404, billing required / success, premium success — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .auth-section--status {
+        padding: 36px var(--shell-gutter, 16px) 56px;
+    }
+
+    .auth-card--status {
+        max-width: 520px;
+    }
+
+    .auth-card--status .eyebrow {
+        margin-bottom: 10px;
+        font-size: 13px;
+        letter-spacing: 0.18em;
+    }
+
+    .auth-card--status h1 {
+        margin: 0 0 14px;
+        /* !important: premium_success.html sets a 28px / 8px 0 12px inline style on its heading */
+        font-size: clamp(30px, 8.6vw, 38px) !important;
+        line-height: 1.1;
+    }
+
+    .auth-card--status .auth-lead,
+    .auth-card--status p {
+        font-size: 16px;
+        line-height: 1.55;
+    }
+
+    .auth-card--status p[style] {
+        /* the inline colours and margins on these paragraphs are fine; only the size was too small */
+        font-size: 16px !important;
+    }
+
+    .auth-card--status .lp-cta-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+        margin-top: 24px !important; /* the template's own inline margin-top is 1.5rem */
+    }
+
+    .auth-card--status .primary-button,
+    .auth-card--status .secondary-button {
+        width: 100%;
+        min-height: 52px;
+        justify-content: center;
+        text-decoration: none;
+        /* !important: premium_success.html sets display:inline-block and margin-left:8px inline on its buttons */
+        display: flex !important;
+        margin-left: 0 !important;
+    }
+
+    .auth-card--status .primary-button + .secondary-button,
+    .auth-card--status .secondary-button + p {
+        margin-top: 12px;
+    }
+
+    .auth-card--status .auth-footer {
+        margin-top: 20px;
+        font-size: 15px;
+        line-height: 1.6;
+        text-align: inherit; /* left on 404 / billing required, centred on premium success (its card is centred inline) */
+    }
+
+    /* a footer that is only a link ("Go to home") is a tap target of its own */
+    .auth-card--status .auth-footer > a:only-child {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 12px;
+        margin: 0 -12px;
+    }
+
+    /* billing_success.html still has the old text nav (no sidebar): give its two links a thumb-sized hit area */
+    /* 05-car-tools.css stacks any plain .topbar into a column at <= 768px with a three-class selector
+       (.topbar:not(.topbar--app):not(.topbar--marketing)); repeat the :not()s to out-rank it. */
+    .mp-billing-success .topbar:not(.topbar--app):not(.topbar--marketing) {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px var(--shell-gutter, 16px);
+    }
+
+    .mp-billing-success .topbar .logo {
+        font-size: 15px;
+    }
+
+    .mp-billing-success .topbar .nav-links {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 0;
+        margin-left: auto;
+    }
+
+    .mp-billing-success .topbar .nav-links a,
+    .mp-billing-success .topbar .nav-links button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        font-size: 15px;
+    }
+}
+
+/* ===================================================================================================
+   7. FIND DEALERS — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .find-dealers-section {
+        padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .find-dealers-hero {
+        margin-bottom: 18px;
+    }
+
+    .find-dealers-hero__row {
+        gap: 12px;
+    }
+
+    .find-dealers-hero__title {
+        font-size: clamp(28px, 7.6vw, 32px);
+        line-height: 1.1;
+    }
+
+    .find-dealers-hero__lead {
+        font-size: 16px;
+    }
+
+    .find-dealers-hero__legend {
+        gap: 6px 18px;
+    }
+
+    .find-dealers-legend-chip,
+    .find-dealers-legend {
+        font-size: 13px;
+    }
+
+    .find-dealers-hero__admin {
+        font-size: 14px;
+    }
+
+    /* the second legend repeats the hero's and is drawn even while its `hidden` attribute is set */
+    .find-dealers-legend--results {
+        display: none;
+    }
+
+    /* ---- the form ---- */
+    .find-dealers-form {
+        padding: 16px 0 18px;
+        margin-bottom: 16px;
+    }
+
+    /* the three location modes are one segmented control: equal thirds, 44px tall */
+    .find-dealers-mode-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0;
+        width: 100%;
+        margin-bottom: 16px;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--main-radius);
+        overflow: hidden;
+    }
+
+    .find-dealers-mode-tab {
+        display: flex;
+        min-width: 0;
+    }
+
+    .find-dealers-mode-tab + .find-dealers-mode-tab {
+        border-left: 1px solid var(--border-medium);
+    }
+
+    .find-dealers-mode-tab span {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 46px;
+        padding: 0 4px;
+        border-bottom: 0;
+        font-size: 14px;
+        text-align: center;
+        line-height: 1.2;
+    }
+
+    .find-dealers-mode-tab input:checked + span {
+        background: var(--navy);
+        color: #fff;
+    }
+
+    .find-dealers-mode-tab input:focus-visible + span {
+        outline-offset: -3px;
+    }
+
+    .find-dealers-hint {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .find-dealers-label {
+        margin-bottom: 8px;
+        font-size: 13px;
+        letter-spacing: 0.06em;
+    }
+
+    .find-dealers-input,
+    .find-dealers-select {
+        min-height: 48px;
+        padding: 0 14px;
+        border-color: var(--border-medium);
+        border-radius: var(--main-radius);
+        font-size: 16px;
+    }
+
+    .find-dealers-select {
+        padding-right: 36px;
+    }
+
+    .find-dealers-panel--city {
+        grid-template-columns: minmax(0, 1fr) 96px;
+        gap: 12px;
+    }
+
+    .find-dealers-form__actions {
+        flex-wrap: nowrap;
+        align-items: flex-end;
+        gap: 12px;
+    }
+
+    .find-dealers-radius-row {
+        flex: 0 0 112px;
+        min-width: 0;
+    }
+
+    .find-dealers-radius-row .find-dealers-select {
+        min-width: 0;
+    }
+
+    .find-dealers-submit {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 48px;
+        padding: 0 16px;
+        border-radius: var(--main-radius);
+        font-size: 16px;
+    }
+
+    .find-dealers-status {
+        font-size: 15px;
+    }
+
+    /* ---- map then list. The map is one screenful, never the 520px of the desktop (which left a hole under it),
+       and the list is part of the page, not a second scroller inside it. ---- */
+    .find-dealers-stage {
+        gap: 20px;
+    }
+
+    .find-dealers-map-shell {
+        height: clamp(260px, 42vh, 380px);
+        height: clamp(260px, 42svh, 380px);
+        min-height: 0;
+    }
+
+    .find-dealers-map {
+        height: 100%;
+        min-height: 0;
+    }
+
+    .find-dealers-sidebar {
+        min-height: 0;
+    }
+
+    .find-dealers-sidebar-empty {
+        padding: 18px 0 8px;
+    }
+
+    .find-dealers-empty__title {
+        font-size: 20px;
+    }
+
+    .find-dealers-empty__sub {
+        font-size: 16px;
+    }
+
+    .find-dealers-list-wrap {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .find-dealers-list {
+        overflow: visible;
+    }
+
+    .find-dealers-list-head {
+        top: var(--shell-bar-h, 0px);
+        z-index: 5;
+        padding: 14px 0 10px;
+    }
+
+    .find-dealers-list-title {
+        font-size: 18px;
+    }
+
+    .find-dealers-list-item {
+        padding: 14px 0 14px 12px;
+    }
+
+    .find-dealers-list-item__head {
+        gap: 4px 10px;
+        margin-bottom: 6px;
+    }
+
+    .find-dealers-list-item__name {
+        font-size: 17px;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    .find-dealers-list-badge {
+        font-size: 12px;
+    }
+
+    .find-dealers-list-item__addr,
+    .find-dealers-list-item__meta {
+        font-size: 15px;
+        line-height: 1.45;
+    }
+
+    /* distance, listings, "last scraped", website, phone, directions: a wrapped row of 44px chips, three short lines
+       (distance and listings / last scraped / website, phone, directions). find_dealers.js writes " · " text between
+       them; font-size:0 on the row hides the separators and every item puts its own size back, so nothing dangles at
+       the end of a line and "Last scraped · date · N cars" never breaks mid-phrase. */
+    body.find-dealers-page .find-dealers-list-item__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 2px;
+        margin: 2px 0 0 -10px;
+        font-size: 0;
+        line-height: 0;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta > * {
+        font-size: 15px;
+        line-height: 1.4;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta a,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-muted,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        white-space: nowrap;
+    }
+
+    /* "7.1 mi · " (the separator after the distance is part of this span, see find_dealers.js): the link chip that
+       follows brings its own left padding */
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        padding-right: 0;
+        color: var(--text-secondary, #4a5568);
+        font-weight: 600;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-scraped {
+        flex: 1 0 100%;
+        padding: 0 10px 6px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    /* the map pins are 14px dots; Leaflet gives their (transparent) holder the same size. 44px around the same
+       centre, so a finger can hit one. !important: Leaflet writes width, height and margins inline. */
+    .find-dealers-marker {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        width: 44px !important;
+        height: 44px !important;
+        margin-left: -22px !important;
+        margin-top: -22px !important;
+    }
+
+    /* the visually hidden fieldset legend: same hiding, without the clipped-text signature */
+    .find-dealers-form legend.sr-only {
+        overflow: visible;
+        clip: auto;
+        clip-path: inset(50%);
+    }
+
+    .find-dealers-list-scraped,
+    .find-dealers-scraped {
+        font-size: 13px;
+    }
+
+    .find-dealers-admin-btn {
+        min-height: 44px;
+        padding: 0 16px;
+        font-size: 14px;
+    }
+
+    .find-dealers-admin-hint {
+        font-size: 13px;
+    }
+
+    .find-dealers-badge {
+        font-size: 13px;
+    }
+}
+
+/* ===================================================================================================
+   8. NHTSA RECALL LOOKUP — phones
+   =================================================================================================== */
+@media (max-width: 767px) {
+    .nhtsa-recalls-section {
+        padding-left: var(--shell-gutter, 16px);
+        padding-right: var(--shell-gutter, 16px);
+        padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nhtsa-recalls-header h1 {
+        margin-bottom: 10px;
+        font-size: clamp(28px, 7.6vw, 32px);
+        font-weight: 700;
+        line-height: 1.1;
+    }
+
+    .nhtsa-recalls-lead {
+        margin-bottom: 20px;
+        font-size: 16px;
+        line-height: 1.55;
+    }
+
+    .nhtsa-recalls-vin {
+        overflow-wrap: anywhere;
+    }
+
+    /* VIN form: label, a full-width field, a full-width button */
+    .nhtsa-recalls-form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        margin-bottom: 24px;
+    }
+
+    .nhtsa-recalls-form__label {
+        font-size: 13px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+    }
+
+    .nhtsa-recalls-form__input {
+        width: 100%;
+        min-height: 52px;
+        padding: 0 14px;
+        border-radius: var(--main-radius);
+    }
+
+    .nhtsa-recalls-form__input::placeholder {
+        text-transform: none;
+        letter-spacing: 0;
+        font-family: var(--font-ui);
+        font-size: 16px;
+    }
+
+    .nhtsa-recalls-form__submit {
+        width: 100%;
+        min-height: 52px;
+        margin-top: 4px;
+        border-radius: var(--main-radius);
+        font-size: 16px;
+    }
+
+    .nhtsa-recalls-status {
+        font-size: 16px;
+    }
+
+    /* the campaigns: one hairline-separated entry each, number and component first */
+    .nhtsa-recalls-list {
+        list-style: none;
+        margin: 0 0 24px;
+        padding: 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .nhtsa-recalls-list li {
+        padding: 16px 0;
+        border-top: 1px solid var(--border-light);
+        font-size: 16px;
+        line-height: 1.55;
+        color: var(--text-secondary);
+        overflow-wrap: anywhere;
+    }
+
+    .nhtsa-recalls-list li strong {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--text);
+        font-weight: 600;
+        line-height: 1.35;
+    }
+
+    .nhtsa-recalls-disclaimer {
+        margin: 24px 0 14px;
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    .nhtsa-recalls-official-link,
+    .btn.btn-nhtsa-safety.nhtsa-recalls-official-link {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+        min-height: 52px;
+        font-size: 16px;
+    }
+}
+
+/* ===================================================================================================
+   9. SMALL TABLETS (768-1023px): the desktop-like layouts stay; text below 12px, thin tap targets and the
+      pieces that were never sized for a finger are fixed.
+   =================================================================================================== */
+@media (min-width: 768px) and (max-width: 1023px) {
+    /* ---- landing ---- */
+    .lps-eyebrow,
+    .lps-kicker,
+    .lps-dialogue-note {
+        font-size: 12px;
+    }
+
+    .lps-mini-label {
+        font-size: 12px;
+    }
+
+    .lps-search-go {
+        min-height: 44px;
+        padding: 10px 8px;
+    }
+
+    .lps-mini input,
+    .lps-mini select {
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .lps-lot-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .lps-foot-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        margin-left: 4px;
+    }
+
+    /* ---- home ---- */
+    .db-eyebrow,
+    .db-hero-eyebrow,
+    .db-hero--compact .db-hero-eyebrow {
+        font-size: 12px;
+    }
+
+    .db-hero--compact .db-hero-cta,
+    .db-hero--compact .db-hero-secondary {
+        min-height: 48px;
+        font-size: 15px;
+    }
+
+    .db-panel-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+    }
+
+    .reco-nav-btn {
+        width: 44px;
+        height: 44px;
+    }
+
+    .reco-card-trim,
+    .reco-card-meta,
+    .saved-trim,
+    .saved-meta {
+        font-size: 13px;
+    }
+
+    .db-panel-header {
+        align-items: center;
+    }
+
+    /* ---- dashboard + account ---- */
+    .hub-kicker,
+    .hub-section__title {
+        font-size: 12px;
+    }
+
+    .hub-topbar__back,
+    .secondary-button.hub-topbar__back {
+        min-height: 44px;
+        padding: 0 8px;
+    }
+
+    .hub-section__sub,
+    .hub-note,
+    .dash-hub-action__sub,
+    .dash-hub-trend__count {
+        font-size: 14px;
+    }
+
+    .dash-hub-action {
+        min-height: 56px;
+        align-items: center;
+    }
+
+    .dash-hub-stat,
+    .dash-hub-trend {
+        min-height: 48px;
+        align-items: center;
+    }
+
+    .password-toggle {
+        width: 44px;
+        height: 44px;
+    }
+
+    .field-group--password .password-input-wrap input {
+        padding-right: 52px;
+    }
+
+    .account-profile__hidden-remove,
+    .account-profile__history-btn {
+        min-height: 44px;
+        font-size: 14px;
+    }
+
+    .account-profile__history-btn {
+        text-decoration: none;
+    }
+
+    .account-profile__hidden-name,
+    .account-profile__history-label {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .account-profile__hidden-name {
+        flex: 1 1 auto;
+    }
+
+    /* the topbar's side padding was 16px while the sections below use 3vw: line them up */
+    .hub-topbar--compact {
+        padding: 14px clamp(16px, 3vw, 48px) 16px;
+    }
+
+    /* profile and billing keep their sections in a centred 32rem column; the header text sat at the page edge above it.
+       Same side inset as the column, the navy rule stays full width. */
+    .hub-shell:has(> .hub-main.account-profile) > .hub-topbar--compact {
+        padding-left: max(clamp(16px, 3vw, 32px), calc((100% - 32rem) / 2 + clamp(16px, 3vw, 32px)));
+        padding-right: max(clamp(16px, 3vw, 32px), calc((100% - 32rem) / 2 + clamp(16px, 3vw, 32px)));
+    }
+
+    /* ---- premium: the table fits at this width; keep its hidden labels from reading as clipped text ---- */
+    .pp-table .visually-hidden {
+        overflow: visible;
+        clip: auto;
+        clip-path: inset(50%);
+    }
+
+    .pp-plans--billing .pp-link {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 1px solid var(--navy);
+        border-radius: var(--main-radius);
+        text-decoration: none;
+        white-space: nowrap;
+    }
+
+    .pp-plans--billing .pp-current {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+    }
+
+    .pp-table tfoot th {
+        border-bottom: 0;
+    }
+
+    .pp-muted {
+        font-size: 13px;
+    }
+
+    /* ---- find dealers ---- */
+    .find-dealers-legend-chip,
+    .find-dealers-legend {
+        font-size: 13px;
+    }
+
+    /* the second legend repeats the hero's and is drawn even while its `hidden` attribute is set */
+    .find-dealers-legend--results {
+        display: none;
+    }
+
+    .find-dealers-mode-tab span {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 14px;
+    }
+
+    .find-dealers-input,
+    .find-dealers-select {
+        min-height: 48px;
+        font-size: 16px;
+    }
+
+    .find-dealers-submit {
+        min-height: 48px;
+    }
+
+    .find-dealers-list-badge,
+    .find-dealers-list-scraped {
+        font-size: 12px;
+    }
+
+    .find-dealers-list-item__addr,
+    .find-dealers-list-item__meta {
+        font-size: 14px;
+    }
+
+    /* the same chip row as on phones (see the phone block for why the row is font-size:0) */
+    body.find-dealers-page .find-dealers-list-item__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 2px;
+        margin: 2px 0 0 -10px;
+        font-size: 0;
+        line-height: 0;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta > * {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta a,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-muted,
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+        white-space: nowrap;
+    }
+
+    /* "7.1 mi · " (the separator after the distance is part of this span, see find_dealers.js): the link chip that
+       follows brings its own left padding */
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-dist {
+        padding-right: 0;
+        color: var(--text-secondary, #4a5568);
+        font-weight: 600;
+    }
+
+    body.find-dealers-page .find-dealers-list-item__meta .find-dealers-list-scraped {
+        flex: 1 0 100%;
+        padding: 0 10px 6px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .find-dealers-marker {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        width: 44px !important;
+        height: 44px !important;
+        margin-left: -22px !important;
+        margin-top: -22px !important;
+    }
+
+    .find-dealers-form legend.sr-only {
+        overflow: visible;
+        clip: auto;
+        clip-path: inset(50%);
+    }
+
+    /* ---- recalls ---- */
+    .nhtsa-recalls-form__submit,
+    .nhtsa-recalls-form__input {
+        min-height: 48px;
+    }
+
+    .nhtsa-recalls-list {
+        padding-left: 0;
+        list-style: none;
+    }
+
+    .nhtsa-recalls-list li {
+        padding: 14px 0;
+        border-top: 1px solid var(--border-light);
+        line-height: 1.55;
+    }
+
+    .nhtsa-recalls-list li strong {
+        display: block;
+        margin-bottom: 4px;
+    }
+
+    /* a line that is only a link is a tap target of its own */
+    .account-profile__meta dd > a:only-child,
+    .auth-card--status .auth-footer > a:only-child {
+        display: inline-flex;
+        align-items: center;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0;
+        margin: 0;
+    }
+
+    .hub-section__sub.hub-section__sub--cta > a {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        margin: 8px 0 0;
+        padding: 0 16px;
+        border: 1px solid var(--navy);
+        border-radius: var(--main-radius);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    /* ---- status pages ---- */
+    .auth-card--status .auth-footer a,
+    .hub-lead a,
+    .hub-note a,
+    .hub-section__sub a {
+        padding: 10px 2px;
+        margin: -10px -2px;
+    }
+
+    /* the same column stack applies at exactly 768px */
+    .mp-billing-success .topbar:not(.topbar--app):not(.topbar--marketing) {
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+        padding: 8px clamp(16px, 3vw, 32px);
+    }
+
+    .mp-billing-success .topbar .nav-links a,
+    .mp-billing-success .topbar .nav-links button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 10px;
+    }
+}
+
+/* ===================================================================================================
+   10. FIND DEALERS, one-column stage (the base sheet stacks map and list at <= 960px)
+   =================================================================================================== */
+@media (min-width: 768px) and (max-width: 960px) {
+    /* the map shell was 520px tall around a 380px map, which left a hole under it; the list is part of the page,
+       not a second scroller inside it */
+    .find-dealers-map-shell {
+        height: clamp(340px, 46vh, 480px);
+        min-height: 0;
+    }
+
+    .find-dealers-map {
+        height: 100%;
+        min-height: 0;
+    }
+
+    .find-dealers-sidebar {
+        min-height: 0;
+    }
+
+    .find-dealers-list-wrap {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .find-dealers-list {
+        overflow: visible;
+    }
+
+    .find-dealers-list-head {
+        top: var(--shell-bar-h, 0px);
+        z-index: 5;
+    }
+}
+
+/* ===================================================================================================
+   11. FIND DEALERS, the pin popup (phones and the one-column tablet layout, <= 960px)
+   Leaflet sizes a popup to its text (up to 300px plus 44px of margin: wider than a phone's map), draws the
+   zoom buttons on top of it (controls z-index 800, popup pane 700) and gives its links 16px of height and its
+   close button 24px. The popup is built by find_dealers.js as lines of text separated by <br>, so the links
+   become 44px chips that flow side by side (the <br> after a link is dropped).
+   =================================================================================================== */
+@media (max-width: 960px) {
+    /* the buttons cover the dealer's name while a popup is open; pinch zooms, closing the popup brings them back */
+    .find-dealers-map:has(.leaflet-popup) .leaflet-control-zoom {
+        display: none;
+    }
+
+    .find-dealers-map .leaflet-popup-content-wrapper {
+        border-radius: 14px;
+    }
+
+    .find-dealers-map .leaflet-popup-content {
+        /* fits the map: 100vw minus the page gutters (2 x 16), the margins below (2 x 16), the wrapper border (2) and
+           a little air; Leaflet's inline width is 300px at most, max-width wins over it */
+        max-width: min(300px, calc(100vw - 80px));
+        margin: 14px 16px 10px;
+        font-size: 14px;
+        line-height: 1.4;
+        color: var(--text);
+    }
+
+    /* the name: two lines at most (the list below has the whole name), clear of the close button */
+    .find-dealers-map .leaflet-popup-content strong:first-child {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        margin-bottom: 2px;
+        padding-right: 30px;
+        font-size: 16px;
+        line-height: 1.3;
+        color: var(--navy);
+        overflow-wrap: anywhere;
+    }
+
+    .find-dealers-map .leaflet-popup-content .find-dealers-badge,
+    .find-dealers-map .leaflet-popup-content .find-dealers-scraped {
+        font-size: 13px;
+    }
+
+    .find-dealers-map .leaflet-popup-content strong:first-child + br,
+    .find-dealers-map .leaflet-popup-content a + br {
+        display: none;
+    }
+
+    .find-dealers-map .leaflet-popup-content a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin: 8px 8px 0 0;
+        padding: 0 14px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        font-weight: 600;
+        color: var(--navy);
+        text-decoration: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .find-dealers-map .leaflet-popup-content a:active {
+        background: var(--navy-soft);
+    }
+
+    /* the close x: a 44px hit area in the corner, the glyph itself stays quiet */
+    .find-dealers-map.leaflet-container a.leaflet-popup-close-button {
+        width: 44px;
+        height: 44px;
+        font: 400 28px/44px Inter, system-ui, sans-serif;
+        color: var(--text-muted);
+    }
+}
+
+/* a popup taller than the map (a long name, every link, a narrow phone) would lose its last row under the map's edge;
+   it scrolls inside itself instead. Leaflet measures the popup after CSS is applied, so it pans to the capped height. */
+@media (max-width: 767px) {
+    .find-dealers-map .leaflet-popup-content {
+        max-height: calc(clamp(280px, 52vh, 420px) - 56px);
+        max-height: calc(clamp(280px, 52svh, 420px) - 56px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+}
+
+@media (min-width: 768px) and (max-width: 960px) {
+    .find-dealers-map .leaflet-popup-content {
+        max-height: calc(clamp(340px, 46vh, 480px) - 56px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+}
+
+@media (max-width: 359px) {
+    .find-dealers-map .leaflet-popup-content a {
+        margin: 6px 6px 0 0;
+        padding: 0 10px;
+    }
+
+    .find-dealers-map .leaflet-popup-content strong:first-child {
+        -webkit-line-clamp: 1;
+        font-size: 15px;
+    }
+}

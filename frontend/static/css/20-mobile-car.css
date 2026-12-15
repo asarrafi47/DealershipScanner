@@ -1,0 +1,2281 @@
+/* Mobile browser stylesheet — Car page (all tabs, the iOS embed) and the compare page.
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * HOW THE PHONE CAR PAGE IS BUILT (read before changing a rule)
+ *  - The page is one column: back link, a full-bleed photo (3:2) with a counter pill and 44px arrows, a thumbnail
+ *    strip, then the info block (dealer, title, price + mileage, market verdict, Save | Compare, payment estimate),
+ *    "At a glance", the tab strip and the active panel.
+ *  - The Share button is floated over the photo's top-right corner (position:absolute against .car-detail-hero),
+ *    which saves a row of buttons; the dealer link under the payment estimate becomes a text link because the
+ *    pinned bar (.car-mobile-cta) carries the primary "View listing" action.
+ *  - The pinned bar is 66px (the shell partial's --shell-cta-h) plus the home-bar inset; the compare tray and the
+ *    Assistant pill are stacked above it by 18-mobile-shell.css, so keep that height.
+ *  - Older rules this file has to beat: 03-car-page.css (hero, gallery, tabs, panels), 05-car-tools.css (finance,
+ *    TCO, save button), 06-dev.css (thumbnail strip), 09-components.css (pinned bar), 11-overrides.css (the
+ *    <=600px tab wrap), 14-vdp-uniform.css (body.car-detail-page .x heading and card rules: match that prefix).
+ *  - Body class .car-embed is the native iOS app's WKWebView (?embed=1): no site chrome, no back link.
+ */
+
+/* ============================================================================================
+   PHONES (<= 767px)
+   ============================================================================================ */
+@media (max-width: 767px) {
+
+    /* ---- page frame ---- */
+    body.car-detail-page .car-detail {
+        padding: 4px 16px 32px;
+    }
+
+    body.car-detail-page .vdp-back {
+        min-height: 44px;
+        margin: 0;
+        padding: 0 16px 0 0;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-detail-hero {
+        position: relative; /* anchors the floating Share button */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+        margin-bottom: 8px;
+    }
+
+    /* ---- gallery: full-bleed photo, counter pill, 44px arrows, one thumbnail strip ---- */
+    body.car-detail-page .car-detail-gallery {
+        width: auto;
+        max-width: none;
+        gap: 0;
+        margin: 0 -16px;
+    }
+
+    body.car-detail-page .car-detail-image {
+        aspect-ratio: 3 / 2;
+        height: auto;
+        max-height: none;
+    }
+
+    body.car-detail-page .car-detail-image .car-gallery-main-img {
+        object-fit: cover; /* the tap-to-zoom viewer shows the whole photo */
+    }
+
+    body.car-detail-page .car-gallery-hero {
+        max-height: none;
+    }
+
+    body.car-detail-page .car-gallery-arrow {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        border-color: rgba(255, 255, 255, 0.28);
+        background: rgba(20, 36, 54, 0.55);
+    }
+
+    body.car-detail-page .car-gallery-arrow-prev {
+        left: 10px;
+    }
+
+    body.car-detail-page .car-gallery-arrow-next {
+        right: 10px;
+    }
+
+    body.car-detail-page .car-gallery-badge {
+        right: 12px;
+        bottom: 12px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(20, 36, 54, 0.7);
+        text-shadow: none;
+        font-size: 12px;
+        line-height: 1.2;
+    }
+
+    /* the overlay arrows and the counter pill already page the photos: drop the duplicate pager row */
+    body.car-detail-page .car-gallery-controls {
+        display: none;
+    }
+
+    body.car-detail-page .car-gallery-thumbs-wrap {
+        margin-top: 10px;
+    }
+
+    body.car-detail-page .car-gallery-thumbs {
+        gap: 8px;
+        min-height: 0;
+        padding: 2px 16px 4px;
+        scroll-padding-inline: 16px;
+    }
+
+    body.car-detail-page .car-gallery-thumb {
+        flex: 0 0 72px;
+        width: 72px;
+        height: 54px;
+        border-radius: 6px;
+    }
+
+    body.car-detail-page .car-media-switch {
+        margin-top: 8px;
+    }
+
+    body.car-detail-page .car-media-switch-btn {
+        min-height: 44px;
+        padding: 0 4px;
+        font-size: 14px;
+    }
+
+    /* ---- the info block ---- */
+    body.car-detail-page .car-detail-info--hero {
+        padding: 16px 0 0;
+    }
+
+    body.car-detail-page .car-detail-dealer-eyebrow {
+        margin-bottom: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+        letter-spacing: 0.06em;
+    }
+
+    body.car-detail-page .car-detail-location-note {
+        margin: -2px 0 10px;
+        font-size: 13px;
+        color: var(--text-muted); /* the base colour, restated: test_last_checked_line wants one on every rule of this class */
+    }
+
+    body.car-detail-page .car-detail-title {
+        margin-bottom: 4px;
+        font-size: 1.5rem;
+        line-height: 1.2;
+        letter-spacing: -0.015em;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    body.car-detail-page .car-detail-hero-meta {
+        display: block;
+        margin: 0 0 10px;
+        overflow: hidden;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--text-muted);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* price left, mileage right on one baseline; a long "Call for Price" wraps the mileage under it */
+    body.car-detail-page .car-detail-headline {
+        justify-content: space-between;
+        gap: 8px 16px; /* mileage wrapped under a two-line price block needs air */
+        margin: 0 0 8px;
+    }
+
+    body.car-detail-page .car-detail-headline .car-detail-price {
+        font-size: 2.125rem;
+        line-height: 1.05;
+    }
+
+    body.car-detail-page .car-detail-headline .car-detail-price .car-detail-price--payment {
+        font-size: 1.25rem;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage {
+        font-size: 1.375rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage::before {
+        display: none;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage__unit {
+        font-size: 0.72em;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage--unlisted .car-detail-headline-mileage__unit {
+        font-size: 0.72em;
+    }
+
+    /* ---- the MSRP lines inside the price: labels reach 12px, hero MSRP stays on one line ---- */
+    body.car-detail-page .car-detail-price .price-msrp-line {
+        gap: 2px 10px;
+        margin-top: 6px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-detail-price .price-msrp-line__label,
+    body.car-detail-page .car-detail-price .price-msrp-source {
+        font-size: 12px;
+        opacity: 1;
+    }
+
+    body.car-detail-page .car-detail-price .price-msrp-line__delta {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-detail-price .price-msrp-hero {
+        font-size: 1.75rem;
+        line-height: 1.15;
+    }
+
+    body.car-detail-page .car-detail-price .price-msrp-secondary {
+        margin-top: 6px;
+        font-size: 15px;
+        line-height: 1.35;
+    }
+
+    /* inside a block of its own the provenance line starts at the edge, not 8px in */
+    body.car-detail-page .car-detail-price .price-msrp-secondary .price-msrp-source {
+        display: block;
+        margin: 2px 0 0;
+        line-height: 1.4;
+    }
+
+    /* ---- trust notes around the title ---- */
+    body.car-detail-page .location-unconfirmed-tag {
+        margin-left: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+    body.car-detail-page .car-detail-incomplete-banner {
+        margin: 0 0 16px;
+        padding: 12px 0;
+    }
+
+    body.car-detail-page .car-detail-incomplete-title {
+        font-size: 13px;
+        color: #85600f; /* the base gold is 2.3:1 on the cream page; this reads as the same amber at 5.1:1 */
+    }
+
+    body.car-detail-page .car-detail-incomplete-lead,
+    body.car-detail-page .car-detail-incomplete-list {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-detail-incomplete-list {
+        line-height: 1.5;
+    }
+
+    /* market verdict and rarity read as two quiet lines under the price, then the two actions */
+    body.car-detail-page .car-detail-price-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: stretch;
+        gap: 6px 10px;
+        margin-top: 0;
+    }
+
+    body.car-detail-page .deal-badge--hero,
+    body.car-detail-page .rarity-badge {
+        grid-column: 1 / -1;
+        order: 0;
+        flex-wrap: wrap;
+        width: auto;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.35;
+    }
+
+    body.car-detail-page .rarity-badge__den {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .car-detail-price-row .save-btn,
+    body.car-detail-page .car-detail-price-row .compare-toggle-btn {
+        order: 1;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 10px;
+        font-size: 15px;
+        text-align: center;
+        white-space: nowrap;
+    }
+
+    body.car-detail-page .car-detail-price-row .save-btn {
+        margin-top: 8px;
+    }
+
+    body.car-detail-page .car-detail-price-row .compare-toggle-btn {
+        margin-top: 8px;
+    }
+
+    body.car-detail-page .save-btn--guest {
+        opacity: 1;
+    }
+
+    /* the icons keep their size when a long label squeezes the button (the heart shrank to 2px in the 139px
+       "Sign in to save" button at 320) */
+    body.car-detail-page .car-detail-price-row .save-btn > svg,
+    body.car-detail-page .car-detail-price-row .compare-toggle-btn > svg {
+        flex: 0 0 auto;
+    }
+
+    /* ---- payment estimate ---- */
+    body.car-detail-page .car-finance-estimate {
+        margin-top: 16px;
+    }
+
+    body.car-detail-page .car-finance-monthly-label {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-finance-monthly-display {
+        font-size: 1.5rem;
+    }
+
+    body.car-detail-page .car-finance-customize-trigger {
+        min-height: 52px;
+        padding: 4px 0;
+    }
+
+    body.car-detail-page .car-finance-customize-trigger__title {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-finance-customize-trigger__hint {
+        font-size: 13px;
+    }
+
+    /* ---- dealer link (the pinned bar carries the primary action) and Share (floated onto the photo) ---- */
+    body.car-detail-page .car-hero-actions {
+        display: block;
+        margin-top: 4px;
+    }
+
+    body.car-detail-page .car-hero-link--dealer:not(.car-mobile-cta-dealer) {
+        display: flex;
+        justify-content: center;
+        min-height: 48px;
+        padding: 8px 4px;
+        border: 0;
+        font-size: 15px;
+        text-align: center;
+        text-decoration: underline;
+        text-decoration-color: var(--border-medium);
+        text-underline-offset: 4px;
+    }
+
+    body.car-detail-page .car-hero-link--dealer:not(.car-mobile-cta-dealer)::after {
+        content: "\2197";
+        margin-left: 4px;
+    }
+
+    body.car-detail-page .car-hero-link-unavailable {
+        padding: 8px 0;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-hero-link--share {
+        position: absolute;
+        top: 12px;
+        right: -4px; /* 16px photo bleed minus a 12px inset */
+        z-index: 4;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: rgba(255, 252, 248, 0.92);
+        box-shadow: 0 1px 6px rgba(20, 36, 54, 0.28);
+    }
+
+    /* icon-only: the button's aria-label ("Share this listing") is its name */
+    body.car-detail-page .car-hero-link--share > span {
+        display: none;
+    }
+
+    body.car-detail-page .car-share-toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(66px + 16px + env(safe-area-inset-bottom, 0px));
+        z-index: 70;
+        transform: translateX(-50%);
+        padding: 12px 18px;
+        font-size: 14px;
+    }
+
+    /* ---- at a glance ---- */
+    body.car-detail-page .car-hero-glance {
+        margin: 20px 0 8px;
+        padding: 20px 0 0;
+    }
+
+    body.car-detail-page .car-hero-glance-title {
+        margin-bottom: 8px;
+        font-size: 1.25rem;
+    }
+
+    body.car-detail-page .car-quick-specs {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0 20px;
+        margin-bottom: 8px;
+    }
+
+    body.car-detail-page .car-quick-spec-item {
+        padding: 12px 0 14px;
+    }
+
+    body.car-detail-page .car-quick-spec-item dt {
+        margin-bottom: 4px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+    }
+
+    body.car-detail-page .car-quick-spec-item dd {
+        font-size: 16px;
+    }
+
+    /* ---- tab strip: one scrolling row, edge to edge, the next tab peeks out; 48px tall ---- */
+    body.car-detail-page .car-vdp-tabs-wrap {
+        margin-top: 12px;
+    }
+
+    body.car-detail-page .car-vdp-tabs {
+        flex-wrap: nowrap;
+        gap: 0;
+        margin: 0 -16px 20px;
+        padding: 0 16px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scroll-padding-inline: 16px;
+        scroll-snap-type: x proximity;
+        /* scroll shadows: a faint edge fade shows on whichever side has more tabs */
+        background:
+            linear-gradient(to right, var(--bg-page) 30%, rgba(244, 242, 236, 0)) left center / 32px 100% no-repeat local,
+            linear-gradient(to left, var(--bg-page) 30%, rgba(244, 242, 236, 0)) right center / 32px 100% no-repeat local,
+            linear-gradient(to right, rgba(28, 53, 82, 0.14), rgba(28, 53, 82, 0)) left center / 12px 100% no-repeat scroll,
+            linear-gradient(to left, rgba(28, 53, 82, 0.14), rgba(28, 53, 82, 0)) right center / 12px 100% no-repeat scroll;
+    }
+
+    body.car-detail-page .car-vdp-tab {
+        flex: 0 0 auto;
+        min-height: 48px;
+        padding: 0 16px;
+        font-size: 15px;
+        text-align: center;
+        scroll-snap-align: start;
+    }
+
+    body.car-detail-page .car-vdp-tab--active {
+        border-bottom-width: 3px;
+    }
+
+    /* ---- the pinned bar: [heart] [View listing], the primary action filled navy ---- */
+    body.car-detail-page .car-mobile-cta {
+        box-sizing: border-box;
+        min-height: calc(66px + env(safe-area-inset-bottom, 0px));
+        padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+        padding-left: max(16px, env(safe-area-inset-left, 0px));
+        padding-right: max(16px, env(safe-area-inset-right, 0px));
+        gap: 10px;
+    }
+
+    body.car-detail-page .car-mobile-cta-dealer {
+        min-height: 50px;
+        padding: 0 16px;
+        border-color: var(--navy);
+        border-radius: var(--main-radius, 4px);
+        background: var(--navy);
+        color: #fff;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    body.car-detail-page .car-mobile-cta-dealer:active {
+        background: var(--navy-deep);
+    }
+
+    body.car-detail-page .car-mobile-cta-save {
+        justify-content: center;
+        width: 50px;
+        min-height: 50px;
+        padding: 0;
+    }
+
+    /* icon-only: the button's aria-label (Save / Saved, kept current by the page script) is its name */
+    body.car-detail-page .car-mobile-cta-save .save-btn-label {
+        display: none;
+    }
+
+    /* ============================================================
+       THE NATIVE APP (?embed=1, body.car-embed): no site chrome, no back link; the photo starts at the top edge
+       ============================================================ */
+    body.car-embed.car-detail-page .car-detail {
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-left: max(16px, env(safe-area-inset-left, 0px));
+        padding-right: max(16px, env(safe-area-inset-right, 0px));
+    }
+
+    body.car-embed.car-detail-page .car-detail-gallery {
+        margin-left: calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
+        margin-right: calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+    }
+
+    body.car-embed.car-detail-page .car-hero-link--share {
+        right: calc(12px - max(16px, env(safe-area-inset-right, 0px)));
+    }
+
+    body.car-embed.car-detail-page .car-detail-info--hero {
+        padding-top: 16px;
+    }
+
+    /* ============================================================
+       TAB PANELS (shared rhythm)
+       ============================================================ */
+    body.car-detail-page .car-vdp-panels {
+        min-height: 0;
+    }
+
+    body.car-detail-page .car-vdp-panel-title {
+        margin-bottom: 12px;
+        font-size: 1.25rem;
+        line-height: 1.25;
+    }
+
+    body.car-detail-page .car-vdp-panel-lead,
+    body.car-detail-page .car-packages-hint,
+    body.car-detail-page .carfax-hint {
+        font-size: 15px;
+        line-height: 1.55;
+    }
+
+    body.car-detail-page .car-vdp-panel > * + * {
+        margin-top: 20px;
+    }
+
+    /* ---- Overview: listing timeline, price history, pricing insights ---- */
+    body.car-detail-page #negotiation-radar-widget {
+        margin-bottom: 4px;
+        padding-top: 20px;
+    }
+
+    body.car-detail-page #negotiation-radar-widget h4 {
+        font-size: 1.125rem;
+    }
+
+    body.car-detail-page #negotiation-radar-widget .days-on-lot-text {
+        font-size: 15px;
+        line-height: 1.55;
+    }
+
+    body.car-detail-page .days-on-lot-source {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .radar-badge {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .price-history-timeline h5 {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .price-history-empty {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .price-history-step {
+        padding: 12px 0 12px 20px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-pricing-insights {
+        display: block;
+        margin-bottom: 8px;
+        padding-top: 20px;
+    }
+
+    body.car-detail-page .car-pricing-insights > * + * {
+        margin-top: 20px;
+    }
+
+    body.car-detail-page .car-pricing-block-label {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-pricing-block .car-market-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 2px 12px;
+        margin: 0;
+        padding: 11px 0;
+        border-bottom: 1px solid var(--border-light);
+        font-size: 16px;
+    }
+
+    body.car-detail-page .car-pricing-block .car-market-label {
+        min-width: 0;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-pricing-block .car-market-samples {
+        flex-basis: 100%;
+        margin: 0;
+        font-size: 13px;
+    }
+
+    body.car-detail-page .car-pricing-block .car-market-vs {
+        font-size: 15px;
+        line-height: 1.45;
+    }
+
+    body.car-detail-page .car-pricing-block .car-market-cohort,
+    body.car-detail-page .car-pricing-disclaimer {
+        font-size: 13px;
+        line-height: 1.5;
+    }
+
+    body.car-detail-page .car-premium-upsell .primary-button {
+        width: 100%;
+    }
+
+    /* ---- Specs: one column; the spec sheet is a label / value list ---- */
+    body.car-detail-page .car-specs-split {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 28px;
+    }
+
+    body.car-detail-page .car-specs.car-spec-sheet {
+        margin: 0;
+    }
+
+    body.car-detail-page .car-vdp-panel .car-specs.car-spec-sheet {
+        display: block;
+        padding: 0;
+    }
+
+    body.car-detail-page .car-vdp-panel .car-specs .spec-row {
+        padding: 13px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    body.car-detail-page .car-vdp-panel .car-specs .spec-row:last-child {
+        border-bottom: 0;
+    }
+
+    body.car-detail-page .spec-label {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .spec-value {
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.35;
+    }
+
+    body.car-detail-page .spec-source-badge {
+        display: block;
+        margin: 2px 0 0;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        color: var(--text-muted);
+    }
+
+    /* trim ladder (premium) */
+    body.car-detail-page .car-trim-ladder__step {
+        grid-template-columns: 24px minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    body.car-detail-page .car-trim-ladder__card {
+        min-height: 44px;
+    }
+
+    body.car-detail-page .car-trim-ladder__name {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-trim-ladder__badge,
+    body.car-detail-page .car-trim-ladder__panel-label,
+    body.car-detail-page .car-trim-ladder__confidence {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-trim-ladder__provenance,
+    body.car-detail-page .car-trim-ladder__adds,
+    body.car-detail-page .car-trim-ladder__specs {
+        font-size: 13px;
+    }
+
+    /* payment estimate, opened: field labels 14px, hints 12px, 44px toggle buttons and checkbox row */
+    body.car-detail-page .car-finance-label {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-finance-label-hint,
+    body.car-detail-page .car-finance-disclaimer {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-finance-toggle-btn {
+        min-width: 72px;
+        min-height: 44px;
+        padding: 0 22px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-finance-checkbox-label {
+        align-items: center;
+        min-height: 44px;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-finance-checkbox {
+        width: 22px;
+        height: 22px;
+        margin-top: 0;
+    }
+
+    /* cost of ownership, future value, EV battery */
+    body.car-detail-page .tco-metric__label,
+    body.car-detail-page .tco-fillup-estimate__detail,
+    body.car-detail-page .tco-disclaimer,
+    body.car-detail-page .tco-bar-chart__legend,
+    body.car-detail-page .tco-cost-subtitle,
+    body.car-detail-page .tco-cost-legend,
+    body.car-detail-page .depreciation-subtitle,
+    body.car-detail-page .depreciation-legend__rate,
+    body.car-detail-page .ev-battery-upsell,
+    body.car-detail-page #ev-battery-intelligence-block .factory-range-muted {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .tco-fillup-estimate,
+    body.car-detail-page #ev-battery-intelligence-block .ev-battery-range-row,
+    body.car-detail-page #ev-battery-intelligence-block .ev-battery-metric,
+    body.car-detail-page .depreciation-legend {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .tco-fuel-price-control__label,
+    body.car-detail-page .tco-fuel-price-control__suffix,
+    body.car-detail-page .depreciation-mileage-select__label {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .tco-fuel-price-control__field {
+        min-height: 44px;
+    }
+
+    body.car-detail-page .depreciation-mileage-select {
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    body.car-detail-page .tco-cost-chart-frame,
+    body.car-detail-page .depreciation-chart-frame {
+        max-width: 100%;
+    }
+
+    /* ---- Options: build sheet, window sticker, equipment lists ---- */
+    body.car-detail-page .build-sheet {
+        padding: 16px 16px 14px;
+    }
+
+    body.car-detail-page .build-sheet-head {
+        flex-wrap: wrap;
+    }
+
+    body.car-detail-page .build-sheet-title {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .build-sheet-sub {
+        font-size: 15px;
+        overflow-wrap: anywhere;
+    }
+
+    body.car-detail-page .build-sheet-print-btn {
+        min-height: 44px;
+        padding: 0 14px;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .build-sheet-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+    }
+
+    body.car-detail-page .build-sheet-spec-row {
+        padding: 9px 0;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .build-sheet-spec-row dd {
+        overflow-wrap: anywhere;
+    }
+
+    body.car-detail-page .build-sheet-price-label,
+    body.car-detail-page .build-sheet-section-title,
+    body.car-detail-page .build-sheet-equip-sub {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .build-sheet-price-value {
+        font-size: 1.15rem;
+    }
+
+    body.car-detail-page .build-sheet-equip-note,
+    body.car-detail-page .build-sheet-disclaimer {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .build-sheet-src {
+        font-size: 12px;
+        line-height: 1.3;
+    }
+
+    body.car-detail-page .car-window-sticker-head {
+        padding: 12px 16px 0;
+    }
+
+    body.car-detail-page .car-window-sticker-title {
+        font-size: 1.05rem;
+    }
+
+    body.car-detail-page .car-window-sticker-open {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+
+    body.car-detail-page .car-window-sticker-preview {
+        padding: 8px 12px 16px;
+    }
+
+    body.car-detail-page .car-window-sticker-loading,
+    body.car-detail-page .car-window-sticker-unavailable {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-window-sticker-specs {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    body.car-detail-page .car-window-sticker-specs dt {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-window-sticker-specs dd {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-window-sticker-analyzed {
+        padding: 16px;
+    }
+
+    body.car-detail-page .car-window-sticker-sub {
+        margin: 16px 0 4px;
+        font-size: 13px;
+    }
+
+    body.car-detail-page .car-window-sticker-opt-list {
+        font-size: 15px;
+        line-height: 1.4;
+    }
+
+    body.car-detail-page .car-sticker-opt-row {
+        padding: 9px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    body.car-detail-page .car-sticker-opt-row:last-child {
+        border-bottom: 0;
+    }
+
+    body.car-detail-page .car-sticker-opt-name {
+        overflow-wrap: anywhere;
+    }
+
+    body.car-detail-page .car-sticker-package-summary {
+        min-height: 44px;
+        align-items: center;
+        padding: 6px 0;
+        font-size: 15px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    body.car-detail-page .car-sticker-package-features {
+        margin: 4px 0 8px 1.1em;
+        font-size: 14px;
+        line-height: 1.45;
+    }
+
+    body.car-detail-page .car-sticker-colors,
+    body.car-detail-page .car-sticker-colors--embed {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-sticker-colors--embed {
+        padding: 0 16px;
+    }
+
+    /* the unified equipment list: the name, then its provenance tag on a quiet second line */
+    body.car-detail-page #car-options-unified-list .car-sticker-opt-row {
+        align-items: flex-start;
+        padding: 12px 0;
+        line-height: 1.4;
+    }
+
+    body.car-detail-page #car-options-unified-list .car-sticker-opt-name {
+        font-size: 15px;
+        font-weight: 500;
+    }
+
+    body.car-detail-page #car-options-unified-list .car-sticker-opt-name::first-letter {
+        text-transform: uppercase;
+    }
+
+    body.car-detail-page #car-options-unified-list .build-sheet-src,
+    body.car-detail-page .listing-packages-panel .build-sheet-src {
+        display: block;
+        margin: 3px 0 0;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+    }
+
+    body.car-detail-page .listing-packages-sub-heading {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .listing-packages-empty,
+    body.car-detail-page .car-packages-loading {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .listing-vision-guess,
+    body.car-detail-page .listing-vision-evidence {
+        font-size: 14px;
+    }
+
+    /* ---- History ---- */
+    body.car-detail-page .history-panel-title,
+    body.car-detail-page .vehicle-history-tools-heading {
+        font-size: 1.125rem;
+    }
+
+    body.car-detail-page .history-highlight-item {
+        padding: 12px 0;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .history-no-highlights {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .carfax-report-btn,
+    body.car-detail-page .vehicle-history-premium-btn,
+    body.car-detail-page .btn.btn-nhtsa-safety {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 48px;
+        padding: 12px 16px;
+        border-radius: var(--main-radius, 4px);
+        font-size: 15px;
+    }
+
+    body.car-detail-page .vehicle-history-tools-note,
+    body.car-detail-page .vehicle-history-recalls-details {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .vehicle-history-recalls-details summary {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    body.car-detail-page .vehicle-history-flag {
+        padding: 10px 0;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .vehicle-history-intelligence-title {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .vehicle-history-intelligence-disclaimer,
+    body.car-detail-page .vehicle-history-intelligence-loading,
+    body.car-detail-page .vehicle-history-intelligence-error,
+    body.car-detail-page .vehicle-history-intelligence-empty,
+    body.car-detail-page .premium-history-upsell__dismiss {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .premium-history-upsell__dismiss {
+        min-height: 44px;
+        padding: 0 4px;
+    }
+
+    /* ---- Dealership: heading, rating, address, a thumb-sized map, the link list ---- */
+    body.car-detail-page .dealer-panel-head {
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    body.car-detail-page .dealer-reputation-block {
+        margin-bottom: 4px;
+    }
+
+    body.car-detail-page .dealer-review-count,
+    body.car-detail-page #dealer-review-count {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .dealer-panel-address {
+        font-size: 16px;
+        line-height: 1.45;
+    }
+
+    body.car-detail-page .dealer-card-address,
+    body.car-detail-page .dealer-card-location {
+        font-size: 16px;
+        color: var(--text-secondary);
+    }
+
+    body.car-detail-page .car-dealer-map.car-dealer-map--panel {
+        height: 240px;
+        margin: 0 0 4px;
+        border-radius: var(--vdp-radius-sm, 12px);
+    }
+
+    /* the pin is a focusable Leaflet icon: a 14px dot gets a 44px box (Leaflet sets size and offset inline, hence !important) */
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon.find-dealers-marker {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px !important;
+        height: 44px !important;
+        margin-left: -22px !important;
+        margin-top: -22px !important;
+    }
+
+    body.car-detail-page .car-vdp-panel-title .dealer-name-link {
+        display: inline-block;
+        margin: -10px 0;
+        padding: 10px 0;
+    }
+
+    body.car-detail-page .car-dealer-map-actions {
+        display: flex;
+        flex-direction: column;
+        margin-top: 4px;
+    }
+
+    body.car-detail-page .car-dealer-map-actions-sep {
+        display: none;
+    }
+
+    body.car-detail-page .car-dealer-map-actions .dealer-card-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 52px;
+        margin: 0;
+        padding: 0 2px;
+        border-bottom: 1px solid var(--border-light);
+        color: var(--navy);
+        font-size: 16px;
+        font-weight: 600;
+    }
+
+    body.car-detail-page .car-dealer-map-actions .dealer-card-link::after {
+        content: "\203A";
+        color: var(--text-muted);
+        font-size: 22px;
+        font-weight: 400;
+        line-height: 1;
+    }
+
+    body.car-detail-page .dealer-panel-section {
+        margin-top: 24px;
+        padding-top: 20px;
+    }
+
+    body.car-detail-page .dealer-panel-section-title {
+        font-size: 1.125rem;
+    }
+
+    body.car-detail-page .dealer-panel-section-hint {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    /* ---- Comments (the car's own thread and the dealership thread) ---- */
+    body.car-detail-page .ds-comments__input {
+        min-height: 112px;
+        padding: 12px 14px;
+        font-size: 16px; /* 16px: iOS Safari zooms the page on a smaller field */
+    }
+
+    body.car-detail-page .ds-comments__composer-actions {
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 10px;
+    }
+
+    body.car-detail-page .ds-comments__status {
+        flex: 1 1 100%;
+        order: 3;
+        margin: 0;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .ds-comments__attach,
+    body.car-detail-page .ds-comments__submit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 18px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .ds-comments__submit {
+        flex: 1 1 auto;
+        max-width: 60%;
+        margin-left: auto;
+    }
+
+    body.car-detail-page .ds-comments__signin,
+    body.car-detail-page .ds-comments__empty {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .ds-comments__list {
+        gap: 18px;
+    }
+
+    body.car-detail-page .ds-comments__item-head {
+        flex-wrap: wrap;
+        gap: 0 10px;
+    }
+
+    body.car-detail-page .ds-comments__author {
+        min-width: 0;
+        font-size: 15px;
+        overflow-wrap: anywhere;
+    }
+
+    body.car-detail-page .ds-comments__time {
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    body.car-detail-page .ds-comments__body {
+        font-size: 16px;
+    }
+
+    body.car-detail-page .ds-comments__item-tools {
+        margin-top: 4px;
+    }
+
+    body.car-detail-page .ds-comments__link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 12px 0 0;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .ds-comments__thumb img {
+        width: 88px;
+        height: 88px;
+    }
+
+    body.car-detail-page .ds-comments__lightbox-close {
+        top: max(12px, env(safe-area-inset-top, 0px));
+        right: 12px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    /* ---- the full-screen photo viewer ---- */
+    body.car-detail-page .car-lightbox-close {
+        top: max(12px, env(safe-area-inset-top, 0px));
+        right: 12px;
+        width: 44px;
+        height: 44px;
+    }
+
+    body.car-detail-page .car-lightbox-nav {
+        width: 44px;
+        height: 44px;
+    }
+
+    body.car-detail-page .car-lightbox-prev {
+        left: 8px;
+    }
+
+    body.car-detail-page .car-lightbox-next {
+        right: 8px;
+    }
+
+    body.car-detail-page .car-lightbox-counter {
+        bottom: max(18px, calc(8px + env(safe-area-inset-bottom, 0px)));
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-lightbox-img {
+        max-width: 100vw;
+        max-height: 80vh;
+        max-height: 80dvh;
+    }
+
+    /* ---- the "no photos" state: a light, short placeholder instead of a black box ---- */
+    body.car-detail-page .car-gallery-hero:has(.car-gallery-empty-msg:not([hidden])) .car-detail-image {
+        aspect-ratio: 16 / 9;
+        background: var(--bg-subtle);
+    }
+
+    body.car-detail-page .car-gallery-hero:has(.car-gallery-empty-msg:not([hidden])) .car-gallery-main-img {
+        opacity: 0; /* the dark "Photo Coming Soon" artwork; the message below says it */
+    }
+
+    body.car-detail-page .car-gallery-empty-msg {
+        background: none;
+        color: var(--text-muted);
+        font-size: 1rem;
+    }
+
+    /* ============================================================
+       COMPARE PAGE (phones): header cards in a strip, then one block per spec row.
+       The table is re-laid as blocks (compare.html adds roles so it stays a table to assistive tech, and
+       data-car on each cell: its car's title, printed before the value). A row that "differs" is a tinted band.
+       ============================================================ */
+    body.compare-page .compare-page-section {
+        padding: 4px 16px 32px;
+    }
+
+    body.compare-page .vdp-back {
+        min-height: 44px;
+        margin: 0;
+        padding: 0 16px 0 0;
+    }
+
+    body.compare-page .compare-page-header h1 {
+        margin-bottom: 8px;
+        font-size: 1.75rem;
+    }
+
+    body.compare-page .compare-page-lead {
+        margin-bottom: 20px;
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    body.compare-page .compare-table-wrap {
+        overflow: visible;
+        border-top: 0;
+    }
+
+    body.compare-page .compare-table,
+    body.compare-page .compare-table thead,
+    body.compare-page .compare-table tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* header cards: a strip that scrolls sideways only when the cars do not fit (more than two) */
+    body.compare-page .compare-table thead tr {
+        display: flex;
+        align-items: stretch;
+        gap: 10px;
+        margin: 0 -16px;
+        padding: 0 16px 18px;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x proximity;
+        scroll-padding-inline: 16px;
+        scrollbar-width: none;
+    }
+
+    body.compare-page .compare-table thead tr::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.compare-page .compare-table__label-col {
+        display: none;
+    }
+
+    body.compare-page .compare-table th.compare-table__car-col {
+        display: block;
+        flex: 1 0 150px;
+        min-width: 150px;
+        max-width: 240px;
+        padding: 0;
+        border: 0;
+        scroll-snap-align: start;
+    }
+
+    body.compare-page .compare-table__photo {
+        height: auto;
+        aspect-ratio: 4 / 3;
+        margin-bottom: 8px;
+        border-radius: var(--main-radius, 4px);
+    }
+
+    /* the link carries the 44px hit area; the span inside carries the two-line clamp, so the clamp's
+       overflow never shows a third line through the link's padding */
+    body.compare-page .compare-table__title {
+        display: block;
+        padding: 12px 0;
+        margin: -8px 0 -12px;
+        font-size: 15px;
+        line-height: 1.3;
+    }
+
+    body.compare-page .compare-table__title-text {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+    }
+
+    body.compare-page .compare-table__trim {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        margin-top: 4px;
+        font-size: 13px;
+    }
+
+    body.compare-page .compare-table__remove {
+        top: 6px;
+        right: 6px;
+        z-index: 2;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: rgba(255, 252, 248, 0.92);
+        box-shadow: 0 1px 5px rgba(20, 36, 54, 0.25);
+        color: var(--navy);
+        font-size: 24px;
+    }
+
+    /* each car is a letter (A, B, C ...) on its header card and in front of its value in every row, from CSS counters */
+    body.compare-page .compare-table tr {
+        counter-reset: cmpcol;
+    }
+
+    body.compare-page .compare-table th.compare-table__car-col,
+    body.compare-page .compare-table__row td,
+    body.compare-page .compare-table__actions-row td {
+        counter-increment: cmpcol;
+    }
+
+    body.compare-page .compare-table th.compare-table__car-col::before {
+        content: counter(cmpcol, upper-alpha);
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        z-index: 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--navy);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 28px;
+        text-align: center;
+    }
+
+    /* one block per spec row: the label, then a line per car */
+    body.compare-page .compare-table__row,
+    body.compare-page .compare-table__actions-row {
+        display: block;
+        margin: 0 -16px;
+        padding: 12px 16px 6px;
+        border-top: 1px solid var(--border-light);
+    }
+
+    body.compare-page .compare-table__row--diff {
+        background: rgba(42, 77, 115, 0.05);
+        box-shadow: inset 3px 0 0 var(--navy);
+    }
+
+    body.compare-page .compare-table tbody th[scope="row"],
+    body.compare-page .compare-table tbody .compare-table__row--diff th[scope="row"] {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 0 0 4px;
+        border: 0;
+        background: none;
+        color: var(--text-muted);
+        font-size: 13px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        white-space: normal;
+    }
+
+    body.compare-page .compare-table tbody .compare-table__row--diff th[scope="row"] {
+        color: var(--navy);
+    }
+
+    body.compare-page .compare-diff-tag {
+        margin-left: 0;
+        font-size: 12px;
+        letter-spacing: 0.06em;
+    }
+
+    body.compare-page .compare-table__row td,
+    body.compare-page .compare-table tbody .compare-table__row--diff td {
+        display: grid;
+        grid-template-columns: 26px minmax(0, 1fr);
+        align-items: start;
+        gap: 12px;
+        padding: 5px 0;
+        border: 0;
+        background: none;
+        font-size: 16px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    body.compare-page .compare-table__row td::before,
+    body.compare-page .compare-table__actions-row td::before {
+        content: counter(cmpcol, upper-alpha);
+        width: 24px;
+        height: 24px;
+        margin-top: 1px;
+        border-radius: 50%;
+        background: var(--navy-soft);
+        color: var(--navy);
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 24px;
+        text-align: center;
+    }
+
+    body.compare-page .compare-table__actions-row {
+        padding-top: 16px;
+        padding-bottom: 8px;
+    }
+
+    body.compare-page .compare-table__actions-row th {
+        display: none;
+    }
+
+    body.compare-page .compare-table__actions-row td {
+        display: grid;
+        grid-template-columns: 26px minmax(0, 1fr);
+        align-items: center;
+        gap: 12px;
+        padding: 0 0 10px;
+        border: 0;
+    }
+
+    body.compare-page .compare-table__actions-row td::before {
+        margin-top: 0;
+    }
+
+    body.compare-page .compare-table__view-btn {
+        display: flex;
+        width: 100%;
+        min-height: 48px;
+        padding: 12px 16px;
+        font-size: 15px;
+    }
+
+    /* ask-about-this-comparison / sign-in / upgrade blocks */
+    body.compare-page .compare-chat-section,
+    body.compare-page .compare-chat-upsell {
+        margin-top: 24px;
+        padding-top: 20px;
+    }
+
+    body.compare-page .compare-chat-title {
+        font-size: 1.25rem;
+    }
+
+    body.compare-page .compare-chat-hint {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    body.compare-page .compare-chat-hint a {
+        display: inline-block;
+        padding: 12px 0;
+        margin: -12px 0;
+    }
+
+    body.compare-page .compare-chat-upsell .primary-button {
+        width: 100%;
+    }
+
+    body.compare-page .compare-chat-messages {
+        min-height: 0;
+        max-height: 50vh;
+        max-height: 50dvh;
+    }
+
+    body.compare-page .compare-chat-messages:empty {
+        display: none;
+    }
+
+    body.compare-page .compare-chat-messages .car-chat-bubble {
+        font-size: 15px;
+    }
+
+    body.compare-page .compare-chat-input-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    body.compare-page .compare-chat-input {
+        width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        font-size: 16px;
+    }
+
+    body.compare-page .compare-chat-send {
+        width: 100%;
+        min-height: 48px;
+    }
+
+    /* empty state */
+    body.compare-page .compare-empty {
+        padding: 24px 0;
+    }
+
+    body.compare-page .compare-empty-title {
+        font-size: 1.25rem;
+    }
+
+    body.compare-page .compare-empty-sub {
+        font-size: 15px;
+    }
+
+    body.compare-page .compare-empty .primary-button {
+        width: 100%;
+    }
+}
+
+/* ============================================================================================
+   SMALL TABLETS (768px - 1023px). 901px and up also has the pinned sidebar, so the content column is
+   roughly 640-780px wide in this whole range: the hero goes two-up (photo | details), the rest is the phone
+   page with more air.
+   ============================================================================================ */
+@media (min-width: 768px) and (max-width: 1023px) {
+
+    /* ---- car page ---- */
+    body.car-detail-page .car-detail {
+        padding: 8px 24px 40px;
+    }
+
+    body.car-detail-page .vdp-back {
+        min-height: 44px;
+        margin: 0;
+        padding: 0 16px 0 0;
+    }
+
+    body.car-detail-page .car-detail-hero {
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+        gap: 28px;
+        align-items: start;
+        margin-bottom: 12px;
+    }
+
+    body.car-detail-page .car-detail-info--hero {
+        position: static;
+        padding: 0;
+    }
+
+    /* MSRP provenance and the unconfirmed-location tag reach 12px */
+    body.car-detail-page .car-detail-price .price-msrp-line__label,
+    body.car-detail-page .car-detail-price .price-msrp-source {
+        font-size: 12px;
+        opacity: 1;
+    }
+
+    body.car-detail-page .car-detail-price .price-msrp-secondary .price-msrp-source {
+        display: block;
+        margin: 2px 0 0;
+    }
+
+    body.car-detail-page .location-unconfirmed-tag {
+        font-size: 12px;
+    }
+
+    /* incomplete-listing banner: same reading size and contrast as on phones */
+    body.car-detail-page .car-detail-incomplete-title {
+        color: #85600f;
+    }
+
+    body.car-detail-page .car-detail-incomplete-lead,
+    body.car-detail-page .car-detail-incomplete-list {
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-detail-incomplete-list {
+        line-height: 1.5;
+    }
+
+    body.car-detail-page .car-detail-gallery {
+        gap: 0;
+    }
+
+    body.car-detail-page .car-detail-image {
+        aspect-ratio: 4 / 3;
+        height: auto;
+        max-height: none;
+    }
+
+    body.car-detail-page .car-detail-image .car-gallery-main-img {
+        object-fit: cover; /* the tap-to-zoom viewer shows the whole photo */
+    }
+
+    body.car-detail-page .car-gallery-hero {
+        max-height: none;
+    }
+
+    body.car-detail-page .car-gallery-arrow {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+    }
+
+    body.car-detail-page .car-gallery-badge {
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(20, 36, 54, 0.7);
+        text-shadow: none;
+    }
+
+    body.car-detail-page .car-gallery-controls {
+        display: none;
+    }
+
+    body.car-detail-page .car-gallery-thumbs-wrap {
+        margin-top: 10px;
+    }
+
+    body.car-detail-page .car-gallery-thumbs {
+        gap: 8px;
+        min-height: 0;
+        padding: 2px 0 4px;
+    }
+
+    body.car-detail-page .car-gallery-thumb {
+        flex: 0 0 76px;
+        width: 76px;
+        height: 56px;
+        border-radius: 6px;
+    }
+
+    body.car-detail-page .car-media-switch-btn {
+        min-height: 44px;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .car-detail-title {
+        font-size: 1.75rem;
+        line-height: 1.15;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    body.car-detail-page .car-detail-hero-meta {
+        margin-bottom: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+    }
+
+    body.car-detail-page .car-detail-headline {
+        justify-content: space-between;
+        gap: 4px 16px;
+        margin-bottom: 8px;
+    }
+
+    body.car-detail-page .car-detail-headline .car-detail-price {
+        font-size: 2.5rem;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage {
+        font-size: 1.5rem;
+    }
+
+    body.car-detail-page .car-detail-headline-mileage::before {
+        display: none;
+    }
+
+    body.car-detail-page .car-detail-price-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: stretch;
+        gap: 6px 10px;
+    }
+
+    body.car-detail-page .deal-badge--hero,
+    body.car-detail-page .rarity-badge {
+        grid-column: 1 / -1;
+        order: 0;
+        flex-wrap: wrap;
+        width: auto;
+        margin: 0;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-detail-price-row .save-btn,
+    body.car-detail-page .car-detail-price-row .compare-toggle-btn {
+        order: 1;
+        justify-content: center;
+        min-height: 48px;
+        margin-top: 8px;
+        padding: 0 10px;
+        font-size: 15px;
+        white-space: nowrap;
+    }
+
+    body.car-detail-page .save-btn--guest {
+        opacity: 1;
+    }
+
+    body.car-detail-page .car-finance-estimate {
+        margin-top: 16px;
+    }
+
+    body.car-detail-page .car-finance-monthly-label {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-finance-customize-trigger {
+        min-height: 52px;
+    }
+
+    body.car-detail-page .car-finance-customize-trigger__hint {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .car-hero-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    body.car-detail-page .car-hero-link--dealer:not(.car-mobile-cta-dealer),
+    body.car-detail-page .car-hero-link--share {
+        justify-content: center;
+        min-height: 48px;
+        font-size: 15px;
+        text-align: center;
+    }
+
+    body.car-detail-page .car-share-toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(66px + 16px + env(safe-area-inset-bottom, 0px));
+        z-index: 70;
+        transform: translateX(-50%);
+    }
+
+    body.car-detail-page .car-hero-glance {
+        margin: 12px 0 8px;
+        padding-top: 20px;
+    }
+
+    body.car-detail-page .car-quick-specs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0 24px;
+        margin-bottom: 8px;
+    }
+
+    body.car-detail-page .car-quick-spec-item {
+        padding: 12px 0 14px;
+    }
+
+    body.car-detail-page .car-quick-spec-item dt {
+        font-size: 12px;
+        letter-spacing: 0.08em;
+    }
+
+    body.car-detail-page .car-quick-spec-item dd {
+        font-size: 16px;
+    }
+
+    body.car-detail-page .car-vdp-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 0;
+        /* 11-overrides.css pulls the strip 4px past the column on both sides up to 1000px; the rule under the
+           tabs should end exactly where the content does */
+        margin: 0 0 24px;
+        padding: 0;
+    }
+
+    body.car-detail-page .car-vdp-tab {
+        min-height: 48px;
+        padding: 0 20px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-vdp-tab--active {
+        border-bottom-width: 3px;
+    }
+
+    body.car-detail-page .car-vdp-panel-title {
+        font-size: 1.3rem;
+    }
+
+    body.car-detail-page .car-vdp-panel-lead,
+    body.car-detail-page .car-packages-hint {
+        font-size: 15px;
+    }
+
+    body.car-detail-page .spec-label {
+        font-size: 13px;
+    }
+
+    body.car-detail-page .spec-value {
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    /* the base sheet is a 2-up grid with no gap from 640px: a value ran straight into the next column's
+       label ("2023MAKE"). A real gutter between the two columns keeps each row readable. */
+    body.car-detail-page .car-vdp-panel .car-specs.car-spec-sheet {
+        column-gap: 40px;
+    }
+
+    body.car-detail-page .car-pricing-block-label,
+    body.car-detail-page .car-finance-label-hint,
+    body.car-detail-page .car-finance-disclaimer,
+    body.car-detail-page .tco-metric__label,
+    body.car-detail-page .tco-fillup-estimate__detail,
+    body.car-detail-page .tco-disclaimer,
+    body.car-detail-page .build-sheet-src,
+    body.car-detail-page .car-trim-ladder__badge,
+    body.car-detail-page .car-trim-ladder__panel-label,
+    body.car-detail-page .car-trim-ladder__confidence,
+    body.car-detail-page .spec-source-badge {
+        font-size: 12px;
+    }
+
+    body.car-detail-page .car-finance-toggle-btn {
+        min-height: 44px;
+        padding: 0 22px;
+    }
+
+    body.car-detail-page .car-finance-checkbox-label {
+        align-items: center;
+        min-height: 44px;
+    }
+
+    body.car-detail-page .car-finance-checkbox {
+        width: 22px;
+        height: 22px;
+        margin-top: 0;
+    }
+
+    body.car-detail-page .depreciation-mileage-select,
+    body.car-detail-page .tco-fuel-price-control__field {
+        min-height: 44px;
+    }
+
+    body.car-detail-page .build-sheet-print-btn,
+    body.car-detail-page .car-window-sticker-open {
+        min-height: 44px;
+    }
+
+    body.car-detail-page .car-window-sticker-open {
+        display: inline-flex;
+        align-items: center;
+    }
+
+    body.car-detail-page .car-sticker-opt-row {
+        padding: 8px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    body.car-detail-page .car-sticker-package-summary {
+        min-height: 44px;
+        align-items: center;
+    }
+
+    /* photo-analysis names arrive lowercase ("panoramic roof"): start each equipment line with a capital, as on phones */
+    body.car-detail-page #car-options-unified-list .car-sticker-opt-name::first-letter {
+        text-transform: uppercase;
+    }
+
+    body.car-detail-page .car-window-sticker-opt-list {
+        font-size: 15px;
+        line-height: 1.4;
+    }
+
+    body.car-detail-page .history-highlight-item {
+        padding: 12px 0;
+    }
+
+    body.car-detail-page .carfax-report-btn,
+    body.car-detail-page .vehicle-history-premium-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        border-radius: var(--main-radius, 4px);
+    }
+
+    body.car-detail-page .vehicle-history-recalls-details summary,
+    body.car-detail-page .premium-history-upsell__dismiss {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    body.car-detail-page .car-dealer-map.car-dealer-map--panel {
+        height: 320px;
+    }
+
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon.find-dealers-marker {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px !important; /* Leaflet sets size and offset inline */
+        height: 44px !important;
+        margin-left: -22px !important;
+        margin-top: -22px !important;
+    }
+
+    body.car-detail-page .car-vdp-panel-title .dealer-name-link {
+        display: inline-block;
+        margin: -10px 0;
+        padding: 10px 0;
+    }
+
+    body.car-detail-page .car-dealer-map-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 8px;
+    }
+
+    body.car-detail-page .car-dealer-map-actions-sep {
+        display: none;
+    }
+
+    body.car-detail-page .car-dealer-map-actions .dealer-card-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 48px;
+        margin: 0;
+        padding: 0 14px 0 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--navy);
+    }
+
+    body.car-detail-page .ds-comments__input {
+        min-height: 112px;
+        font-size: 16px;
+    }
+
+    body.car-detail-page .ds-comments__attach,
+    body.car-detail-page .ds-comments__submit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 20px;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .ds-comments__link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 12px 0 0;
+        font-size: 14px;
+    }
+
+    body.car-detail-page .ds-comments__lightbox-close,
+    body.car-detail-page .car-lightbox-close {
+        top: max(12px, env(safe-area-inset-top, 0px));
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    body.car-detail-page .car-lightbox-nav {
+        width: 48px;
+        height: 48px;
+    }
+
+    /* the pinned bar: centred, the primary action a sensible width */
+    body.car-detail-page .car-mobile-cta {
+        box-sizing: border-box;
+        justify-content: center;
+        min-height: calc(66px + env(safe-area-inset-bottom, 0px));
+        padding: 8px 24px calc(8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    body.car-detail-page .car-mobile-cta-dealer {
+        flex: 0 1 420px;
+        min-height: 50px;
+        border-color: var(--navy);
+        border-radius: var(--main-radius, 4px);
+        background: var(--navy);
+        color: #fff;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    body.car-detail-page .car-mobile-cta-save {
+        justify-content: center;
+        min-height: 50px;
+        padding: 0 18px;
+        font-size: 15px;
+    }
+
+    body.car-embed.car-detail-page .car-detail {
+        padding-top: 12px;
+    }
+
+    /* ---- compare page ---- */
+    body.compare-page .compare-page-section {
+        padding: 8px 24px 48px;
+    }
+
+    body.compare-page .vdp-back {
+        min-height: 44px;
+        margin: 0;
+        padding: 0 16px 0 0;
+    }
+
+    /* the wrap scrolls sideways only when four cars do not fit; the spec column stays put when it does */
+    body.compare-page .compare-table {
+        min-width: 0;
+        border-collapse: separate; /* sticky cells keep their borders in a separate-border table */
+        border-spacing: 0;
+    }
+
+    body.compare-page .compare-table th,
+    body.compare-page .compare-table td {
+        padding: 12px;
+        font-size: 15px;
+        overflow-wrap: anywhere; /* a 17-character VIN may break rather than widen the column */
+    }
+
+    body.compare-page .compare-table__label-col {
+        width: 120px;
+    }
+
+    body.compare-page .compare-table th.compare-table__car-col {
+        min-width: 140px;
+        vertical-align: top; /* photos stay level when one title wraps to more lines than another */
+    }
+
+    body.compare-page .compare-table__photo {
+        height: auto;
+        aspect-ratio: 4 / 3;
+        margin-bottom: 8px;
+    }
+
+    body.compare-page .compare-table__title {
+        display: block;
+        padding: 12px 0;
+        margin: -8px 0 -12px; /* 44px hit area for a one-line title, layout unchanged */
+        font-size: 15px;
+    }
+
+    body.compare-page .compare-table__trim {
+        font-size: 13px;
+    }
+
+    body.compare-page .compare-table__remove {
+        top: 20px;
+        right: 20px;
+        z-index: 2;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: rgba(255, 252, 248, 0.92);
+        box-shadow: 0 1px 5px rgba(20, 36, 54, 0.25);
+        color: var(--navy);
+        font-size: 24px;
+    }
+
+    body.compare-page .compare-table tbody th[scope="row"] {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        padding: 12px 10px;
+        background: var(--bg-page);
+        font-size: 14px;
+        overflow-wrap: normal; /* labels wrap between words, never inside "Transmission" */
+        white-space: normal;
+    }
+
+    body.compare-page .compare-table tbody .compare-table__row--diff th[scope="row"] {
+        background: #e5e6e3;
+    }
+
+    body.compare-page .compare-diff-tag {
+        display: block;
+        margin: 2px 0 0;
+        font-size: 12px;
+    }
+
+    body.compare-page .compare-table__view-btn {
+        min-height: 48px;
+        padding: 12px 16px;
+        font-size: 15px;
+    }
+
+    body.compare-page .compare-chat-hint {
+        font-size: 15px;
+    }
+
+    body.compare-page .compare-chat-input {
+        min-height: 48px;
+        font-size: 16px;
+    }
+
+    body.compare-page .compare-chat-send {
+        min-height: 48px;
+    }
+
+    body.compare-page .compare-chat-messages:empty {
+        display: none;
+    }
+
+    body.compare-page .compare-chat-messages {
+        min-height: 0;
+    }
+}
+
+/* ============================================================================================
+   PHONES ON THEIR SIDE (landscape, 560px - 767px wide, so about 320-430px tall). The 3:2 full-bleed photo would be
+   taller than the screen and the title and price would start below the fold; here the hero goes two-up like the
+   tablet one (photo | details), the Share button becomes a labelled button in the details column (the floating
+   one is anchored to the hero's corner, which is now over the details) and At a glance gets 3 columns.
+   ============================================================================================ */
+@media (min-width: 560px) and (max-width: 767px) and (orientation: landscape) {
+
+    body.car-detail-page .car-detail-hero {
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+        gap: 20px;
+        align-items: start;
+        margin-bottom: 12px;
+    }
+
+    /* the photo no longer bleeds to the right edge; in the app it still starts flush at the left (and its
+       higher-specificity phone rule keeps that margin) */
+    body.car-detail-page .car-detail-gallery,
+    body.car-embed.car-detail-page .car-detail-gallery {
+        margin-right: 0;
+    }
+
+    body.car-detail-page:not(.car-embed) .car-detail-gallery {
+        margin-left: 0;
+    }
+
+    body.car-detail-page .car-detail-image {
+        aspect-ratio: 4 / 3;
+    }
+
+    body.car-detail-page .car-gallery-thumbs {
+        padding: 2px 0 4px;
+        scroll-padding-inline: 0;
+    }
+
+    body.car-detail-page .car-detail-info--hero,
+    body.car-embed.car-detail-page .car-detail-info--hero {
+        padding: 0;
+    }
+
+    body.car-detail-page .car-hero-actions {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        margin-top: 12px;
+    }
+
+    body.car-detail-page .car-hero-link--share,
+    body.car-embed.car-detail-page .car-hero-link--share {
+        position: static;
+        justify-content: center;
+        width: auto;
+        height: auto;
+        min-height: 48px;
+        padding: 0 16px;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--main-radius, 4px);
+        background: transparent;
+        box-shadow: none;
+        font-size: 15px;
+    }
+
+    body.car-detail-page .car-hero-link--share > span {
+        display: inline;
+    }
+
+    body.car-detail-page .car-quick-specs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0 20px;
+    }
+}
+
+/* ============================================================================================
+   VERY SMALL PHONES (<= 359px: 320px iPhone SE 1st gen, zoomed-in layouts)
+   ============================================================================================ */
+@media (max-width: 359px) {
+
+    /* "Sign in to save" needs more room than "Compare": give the guest Save button the wider column */
+    body.car-detail-page .car-detail-price-row:has(.save-btn--guest) {
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+}
+
+/* ============================================================================================
+   Touch devices (<= 1023px): the dealership map must not trap a scrolling thumb
+   ============================================================================================ */
+/* Leaflet pans on a one-finger drag and calls preventDefault on touchmove, so `touch-action: pan-y` does not help: a
+   swipe that began on the 240px map (320px on a tablet) moved the map and the page stayed put. The dealer is centred
+   and the Google/Apple/Waze buttons below are the real actions, so the map is a picture here: the container ignores
+   touches (they scroll the page) while Leaflet's controls (the 44px zoom buttons and the OpenStreetMap credit) keep
+   working. Same treatment as the dealership page (22-mobile-dealership.css). Only for a coarse primary pointer, so a
+   narrow desktop window with a mouse still drags the map. */
+@media (max-width: 1023px) and (pointer: coarse) {
+    body.car-detail-page .car-dealer-map {
+        pointer-events: none;
+    }
+
+    /* an interactive marker has its own `.leaflet-marker-icon.leaflet-interactive { pointer-events: auto }` in leaflet.css;
+       one more class than that wins, so a swipe that starts on the pin scrolls the page too */
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon,
+    body.car-detail-page .car-dealer-map .leaflet-marker-icon.leaflet-interactive {
+        pointer-events: none;
+    }
+
+    body.car-detail-page .car-dealer-map .leaflet-control {
+        pointer-events: auto;
+    }
+
+    /* leaflet.css gives the container `touch-action: none`; a swipe that began on a zoom button or on the credit would
+       be swallowed with it. `.leaflet-container` is repeated to out-rank its three classes. */
+    body.car-detail-page .car-dealer-map.leaflet-container {
+        touch-action: auto;
+    }
+}

@@ -422,7 +422,7 @@
             badge +
             "</div>" +
             '<p class="find-dealers-list-item__addr">' + escapeHtml(formatAddress(d) || "Address unavailable") + "</p>" +
-            '<p class="find-dealers-list-item__meta">' + escapeHtml(dist) + (stock ? " · " + stock : "") + (scrapeMeta ? " · " + scrapeMeta : "") + (web ? " · " + web : "") + (phoneLink ? " · " + phoneLink : "") + (directionsLink ? " · " + directionsLink : "") + "</p>" +
+            '<p class="find-dealers-list-item__meta">' + (dist ? '<span class="find-dealers-list-dist">' + escapeHtml(dist) + (stock ? " · " : "") + "</span>" + stock : (stock ? " · " + stock : "")) + (scrapeMeta ? " · " + scrapeMeta : "") + (web ? " · " + web : "") + (phoneLink ? " · " + phoneLink : "") + (directionsLink ? " · " + directionsLink : "") + "</p>" +
             (adminBtn ? '<p class="find-dealers-list-item__admin">' + adminBtn + "</p>" : "") +
             "</li>"
         );

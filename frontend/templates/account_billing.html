@@ -36,7 +36,7 @@
             {% if not billing_enabled %}
             <p class="hub-section__sub">Stripe billing is not enabled on this environment.</p>
             {% elif not (is_premium or has_paid_access) %}
-            <p class="hub-section__sub"><a href="{{ url_for('premium_page') }}">View plans and upgrade</a></p>
+            <p class="hub-section__sub hub-section__sub--cta"><a href="{{ url_for('premium_page') }}">View plans and upgrade</a></p>
             {% endif %}
 
             {% if has_portal %}
