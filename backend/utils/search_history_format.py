@@ -9,10 +9,14 @@ the account profile. Pure functions; no Flask context needed.
 """
 from __future__ import annotations
 
+import logging
+import math
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from backend.db.repositories.search_history_repo import parse_created_at
+
+logger = logging.getLogger(__name__)
 
 LISTINGS_PATH = "/listings"
 
@@ -87,9 +91,11 @@ def _as_number(v):
     if isinstance(v, (list, tuple)):
         v = v[0] if v else None
     try:
-        return float(str(v).replace(",", "").replace("$", ""))
+        n = float(str(v).replace(",", "").replace("$", ""))
     except (TypeError, ValueError):
         return None
+    # float() accepts "nan", "inf" and "1e999"; int(round(n)) in the formatters would raise.
+    return n if math.isfinite(n) else None
 
 
 def _usd(n: float) -> str:
@@ -205,8 +211,14 @@ def decorate_search_rows(rows: list[dict], now: datetime | None = None) -> list[
         filters = r.get("filters") if isinstance(r.get("filters"), dict) else {}
         item = dict(r)
         item["filters"] = filters
-        item["label"] = describe_search_filters(filters, r.get("query_text"))
-        item["url"] = listings_url_for_filters(filters)
-        item["when"] = humanize_when(r.get("created_at"), now=now)
+        try:
+            item["label"] = describe_search_filters(filters, r.get("query_text"))
+            item["url"] = listings_url_for_filters(filters)
+            item["when"] = humanize_when(r.get("created_at"), now=now)
+        except Exception:  # noqa: BLE001 - one malformed stored row must not blank the whole list
+            logger.warning("search history row %r could not be formatted", r.get("id"), exc_info=True)
+            item["label"] = "Saved search"
+            item["url"] = LISTINGS_PATH
+            item["when"] = ""
         out.append(item)
     return out
