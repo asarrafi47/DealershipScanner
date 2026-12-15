@@ -94,15 +94,28 @@ def test_the_judgement_does_not_depend_on_the_flag_and_leaves_it_alone(monkeypat
     assert os.environ["AUTH_PHONE_LOGIN_ENABLED"] == "1"
 
 
-def test_a_fully_set_environment_leaves_only_the_owner_text_in_the_legal_pages(monkeypatch):
+def test_a_fully_set_environment_with_the_shipped_pages_is_a_go(monkeypatch):
     _set(monkeypatch, {**GOOD_ENV, "SMS_DAILY_SEND_CAP": "100", "SMS_DAILY_SPEND_CAP_CENTS": "600", "SMS_NEW_NUMBER_SHARE_PCT": "80",
                        "SMS_NEW_POOL_PREFIX_PER_DAY": "10", "SMS_PREPAID_CENTS": "10000"})
     rows = pf.collect(target=50)
-    blockers = [r for r in rows if r.status == "blocker"]
-    assert not blockers, [(r.name, r.note) for r in blockers]
-    owner = [r for r in rows if r.status == "owner"]
-    assert owner and all(r.name == "legal pages" or r.name.split(":")[0] in pf.LEGAL_TEMPLATES for r in owner), [(r.name, r.status) for r in owner]
-    assert pf.exit_code(rows) == pf.EXIT_OWNER
+    problems = [(r.name, r.status, r.note) for r in rows if r.status in ("blocker", "owner")]
+    assert not problems, problems
+    assert any(r.name == "legal pages" and r.status == "ok" for r in rows)
+    assert pf.exit_code(rows) == pf.EXIT_OK
+
+
+def test_owner_text_left_in_a_legal_page_is_an_owner_item_with_file_and_line(monkeypatch, tmp_path):
+    for name in pf.LEGAL_TEMPLATES:
+        (tmp_path / name).write_text((pf._TEMPLATES / name).read_text(encoding="utf-8"), encoding="utf-8")
+    privacy = tmp_path / "privacy.html"
+    text = privacy.read_text(encoding="utf-8").replace("<h2>Children</h2>", "<h2>Children</h2>\n<p>[The owner states the rule.]</p>", 1)
+    privacy.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(pf, "_TEMPLATES", tmp_path)
+    _set(monkeypatch, GOOD_ENV)
+    rows = [r for r in pf.collect(target=10) if r.name.startswith("privacy.html:")]
+    assert len(rows) == 1 and rows[0].status == "owner"
+    assert "owner" in rows[0].note.lower()
+    assert pf.exit_code(pf.collect(target=10)) in (pf.EXIT_OWNER, pf.EXIT_BLOCKED)
 
 
 def test_no_secret_value_is_ever_printed(monkeypatch, capsys):
@@ -179,12 +192,6 @@ def test_the_prepaid_guard_is_called_out_when_it_cannot_serve_the_target(monkeyp
                        "SMS_DAILY_SPEND_CAP_CENTS": "5000"})
     row = _by_name(pf.collect(target=300))["prepaid guard"][0]  # 2000 cents prepaid, 90 percent stop: about 257 numbers
     assert row.status == "owner" and "SMS_TOPUP_AT" in row.note and "SMS_PREPAID_CENTS" in row.note
-
-
-def test_placeholders_in_the_legal_pages_are_listed_with_file_and_line(monkeypatch):
-    rows = [r for r in pf.collect() if r.name.endswith(tuple(f".html:{n}" for n in range(1, 400)))]
-    assert rows, "the draft pages carry owner placeholders today"
-    assert all(r.status == "owner" and "owner" in r.note.lower() for r in rows)
 
 
 def test_json_output_and_exit_code(monkeypatch, capsys):

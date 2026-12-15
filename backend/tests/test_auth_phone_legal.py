@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -142,3 +143,10 @@ def test_missing_legal_pages_never_raises(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.undo()
     got = legal.missing_legal_pages(object())  # no jinja_env, no view_functions: still a list
     assert "endpoint terms" in got
+
+
+def test_the_shipped_pages_carry_no_bracketed_owner_text_and_state_the_retention_they_rely_on() -> None:
+    assert legal.owner_notes() == []
+    privacy = (Path(legal.__file__).resolve().parents[3] / "frontend" / "templates" / "privacy.html").read_text(encoding="utf-8")
+    for needle in ("Twilio", "Cloudflare", "Railway", "Anthropic", "up to 90 days", "about 3 months", "providers' statements, not ours"):
+        assert needle in privacy, needle

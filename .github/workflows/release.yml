@@ -26,6 +26,9 @@ run-name: "${{ inputs.action }} ref=${{ inputs.ref }} by ${{ github.actor }}"
 #   release   fast-forward main to <ref>, push the annotated tag v<VERSION>
 #   deploy    deploy web, then scanner-nightly, from the tag at main
 #   scan      supervised scan: SCAN_DEALERS=<scan_dealers>, SCAN_FLEET=0, no cron
+#   vars      set allow-listed, NON-SECRET variables (phone sign-up limits and switches) on web, or
+#             clear scanner-nightly's leftover SCAN_DEALERS, without redeploying (dry-run unless apply);
+#             the names, value patterns and ceilings are deploy/railway/vars_guard.py
 #   full      backup, migrate, release, deploy, in that order (not scan)
 #
 # This repository is public, so its logs and artifacts are readable by anyone:
@@ -42,7 +45,7 @@ on:
         type: choice
         required: true
         default: check
-        options: [check, backup, migrate, release, deploy, scan, full]
+        options: [check, backup, migrate, release, deploy, scan, vars, full]
       ref:
         description: "release: branch to fast-forward main to (it must contain main)"
         type: string
@@ -55,6 +58,20 @@ on:
         description: "scan: comma-separated dealer ids (two for the first run)"
         type: string
         default: ""
+      service:
+        description: "vars: the Railway service the variables belong to"
+        type: choice
+        options: [web, scanner-nightly]
+        default: web
+      settings:
+        description: "vars: NAME=value pairs, single spaces between them (allow-listed non-secret names only; SCAN_DEALERS= clears the roster)"
+        type: string
+        default: ""
+      apply:
+        description: "vars: dry-run only checks the pairs against the allow-list; apply sets them (no redeploy; run deploy after)"
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
 
 permissions:
   contents: read
@@ -477,3 +494,77 @@ jobs:
       - name: Where the scan logs are
         run: |
           echo "scan started: read scanner-nightly logs in Railway, or the run bundle in the loop store" >> "$GITHUB_STEP_SUMMARY"
+
+  vars:
+    needs: [gate]
+    if: ${{ inputs.action == 'vars' }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tools and checkout the release tag (no secrets in this step)
+        run: |
+          set -euo pipefail
+          npm install -g --ignore-scripts --no-audit --no-fund "@railway/cli@${RAILWAY_CLI_VERSION}"
+          tgz="$RUNNER_TEMP/railway.tgz"
+          curl -fsSL -o "$tgz" "https://github.com/railwayapp/cli/releases/download/v${RAILWAY_CLI_VERSION}/railway-v${RAILWAY_CLI_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${RAILWAY_CLI_SHA256}  $tgz" | sha256sum -c --quiet -
+          tar -xzf "$tgz" -C "$(npm root -g)/@railway/cli/bin" railway
+          rm -f "$tgz"
+          railway --version
+          git fetch --tags origin
+          V=$(tr -d '[:space:]' < VERSION)
+          # The guard that runs is the released one: a moved or re-created tag stops here.
+          test "$(git rev-parse "v$V^{commit}")" = "$(git rev-parse origin/main)" \
+            || { echo "tag v$V is not the commit main points at: not continuing"; exit 1; }
+          git checkout --detach "v$V"
+      - name: Check the settings against the allow-list (no secrets in this step)
+        env:
+          SETTINGS: ${{ inputs.settings }}
+          SERVICE: ${{ inputs.service }}
+          VARS_OUT: ${{ runner.temp }}/vars.plan
+        run: python3 -I deploy/railway/vars_guard.py
+      - name: Set the variables without redeploying (apply only)
+        if: ${{ inputs.apply == 'apply' }}
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          SERVICE: ${{ inputs.service }}
+          VARS_OUT: ${{ runner.temp }}/vars.plan
+        run: |
+          set -euo pipefail
+          test -n "$RAILWAY_TOKEN" || { echo "RAILWAY_TOKEN secret is not set"; exit 1; }
+          sets=()
+          deletes=()
+          while IFS=$'\t' read -r op name value; do
+            case "$op" in
+              set) sets+=(--set "${name}=${value}") ;;
+              delete) deletes+=("$name") ;;
+            esac
+          done < "$VARS_OUT"
+          if [ "${#sets[@]}" -gt 0 ]; then
+            railway variables -s "$SERVICE" --skip-deploys "${sets[@]}" >/dev/null
+          fi
+          for name in ${deletes[@]+"${deletes[@]}"}; do
+            # Railway's delete has no skip-deploys switch: the service restarts once with the variable gone.
+            railway variable delete "$name" -s "$SERVICE" >/dev/null 2>&1 || echo "$name was not set"
+          done
+          echo "applied: $(( ${#sets[@]} / 2 )) set, ${#deletes[@]} cleared on $SERVICE"
+      - name: Read back, names only
+        if: ${{ inputs.apply == 'apply' }}
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          SETTINGS: ${{ inputs.settings }}
+          SERVICE: ${{ inputs.service }}
+        run: |
+          set -euo pipefail
+          railway variable list -s "$SERVICE" --json > "$RUNNER_TEMP/now.json"
+          python3 -I deploy/railway/vars_guard.py --verify "$RUNNER_TEMP/now.json"
+          rm -f "$RUNNER_TEMP/now.json"
+      - name: What to do next
+        run: |
+          echo "vars checked (and applied only if apply was chosen). The new values reach the running service at its next deploy: run the deploy action." >> "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.5.77] - 2026-12-15
+
+- **Privacy page retention text, and a guarded `vars` action in the release workflow (no migration; phone sign-in stays off until the owner variables and a contact line are set).**
+  - **Privacy page.** The three bracketed owner notes in `frontend/templates/privacy.html` are replaced with each provider's own published retention, written as their statements with upper bounds so they hold on any plan: Twilio (no fixed period published; deleted data can stay in backups up to 30 days), Cloudflare (no period published for visitor details; analytics in our own account up to 90 days), Railway (logs up to 90 days; scheduled backups up to about 3 months; internal disaster-recovery copies have no published limit), the email provider (a limited time under its own policy) and Anthropic (about 30 days, not used for training; flagged conversations up to 2 years). The page's last-updated date is 2026-12-15. With no bracketed owner text left, the boot check's leftover-notes gate no longer holds phone sign-in off. A test pins that the shipped pages carry none and name the sources.
+  - **`vars` action** (`Release and deploy`, `deploy/railway/vars_guard.py`): sets a short allow-list of NON-SECRET variables on web (the phone sign-up limits, `SUPPORT_CONTACT`, `LEGAL_PAGES_APPROVED_VERSION`, `AUTH_PHONE_LOGIN_ENABLED`) or clears scanner-nightly's leftover `SCAN_DEALERS`, without redeploying; it is a dry run unless `apply` is chosen, refuses every secret and unlisted name, checks each value against its pattern and ceiling, reads the result back inside the runner and prints names only. Documented in `docs/RELEASING.md`. Tests: `backend/tests/test_release_vars_action.py` (the allow-list, shell and line tricks, read-back shapes, workflow pins).
+  - Pre-flight: a `CF_ORIGIN_SECRET` row (rollout card S18, origin lock). Runbook `docs/auth_sms/OPEN_TO_EVERYONE.md` updated.
+
 ## [1.5.76] - 2026-12-15
 
 - **Phone sign-up for everyone: the code side (no migration; `AUTH_PHONE_LOGIN_ENABLED` stays off in production, so merging and releasing this changes nothing visible).** The owner decided on 2026-12-15 that every visitor can sign up by phone, with no allow-list. The go-live order, the limits for an open launch and the owner-only items are in `docs/auth_sms/OPEN_TO_EVERYONE.md`.
