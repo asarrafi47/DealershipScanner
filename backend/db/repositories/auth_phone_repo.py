@@ -593,9 +593,18 @@ class SendWindow:
             ).fetchone()[0]
         )
 
-    def cost_cents(self, *, since: datetime, until: datetime | None = None, **filters: Any) -> Decimal:
-        """Text plus lookup cost of every row in the window (refusals included)."""
-        where, params = _send_where(since, until, filters, None, None)
+    def cost_cents(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+        outcomes: tuple[str, ...] | None = None,
+        exclude_outcomes: tuple[str, ...] | None = None,
+        **filters: Any,
+    ) -> Decimal:
+        """Text plus lookup cost of every row in the window (refusals included), optionally only the rows
+        whose outcome is in ``outcomes`` or leaving out those in ``exclude_outcomes``."""
+        where, params = _send_where(since, until, filters, outcomes, exclude_outcomes)
         value = self._c.execute(
             "SELECT COALESCE(SUM(est_cost_cents + lookup_cost_cents), 0) FROM public.auth_phone_sends WHERE " + where,
             params,
