@@ -1612,6 +1612,7 @@
     "_speculation_rules_header",
     "_gzip_large_json",
     "_csp_headers",
+    "_no_store_for_signed_in_pages",
     "_device_cookie_after",
     "_known_device_cookie_after"
    ]

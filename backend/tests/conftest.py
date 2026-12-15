@@ -116,6 +116,15 @@ def _restore_os_environ() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _clear_guarded_fetch_vet_cache() -> Iterator[None]:
+    """A host vetted under one test's fake resolver must not stay vetted for the next test."""
+    yield
+    mod = sys.modules.get("backend.utils.guarded_fetch")
+    if mod is not None:
+        mod.clear_vet_cache()
+
+
+@pytest.fixture(autouse=True)
 def _inventory_sqlite_tests_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default tests to SQLite inventory unless they set INVENTORY_DATABASE_URL.
 
