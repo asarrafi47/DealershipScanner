@@ -53,8 +53,8 @@
             <p class="admin-muted">Internet price is from the inventory feed / scraper unless a VDP merge note exists in stored JSON. Not legal fee disclosure.</p>
 
             <h2 class="admin-subh">Carfax / history</h2>
-            {% if car.carfax_url %}
-            <p><a href="{{ car.carfax_url }}" target="_blank" rel="noopener noreferrer">Open Carfax link</a></p>
+            {% if car.carfax_url | http_url %}
+            <p><a href="{{ car.carfax_url | http_url }}" target="_blank" rel="noopener noreferrer">Open Carfax link</a></p>
             {% else %}
             <p class="admin-muted">No Carfax URL stored.</p>
             {% endif %}

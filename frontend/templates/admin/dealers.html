@@ -153,10 +153,12 @@
     let pollTimer = null;
     const jobsById = new Map();
 
+    // Text and attribute-safe: innerHTML escapes & < > only, and esc() output is also placed
+    // inside quoted attributes (href, data-job-id), so quotes are escaped too.
     function esc(s) {
         const d = document.createElement("div");
         d.textContent = String(s == null ? "" : s);
-        return d.innerHTML;
+        return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
 
     function fmtTs(v) {

@@ -9,7 +9,7 @@
     <span class="ai-chat-toggle__label">Assistant</span>
 </button>
 
-<section id="ai-chat-panel" class="ai-chat-panel" aria-label="AI assistant" hidden>
+<section id="ai-chat-panel" class="ai-chat-panel" aria-label="AI assistant" data-owner="{{ session.get('user_id') or session.get('admin_username') or '' }}" hidden>
     <header class="ai-chat-panel__head">
         <span class="ai-chat-panel__title">✦ Assistant</span>
         <span id="ai-chat-context" class="ai-chat-panel__context" hidden></span>

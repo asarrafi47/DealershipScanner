@@ -164,6 +164,17 @@ def stripe_webhook():
         status = None
         cpe = None
 
+    # An old, replaced subscription ending must not overwrite the status of the newer one
+    # (same rule as the consumer webhook's B-041 revoke guard). Only ending events are held
+    # back; an active event for a new subscription still becomes the org's subscription.
+    if org_id and etype != "checkout.session.completed" and (
+        etype == "customer.subscription.deleted" or not stripe_subscription_active(str(status or ""))
+    ):
+        held = str((get_org(org_id) or {}).get("stripe_subscription_id") or "").strip()
+        if held and subscription_id and held != str(subscription_id):
+            _log.info("org status write skipped for org_id=%d: sub %s is not the held sub", org_id, subscription_id)
+            return jsonify({"ok": True})
+
     if org_id:
         update_org_stripe_subscription(
             org_id,
@@ -228,6 +239,27 @@ def premium_success():
     )
 
 
+def _premium_checkout_session_grantable(obj: dict[str, Any]) -> bool:
+    """True when a completed Checkout Session event may grant consumer premium.
+
+    Same conditions the success-URL verifier applies: a consumer-premium subscription
+    session (``metadata.premium == "1"``, not an org checkout) that is paid, or needs no
+    payment (trial / 100% coupon). An unpaid session, e.g. a delayed payment method that
+    has not settled yet, grants nothing until the subscription itself becomes active.
+    """
+    md = obj.get("metadata")
+    if not isinstance(md, dict):
+        return False
+    if str(md.get("premium") or "").strip() != "1":
+        return False
+    if str(md.get("org_id") or "").strip():
+        return False
+    if str(obj.get("payment_status") or "").strip().lower() not in ("paid", "no_payment_required"):
+        return False
+    mode = str(obj.get("mode") or "").strip().lower()
+    return not mode or mode == "subscription"
+
+
 @bp.route("/premium/webhook", methods=["POST"])
 def premium_webhook():
     if not billing_enabled():
@@ -258,7 +290,13 @@ def premium_webhook():
         customer = obj.get("customer")
         session_id = obj.get("id")
         subscription_id = obj.get("subscription")
-        if user_id > 0:
+        if user_id > 0 and not _premium_checkout_session_grantable(obj):
+            _log.info(
+                "premium grant ignored for user_id=%d: checkout session %s is not a paid premium session",
+                user_id,
+                session_id,
+            )
+        elif user_id > 0:
             md = obj.get("metadata") or {}
             plan_id = (md.get("plan_id") or "").strip().lower() or None
             grant_user_premium(
