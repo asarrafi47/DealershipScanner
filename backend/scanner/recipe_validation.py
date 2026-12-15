@@ -107,7 +107,8 @@ OTHER_SIDE_MIN_VINS = 5
 
 _AUTOWALL_TOTAL_RE = re.compile(r"<title>\s*(\d{1,5})\s+Vehicles for Sale", re.I)
 _DEP_COUNT_RE = re.compile(r'data-vehicle_count="(\d+)"')
-_TS_CONDITION_RE = re.compile(r"condition\s*:=?\s*\[?\s*`?\"?'?([A-Za-z -]+)", re.I)
+# ``condition:Used``, ``condition:=Used`` or a list ``condition:=[New,Used]`` / ``[`New`|`Used`]`` (group 1 is the list).
+_TS_CONDITION_RE = re.compile(r"condition\s*:=?\s*(?:\[([^\]]*)\]|\[?\s*`?\"?'?([A-Za-z -]+))", re.I)
 
 
 # ── condition vocabulary ───────────────────────────────────────────────────────
@@ -335,7 +336,8 @@ def recipe_condition_filter(recipe: EndpointRecipe) -> set[str]:
         for s in body.get("searches") or []:
             if isinstance(s, dict) and isinstance(s.get("filter_by"), str):
                 for m in _TS_CONDITION_RE.finditer(s["filter_by"]):
-                    out |= {normalize_condition(p) for p in re.split(r"[,|]", m.group(1))}
+                    listed = m.group(1) if m.group(1) is not None else m.group(2)
+                    out |= {normalize_condition(p.strip(" `\"'")) for p in re.split(r"[,|]", listed)}
     parts = urlparse(recipe.url or "")
     q = parse_qsl(parts.query, keep_blank_values=True)
     for k, v in q:

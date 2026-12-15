@@ -122,6 +122,7 @@ trap cleanup EXIT INT TERM
 # ---------------------------------------------------------------------------
 OVERALL_START=$(date +%s)
 FAILS=0
+TOTAL_STEPS=7   # the steps below that count a failure; keep in step with them
 
 log "==================================================================="
 log "NIGHTLY HTTP REFRESH START  (browser-free)  pid=$$  date=${RUN_DATE}"
@@ -206,7 +207,7 @@ OVERALL_END=$(date +%s)
 
 log "-------------------------------------------------------------------"
 log "incomplete_listings AFTER:  ${INC_AFTER:-<unavailable>}  (before: ${INC_BEFORE:-?})"
-log "steps failed: ${FAILS}/5"
+log "steps failed: ${FAILS}/${TOTAL_STEPS}"
 log "total elapsed: $((OVERALL_END - OVERALL_START))s"
 log "NIGHTLY HTTP REFRESH DONE  pid=$$"
 log "==================================================================="

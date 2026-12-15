@@ -247,17 +247,31 @@ def patch_dealer(dealer_id: str, *, dry_run: bool) -> dict[str, Any]:
     return stats
 
 
+def recipe_dealer_ids() -> list[str]:
+    """Dealer ids that have a recipe file in the directory ``load_recipes`` reads (``recipes.RECIPES_DIR``, which
+    honours ``RECIPES_CACHE_DIR``); a missing directory is an error, an empty one a warning.
+
+    Underscore-prefixed files (e.g. _aliases.json) are metadata, not dealer recipes.
+    """
+    from backend.scanner import recipes
+
+    recipes_dir = recipes.RECIPES_DIR
+    if not recipes_dir.is_dir():
+        log.error("recipe directory %s does not exist (RECIPES_CACHE_DIR / workspace/recipes)", recipes_dir)
+        raise SystemExit(1)
+    ids = sorted(p.stem for p in recipes_dir.glob("*.json") if not p.name.startswith("_"))
+    if not ids:
+        log.warning("no recipe files in %s: nothing to heal", recipes_dir)
+    return ids
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dealer-id", action="append", default=None)
     ap.add_argument("--dry-run", action="store_true")
     ns = ap.parse_args()
 
-    recipes_dir = _REPO_ROOT / "workspace" / "recipes"
-    # Underscore-prefixed files (e.g. _aliases.json) are metadata, not dealer recipes.
-    dealer_ids = ns.dealer_id or sorted(
-        p.stem for p in recipes_dir.glob("*.json") if not p.name.startswith("_")
-    )
+    dealer_ids = ns.dealer_id or recipe_dealer_ids()
 
     grand = {"rows_patched": 0, "fields": {}}
     for did in dealer_ids:

@@ -510,9 +510,14 @@ def publish_run(run_dir: Path) -> None:
     """
     if (os.environ.get("LOOP_STORE") or "").strip().lower() != "db":
         return
+    env = dict(os.environ)
+    if (env.get("SCAN_DEALERS") or "").strip():
+        # a run over named dealers is not the whole fleet: it must never become the fleet baseline of the loop
+        if not (env.get("LOOP_RUN_KIND") or "").strip():
+            env["LOOP_RUN_KIND"] = "requested"
     try:
         proc = subprocess.run([sys.executable, "-m", "backend.scripts.ops_publish", "publish", "--run-dir", str(run_dir)],
-                              capture_output=True, text=True, timeout=_env_int("LOOP_PUBLISH_TIMEOUT", 900))
+                              capture_output=True, text=True, timeout=_env_int("LOOP_PUBLISH_TIMEOUT", 900), env=env)
         tail = (proc.stdout or proc.stderr or "").strip().splitlines()[-1:] or [""]
         print(f"fleet   publish rc={proc.returncode}: {tail[0][:300]}", flush=True)
     except Exception as exc:  # noqa: BLE001 - publishing must never fail the scan

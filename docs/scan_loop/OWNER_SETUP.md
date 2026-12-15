@@ -103,6 +103,11 @@ have run cleanly for a few days. Every apply checks the base hash, validates, wr
 `<volume>/loop/rollback/`, saves, runs a canary rescan and restores the old set if the canary fails or fewer than
 90% of rows are stamped. One apply per dealer per UTC day.
 
+A dealer that used its `attempts_per_dealer` attempts is escalated: its `rescan` and `apply` requests are rate limited.
+To clear that, run `python -m backend.scripts.ops_requests ledger-reset <dealer> [<dealer> ...]` on the tick
+service (it appends a `reset` event to `ledger.jsonl` on the volume). `probe` has no executor yet (the read-only
+discovery probe, card L21): the tick rejects a `probe` request with `rate_limited` instead of running a scan.
+
 ## 6. The analysis environment (claude.ai)
 
 At claude.ai/code, New environment: name `dealership-analysis`, network **Limited** with package managers allowed

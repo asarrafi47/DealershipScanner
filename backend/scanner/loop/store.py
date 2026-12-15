@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import tarfile
 from dataclasses import dataclass
@@ -31,7 +32,9 @@ MAX_FILE_BYTES = {"runs/": 2 * 1024 * 1024, "mirror/": 1024 * 1024, "evidence/":
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_EXPORT_BYTES = 48 * 1024 * 1024
 RETAIN_FLEET_RUNS = 30
+RETAIN_REQUESTED_RUNS = 60
 SESSION_LOG_FILES = ("summary.md", "location.md")
+LEARNING_DIR = "_learning"  # workspace/dealer_logs/_learning/: the rolled-up lessons, written by Railway only
 _COMPONENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -55,7 +58,13 @@ def path_ok(path) -> bool:
         return False
     if not any(path.startswith(root) for root in ROOTS):
         return False
-    return all(_COMPONENT_RE.fullmatch(part) is not None for part in path.split("/"))
+    parts = path.split("/")
+    return all(_COMPONENT_RE.fullmatch(part) is not None or _is_learning_dir(parts, i) for i, part in enumerate(parts))
+
+
+def _is_learning_dir(parts, index) -> bool:
+    """The one component that may start with an underscore: ``workspace/dealer_logs/_learning/<file>``."""
+    return index == 2 and len(parts) == 4 and parts[:2] == ["workspace", "dealer_logs"] and parts[2] == LEARNING_DIR
 
 
 def file_limit(path: str) -> int:
@@ -99,7 +108,7 @@ def submit_check(path: str, data: bytes, exists: bool) -> None:
                 raise StoreError("exists")
             req.parse_proposal(data, parts[1])
         elif path.startswith("workspace/dealer_logs/"):
-            if len(parts) != 4 or parts[3] not in SESSION_LOG_FILES:
+            if len(parts) != 4 or parts[2] == LEARNING_DIR or parts[3] not in SESSION_LOG_FILES:
                 raise StoreError("only summary.md and location.md are writable")
         elif path.startswith("findings/"):
             if len(parts) != 2 or not parts[1].endswith(".md"):
@@ -141,6 +150,13 @@ class MemStore:
             raise StoreError("store is full")
         self.files[path] = (data, writer)
         return True
+
+    def put_new(self, path, data, writer="cloud") -> bool:
+        """``put`` for a file that must not exist yet (requests, proposals): ``StoreError("exists")`` otherwise."""
+        check_put(path, data)
+        if path in self.files:
+            raise StoreError("exists")
+        return self.put(path, data, writer)
 
     def delete_prefix(self, prefix) -> int:
         if not prefix_ok(prefix):
@@ -210,6 +226,19 @@ class PgStore:
             "writer = EXCLUDED.writer, updated_at = now()", (path, data, digest, len(data), writer))
         return True
 
+    def put_new(self, path, data, writer="cloud") -> bool:
+        """Insert a file that must not exist yet; the database decides a race: ``StoreError("exists")`` when it lost."""
+        check_put(path, data)
+        data = bytes(data)
+        if self.total_bytes() + len(data) > self.max_total:
+            raise StoreError("store is full")
+        _, count = self._run(
+            "INSERT INTO public.loop_files (path, body, sha256, size, writer) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (path) DO NOTHING", (path, data, sha(data), len(data), writer))
+        if count != 1:
+            raise StoreError("exists")
+        return True
+
     def delete_prefix(self, prefix) -> int:
         if not prefix_ok(prefix):
             raise StoreError("prefix not allowed")
@@ -218,12 +247,30 @@ class PgStore:
         return count
 
 
-def prune_runs(store, keep: int = RETAIN_FLEET_RUNS) -> int:
-    """Delete the oldest ``runs/fleet_*`` folders beyond ``keep``; returns how many were removed."""
+def _run_kind(store, name: str) -> str:
+    """``requested`` for a run whose manifest says so; every other or unreadable run counts as a fleet run."""
+    raw = store.get("runs/" + name + "/MANIFEST.json")
+    try:
+        kind = json.loads(bytes(raw).decode("utf-8")).get("kind") if raw is not None else None
+    except (ValueError, AttributeError, UnicodeDecodeError, RecursionError):
+        kind = None
+    return "requested" if kind == "requested" else "fleet"
+
+
+def prune_runs(store, keep: int = RETAIN_FLEET_RUNS, keep_requested: int = RETAIN_REQUESTED_RUNS) -> int:
+    """Delete the oldest ``runs/fleet_*`` folders beyond ``keep`` fleet runs and beyond ``keep_requested`` requested
+    runs (counted apart, so ad-hoc rescans never push a nightly bundle out); returns how many were removed."""
     names = sorted({e.path.split("/")[1] for e in store.list("runs/fleet_") if e.path.count("/") >= 2})
+    if len(names) <= min(keep, keep_requested):
+        return 0
+    by_kind: dict = {"fleet": [], "requested": []}
+    for name in names:
+        by_kind[_run_kind(store, name)].append(name)
     removed = 0
-    for name in names[:-keep] if len(names) > keep else []:
-        removed += store.delete_prefix("runs/" + name + "/")
+    for kind, limit in (("fleet", keep), ("requested", keep_requested)):
+        kept = by_kind[kind]
+        for name in kept[:-limit] if len(kept) > limit else []:
+            removed += store.delete_prefix("runs/" + name + "/")
     return removed
 
 

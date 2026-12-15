@@ -130,14 +130,19 @@ def submit():
             return _deny(429, "too many unprocessed requests")
     if path.startswith(("workspace/", "findings/")):
         text, _counts = scrub.scrub_text(text, os.environ)
-    data = text.encode("utf-8")
     try:
+        data = text.encode("utf-8")  # a lone surrogate in a requests/ or proposals/ body cannot be encoded
         loop_store.submit_check(path, data, exists)
         scrub.assert_clean({path: data}, os.environ)
-        changed = store.put(path, data, "cloud")
+        if path.startswith(("requests/", "proposals/")):  # never overwritten: the insert itself settles a race
+            changed = store.put_new(path, data, "cloud")
+        else:
+            changed = store.put(path, data, "cloud")
     except loop_store.StoreError as exc:
         message = str(exc)
         return _deny(409 if message == "exists" else 400, message)
+    except UnicodeEncodeError:
+        return _deny(400, "text is not valid UTF-8")
     except ValueError:
         return _deny(400, "content failed the secret check")
     resp = jsonify({"path": path, "stored": changed})
