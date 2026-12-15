@@ -264,7 +264,13 @@ def find_nearby_dealers(
 
     attach_listing_counts(dealers)
     attach_last_synced_at(dealers)
-    dealers.sort(key=lambda d: (not d.get("in_database"), float(d.get("distance_miles") or 9999)))
+    # ``or 9999`` would sort a dealer at exactly 0.0 mi after every other one.
+    dealers.sort(
+        key=lambda d: (
+            not d.get("in_database"),
+            float("inf") if d.get("distance_miles") is None else float(d["distance_miles"]),
+        )
+    )
 
     return {
         "ok": True,

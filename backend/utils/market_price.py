@@ -7,6 +7,7 @@ sample count is too low.
 """
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -355,24 +356,27 @@ class CohortIndex:
         y = _parse_year(year)
         mb = mileage_band(mileage)
 
-        attempts: list[tuple[str, int, str | None, bool]] = [
-            ("same year & mileage band", 0, mb if mb != "unknown" else None, False),
-            (f"year ±{_YEAR_WINDOW} & same mileage band", _YEAR_WINDOW, mb if mb != "unknown" else None, False),
-            ("same year, any mileage", 0, None, True),
-            (f"year ±{_YEAR_WINDOW}, any mileage", _YEAR_WINDOW, None, True),
+        # (label, year window, mileage band, any mileage, any year). The two "any year"
+        # tiers drop the year filter; with the car's own year they would only repeat the
+        # same-year tiers above them.
+        attempts: list[tuple[str, int, str | None, bool, bool]] = [
+            ("same year & mileage band", 0, mb if mb != "unknown" else None, False, False),
+            (f"year ±{_YEAR_WINDOW} & same mileage band", _YEAR_WINDOW, mb if mb != "unknown" else None, False, False),
+            ("same year, any mileage", 0, None, True, False),
+            (f"year ±{_YEAR_WINDOW}, any mileage", _YEAR_WINDOW, None, True, False),
         ]
         if mb != "unknown":
-            attempts.append((f"any year, {mb} mileage band", 0, mb, False))
-        attempts.append(("same trim (any year / mileage)", 0, None, True))
+            attempts.append((f"any year, {mb} mileage band", 0, mb, False, True))
+        attempts.append(("same trim (any year / mileage)", 0, None, True, True))
 
-        for label, ywin, mb_sel, any_mi in attempts:
+        for label, ywin, mb_sel, any_mi, any_year in attempts:
             if y is None and ywin == 0 and "same year" in label:
                 continue
             prices = self._prices(
                 mk,
                 md,
                 tr,
-                year=y,
+                year=None if any_year else y,
                 year_window=ywin,
                 mileage_band=mb_sel,
                 any_mileage=any_mi,
@@ -443,6 +447,9 @@ def get_cohort_index(
     try:
         r = float(radius_miles) if radius_miles is not None else 0.0
     except (TypeError, ValueError):
+        r = 0.0
+    if math.isnan(r) or r < 0:
+        # NaN != NaN, so a NaN radius could never hit its own cache entry.
         r = 0.0
     cache_key = (z, round(r, 2))
     cached = _cache_get(cache_key, version)
@@ -519,7 +526,7 @@ def market_price_for_car(
 
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
 
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
@@ -591,7 +598,7 @@ def trim_price_stats_for_client(
     """
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
 
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
@@ -647,7 +654,7 @@ def attach_market_to_listing_cars(
     """Mutates listing grid dicts in place with a ``market`` key when stats exist."""
     z = (zip_code or "").strip() or None
     radius = radius_miles
-    if z and (radius is None or float(radius) <= 0):
+    if z and (radius is None or not float(radius) > 0):
         radius = _DEFAULT_RADIUS_MI
     idx = get_cohort_index(zip_code=z, radius_miles=radius)
 

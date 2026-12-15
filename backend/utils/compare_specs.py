@@ -16,7 +16,8 @@ def parse_compare_car_ids(raw: str | None, *, limit: int = 4) -> list[int]:
     out: list[int] = []
     for part in (raw or "").split(","):
         part = part.strip()
-        if not part.isdigit():
+        # ASCII only: str.isdigit() is also True for superscripts, which int() rejects.
+        if not (part.isascii() and part.isdigit()):
             continue
         cid = int(part)
         if cid <= 0 or cid in seen:

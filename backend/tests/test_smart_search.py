@@ -271,8 +271,8 @@ def test_parse_named_package_phrase() -> None:
     if f.get("packages_json_contains"):
         pkg_needles.append(str(f["packages_json_contains"]))
     pkg_needles.extend(f.get("packages_json_contains_all") or [])
-    joined = " ".join(pkg_needles).lower()
-    assert "m sport" in joined
+    # exactly the package: the query echo ("bmw x5 with m sport") is not a needle
+    assert [n.lower() for n in pkg_needles] == ["m sport"]
     assert f.get("make") == "BMW"
 
 
