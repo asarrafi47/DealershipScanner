@@ -357,13 +357,26 @@ def api_auth_register():
 
     from backend.auth.app_registration import register_general_app_user
 
-    plan = (data.get("plan") or "free").strip().lower()
+    # A JSON body can carry a number or a list where text belongs: answer 400, never a 500.
+    fields = {key: data.get(key) or "" for key in ("plan", "username", "email", "password")}
+    if not all(isinstance(value, str) for value in fields.values()):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "validation_error",
+                    "message": "Username, email, password and plan must be text.",
+                }
+            ),
+            400,
+        )
+    plan = (fields["plan"] or "free").strip().lower()
     if not Config.billing_stripe_enabled():
         plan = "free"
     uid, err_code, err_msg, wants_premium = register_general_app_user(
-        (data.get("username") or "").strip(),
-        (data.get("email") or "").strip(),
-        (data.get("password") or "").strip(),
+        fields["username"].strip(),
+        fields["email"].strip(),
+        fields["password"].strip(),
         plan=plan,
         min_password_len=Config.MIN_PASSWORD_LENGTH,
     )

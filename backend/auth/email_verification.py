@@ -19,6 +19,7 @@ from backend.db.users_db import (
 )
 from backend.config import Config
 from backend.utils.mfa_delivery import send_transactional_email
+from backend.utils.registration_validation import email_format_error
 from backend.utils.runtime_env import is_production_env
 
 _log = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ def issue_and_send_verification_email(*, user_id: int, to_email: str, background
     email = (to_email or "").strip().lower()
     if not email or "@" not in email or is_placeholder_email(email):
         return False  # a phone account has no mailbox (card S7)
+    if email_format_error(email):
+        return False  # not one plain address (an older account may hold a list): mail goes to none
     token = secrets.token_urlsafe(32)
     token_hash = hash_verify_token(token)
     expires_at = int(time.time()) + (_VERIFY_TTL_HOURS * 3600)

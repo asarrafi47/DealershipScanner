@@ -86,11 +86,15 @@
     </form>
 
     <h2 class="admin-subh">Review flag</h2>
+    {% if is_store_admin %}
     <form method="post" action="{{ url_for('store_admin.admin_inventory_review', car_id=car.id) }}" class="admin-inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label><input type="checkbox" name="marked_for_review" value="1" {% if car.marked_for_review %}checked{% endif %}> Mark for review</label>
         <button type="submit" class="secondary-button">Update</button>
     </form>
+    {% else %}
+    <p class="admin-muted">{% if car.marked_for_review %}Marked for review by a site administrator: hidden from the public site.{% else %}Not marked for review.{% endif %}</p>
+    {% endif %}
 
     <h2 class="admin-subh">Raw packages JSON</h2>
     {% if packages_pretty %}

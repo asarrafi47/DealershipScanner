@@ -72,9 +72,9 @@ def _login_rpm() -> int:
 
 
 def _client_ip() -> str:
-    from backend.utils.client_ip import client_ip as _client_ip_from_request
+    from backend.utils.client_ip import rate_limit_ip as _rate_limit_ip_from_request
 
-    return _client_ip_from_request(request)
+    return _rate_limit_ip_from_request(request)
 
 
 def _oauth_login_error(message: str):
@@ -284,7 +284,8 @@ def callback():
 
     state = (request.args.get("state") or "").strip()
     expected = (session.pop("apple_oauth_state", None) or "").strip()
-    if not state or not expected or not secrets.compare_digest(state, expected):
+    # Bytes, not str: compare_digest raises TypeError for a str with non-ASCII characters.
+    if not state or not expected or not secrets.compare_digest(state.encode("utf-8"), expected.encode("utf-8")):
         return _oauth_login_error("Apple sign-in session expired. Try again.")
 
     code = (request.args.get("code") or "").strip()

@@ -36,7 +36,7 @@ from backend.billing.catalog import FEATURE_AI_CAR_CHAT
 from backend.chat_budget import ChatDenied
 from backend.chat_budget import web as chat_web
 from backend.db.inventory_db import get_car_by_id
-from backend.utils.client_ip import client_ip
+from backend.utils.client_ip import rate_limit_ip
 from backend.utils.csrf import validate_csrf_header
 from backend.utils.vehicle_narrator import narrate_vehicle
 
@@ -46,7 +46,7 @@ ai_narrate_bp = Blueprint("ai_narrate_bp", __name__)
 
 
 def _client_ip() -> str:
-    return client_ip(request)
+    return rate_limit_ip(request)
 
 # Per-worker LRU cache: narration is deterministic given the row's content, so we
 # cache by car_id + a hash of the narratable fields — a car edit changes the hash
