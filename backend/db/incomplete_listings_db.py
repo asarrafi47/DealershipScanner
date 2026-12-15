@@ -581,7 +581,7 @@ def get_incomplete_cars_for_dev() -> list[dict]:
         return []
     ids = [int(r["car_id"]) for r in rows]
     fields_by_id = {int(r["car_id"]): json.loads(r["missing_fields_json"]) for r in rows}
-    cars = get_cars_by_ids(ids, active_only=True)
+    cars = get_cars_by_ids(ids, active_only=True, include_flagged=True)
     for c in cars:
         c["incomplete_missing_fields"] = fields_by_id.get(int(c["id"]), [])
     return cars

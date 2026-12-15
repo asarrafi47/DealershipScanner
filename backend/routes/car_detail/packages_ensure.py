@@ -16,6 +16,7 @@ scale-out would give each worker its own (unchanged by this move).
 
 from __future__ import annotations
 
+import itertools
 import logging
 import os
 import contextvars
@@ -99,6 +100,10 @@ _packages_ensure_panel_cache: dict[int, tuple[float, dict]] = {}
 # on completion so the cooldown is measured from when the work actually ended).
 _packages_ensure_attempted_at: dict[int, float] = {}
 _packages_ensure_lock = threading.Lock()
+# At most this many pipeline threads are alive at once, whichever cars they are for. A request
+# that finds every slot taken starts nothing and is answered as if the car were cooling down.
+_PACKAGES_ENSURE_MAX_WORKERS = 8
+_packages_ensure_slots = threading.BoundedSemaphore(_PACKAGES_ENSURE_MAX_WORKERS)
 
 # Outcome of an ensure attempt, as seen by the request thread. Reported to the
 # client as ``window_sticker_ensure_outcome`` — diagnostics, not a UI signal.
@@ -201,14 +206,29 @@ def _packages_ensure_poll_seconds() -> float:
         return _PACKAGES_ENSURE_DEFAULT_POLL
 
 
+def _drop_oldest_half(tracked: dict, age_of=None) -> None:
+    """Remove the older half of *tracked* (oldest by ``age_of(value)``, else by insertion order)."""
+    count = len(tracked) // 2
+    if age_of is None:
+        victims = list(itertools.islice(tracked, count))
+    else:
+        victims = sorted(tracked, key=lambda k: age_of(tracked[k]))[:count]
+    for key in victims:
+        tracked.pop(key, None)
+
+
 def _prune_packages_ensure_tracking() -> None:
-    """Caller holds ``_packages_ensure_lock``."""
+    """Caller holds ``_packages_ensure_lock``.
+
+    Past the bound only the older half of a dict goes: clearing it outright would also forget
+    every car's cooldown at once, which is exactly what keeps repeat views from relaunching.
+    """
     if len(_packages_ensure_attempted_at) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_attempted_at.clear()
+        _drop_oldest_half(_packages_ensure_attempted_at, age_of=lambda stamp: stamp)
     if len(_packages_ensure_snapshot) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_snapshot.clear()
+        _drop_oldest_half(_packages_ensure_snapshot)
     if len(_packages_ensure_panel_cache) > _PACKAGES_ENSURE_TRACK_MAX:
-        _packages_ensure_panel_cache.clear()
+        _drop_oldest_half(_packages_ensure_panel_cache, age_of=lambda entry: entry[0])
 
 
 def _packages_ensure_inflight_snapshot(car_id: int) -> dict | None:
@@ -319,12 +339,17 @@ def _run_packages_ensure_with_budget(
                 _packages_ensure_panel_cache.pop(car_id, None)
                 # Measure the cooldown from when the work ended, not started.
                 _packages_ensure_attempted_at[car_id] = time.monotonic()
+            _packages_ensure_slots.release()
 
     with _packages_ensure_lock:
         existing = _packages_ensure_inflight.get(car_id)
         if existing is not None and existing.is_alive():
             # Someone is already fetching this VIN — don't start a second one.
             return None, ENSURE_INFLIGHT
+        if not _packages_ensure_slots.acquire(blocking=False):
+            # Every worker slot is busy: start nothing, leave this car's cooldown untouched,
+            # and let the caller answer from stored state.
+            return None, ENSURE_COOLDOWN
         # The worker runs in a copy of this context, so a sticker model call inside it is
         # counted against the shopper who asked (chat_budget.web.sticker_guard, card C3).
         work_ctx = contextvars.copy_context()
@@ -336,7 +361,16 @@ def _run_packages_ensure_with_budget(
             _packages_ensure_snapshot[car_id] = dict(snapshot)
         _packages_ensure_attempted_at[car_id] = time.monotonic()
         _prune_packages_ensure_tracking()
-        t.start()
+        try:
+            t.start()
+        except BaseException:
+            # No thread was started (the interpreter could not create one): undo the
+            # registration so the car is not reported as in flight, and free the slot.
+            _packages_ensure_inflight.pop(car_id, None)
+            _packages_ensure_snapshot.pop(car_id, None)
+            _packages_ensure_attempted_at.pop(car_id, None)
+            _packages_ensure_slots.release()
+            raise
 
     t.join(budget)
     if t.is_alive():

@@ -273,9 +273,41 @@ def _csp_headers(response):
     return response
 
 
+# Pages and JSON that show one signed-in person's own data (profile, saved cars, dealer and
+# admin consoles). A browser may keep a copy of these for its Back button, so after sign-out the
+# next person on that device could page back into them; for a signed-in viewer they are sent
+# ``private, no-store``. Public pages are deliberately not in this list: they keep their own
+# headers and stay eligible for the back/forward cache (see ``edge_cache.PRIVATE_CACHE_CONTROL``).
+_PRIVATE_PAGE_PREFIXES = (
+    "/account",
+    "/admin",
+    "/dealer",
+    "/inventory",
+    "/home",
+    "/dashboard",
+    "/api/auth",
+    "/api/profile",
+    "/api/saved-cars",
+    "/api/saved-searches",
+)
+_PRIVATE_PAGE_MIMETYPES = ("text/html", "application/json")
+
+
+def _no_store_for_signed_in_pages(response):
+    path = request.path
+    if not any(path == p or path.startswith(p + "/") for p in _PRIVATE_PAGE_PREFIXES):
+        return response
+    if response.headers.get("Cache-Control") or response.mimetype not in _PRIVATE_PAGE_MIMETYPES:
+        return response  # a route that chose its own caching keeps it
+    if session.get("user_id") or session.get("admin_user_id"):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 def register_security(app: Flask) -> None:
     """Install, in this order: CSP nonce, CSRF, billing gate (before); CSP headers (after)."""
     app.before_request(_per_request_csp_nonce)
     app.before_request(_csrf_mutating_requests)
     app.before_request(_billing_gate_paid_routes)
     app.after_request(_csp_headers)
+    app.after_request(_no_store_for_signed_in_pages)

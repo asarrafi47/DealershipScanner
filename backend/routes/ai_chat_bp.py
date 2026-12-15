@@ -125,14 +125,30 @@ _GENERIC_FAILURE = (
 )
 
 
+def _viewer_may_see_provider_detail() -> bool:
+    """Only an operator (site admin or the /dev operator) is shown which provider piece failed."""
+    try:
+        ctx = paid_access.current_access()
+    except Exception:
+        return False
+    return bool(ctx.is_admin or ctx.dev_operator)
+
+
 def _degraded(message: str | None, code: str, **extra):
-    """Answer an LLM outage with the *reason*, in the reply the user actually sees.
+    """Answer an LLM outage in the reply the user actually sees.
 
     The chat widget only renders ``reply`` on ``ok: true``; an ``ok: false`` body
-    collapses to "the assistant is unavailable right now", which hides which
-    piece is down. So a model outage is a successful request carrying an honest
-    explanation, flagged ``degraded`` for callers that care.
+    collapses to "the assistant is unavailable right now", which hides that the
+    site itself is fine. So a model outage is a successful request carrying a
+    reply, flagged ``degraded`` for callers that care.
+
+    The *reason* (which provider failed, the configured model-server address, the
+    exception class) is shown to operators only; every other viewer gets the generic
+    sentence, and the detail goes to the server log instead.
     """
+    if message and not _viewer_may_see_provider_detail():
+        logger.warning("ai chat degraded (%s): %s", code, message[:300])
+        message = None
     return jsonify({
         "ok": True, "degraded": True, "error_code": code,
         "reply": (message or _GENERIC_FAILURE), **extra,
@@ -155,8 +171,15 @@ def api_ai_chat():
     if not chat_web.burst_allowed(chat_web.BURST_SIDEBAR, _client_ip()):
         return jsonify({"ok": False, "error": "rate_limited"}), 429
 
-    body = request.get_json(silent=True) or {}
-    message = (body.get("message") or "").strip()
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "json_object"}), 400
+    message = body.get("message") or ""
+    if not isinstance(message, str):
+        return jsonify({"ok": False, "error": "message_required"}), 400
+    message = message.strip()
     if not message:
         return jsonify({"ok": False, "error": "message_required"}), 400
     if len(message) > _MAX_MESSAGE:

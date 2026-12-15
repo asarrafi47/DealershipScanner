@@ -54,6 +54,9 @@ def favicon():
 
 
 def serve_car_image(filename: str):
+    # A NUL byte is never part of a stored image name and cannot be passed to the filesystem.
+    if "\x00" in filename:
+        abort(400)
     # Block path traversal: reject any component that starts with '.' or contains separators
     parts = Path(filename).parts
     if not parts or any(p.startswith(".") or p in ("/", "\\") for p in parts):
