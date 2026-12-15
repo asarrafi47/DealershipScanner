@@ -4,8 +4,8 @@ The session cookie is signed with it, so a guessable key lets anyone mint a sess
 boot (``backend.main``) refuses:
 
 - an empty key (SEC-001);
-- a key shorter than 32 characters, the same floor the SQLCipher keys have
-  (``backend.utils.credential_db_encryption``);
+- a key shorter than 16 characters (a key of 16 to 31 characters boots, with a logged warning that
+  names the 32-character recommendation the SQLCipher keys already enforce);
 - the value shipped in ``.env.example``, or any key that starts with one of its placeholder
   prefixes (a copied example file must never reach production).
 
@@ -15,7 +15,8 @@ The error never echoes the key.
 
 from __future__ import annotations
 
-MIN_SECRET_KEY_LEN = 32
+MIN_SECRET_KEY_LEN = 16
+RECOMMENDED_SECRET_KEY_LEN = 32
 
 # The SECRET_KEY / FLASK_SECRET_KEY value in .env.example (backend/tests/test_session_secret.py
 # keeps the two in step).
@@ -51,8 +52,21 @@ def secret_key_problem(key: str) -> str | None:
     return None
 
 
+def secret_key_advice(key: str) -> str | None:
+    """A warning for a key that is allowed but shorter than the recommended length, else ``None``."""
+    key = (key or "").strip()
+    if MIN_SECRET_KEY_LEN <= len(key) < RECOMMENDED_SECRET_KEY_LEN:
+        return f"SECRET_KEY has {len(key)} characters; {RECOMMENDED_SECRET_KEY_LEN} or more is recommended. {GENERATE_HINT}"
+    return None
+
+
 def assert_production_secret_key(key: str) -> None:
     """Raise ``RuntimeError`` when ``key`` is not fit to sign production sessions."""
     problem = secret_key_problem(key)
     if problem:
         raise RuntimeError(f"{problem} {GENERATE_HINT}")
+    advice = secret_key_advice(key)
+    if advice:
+        import logging
+
+        logging.getLogger(__name__).warning(advice)

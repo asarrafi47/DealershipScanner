@@ -220,6 +220,25 @@ def test_session_secret_policy_refuses_weak_keys_and_accepts_random_ones():
         assert_production_secret_key(ok)
 
 
+def test_session_secret_between_the_floor_and_the_recommendation_boots_with_a_warning(caplog):
+    import logging
+
+    from backend.utils.session_secret import (
+        MIN_SECRET_KEY_LEN,
+        RECOMMENDED_SECRET_KEY_LEN,
+        assert_production_secret_key,
+        secret_key_advice,
+    )
+
+    mid = secrets.token_hex(MIN_SECRET_KEY_LEN // 2 + 2)[: RECOMMENDED_SECRET_KEY_LEN - 1]
+    assert MIN_SECRET_KEY_LEN <= len(mid) < RECOMMENDED_SECRET_KEY_LEN
+    with caplog.at_level(logging.WARNING, logger="backend.utils.session_secret"):
+        assert_production_secret_key(mid)
+    assert any("recommended" in r.getMessage() for r in caplog.records)
+    assert mid not in caplog.text, "the warning must not echo the key"
+    assert secret_key_advice(secrets.token_hex(32)) is None
+
+
 def test_env_example_secret_key_is_the_value_the_policy_refuses():
     from backend.utils.session_secret import ENV_EXAMPLE_SECRET_KEY
 
