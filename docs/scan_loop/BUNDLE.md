@@ -86,7 +86,7 @@ All files are UTF-8 with LF line ends. Timestamps are UTC, second precision, `YY
 | `schema` | integer, 1 |
 | `run_id` | `fleet_<UTC %Y%m%dT%H%M%SZ>`, the run directory name `fleet_scan` already creates; requested runs use it too |
 | `target` | `prod` or `dev` (`LOOP_TARGET`, default `prod`) |
-| `kind` | `fleet` (whole roster) or `requested` (explicit dealers from request files) |
+| `kind` | `fleet` (whole roster) or `requested` (explicit dealers from request files). `fleet_scan` writes it to `run_kind.json` in the run directory when the run starts; a catch-up publish of a sibling directory uses that marker (or the kind already stored for the run), and `LOOP_RUN_KIND` only labels the run being published |
 | `request_ids` | request ids a requested run served, else `[]` |
 | `started`, `finished` | `started` is `fleet_summary.started`; `finished` is `started + total_seconds` |
 | `exit` | `fleet_summary.exit` (the safety patch adds 2 = data-quality hold, 3 = lease busy) |
@@ -222,7 +222,7 @@ Parsing is strict: read at most limit plus one byte, UTF-8 without BOM, one JSON
 | `rate_limited` | rejected | kind disabled in `kinds`, dealer `escalated`, a second apply for the dealer on the UTC day, or a request beyond the oldest 50 unprocessed files |
 | `base_changed` | rejected | apply: the live set's hash differs from `base_canonical_sha256` |
 | `validation_reject` | rejected | apply: `recipe_validation` returned `reject` (for `validate` that verdict is data in `per_dealer`, not a rejection) |
-| `canary_fail` | rolled_back | apply: the canary verdict is worse than before, or stamped rows fell under 90% of the dealer's active rows before the apply |
+| `canary_fail` | rolled_back | apply: the canary verdict is worse than before, stamped rows fell under 90% of the dealer's active rows before the apply, or the stamped ratio could not be read after the rescan |
 | `interrupted`, `executor_error` | failed | the tick died while the request ran; the executor raised |
 
 Checks run in this order and stop at the first failing group: schema, dealers (count, then the roster rule, then egress), `rate_limited`, then during execution `base_changed`, `validation_reject`, `canary_fail`. A request is accepted whole or rejected whole; `per_dealer` names each offender with its code. A valid request that does not fit in this tick's budgets is not rejected; it waits and has no status.

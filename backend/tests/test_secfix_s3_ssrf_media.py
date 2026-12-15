@@ -1034,7 +1034,7 @@ def test_recipe_replay_reads_through_the_byte_cap(
     loopback_server.routes["/small"] = (200, {"Content-Type": "application/json"}, b'{"inventory": []}')
     loopback_server.routes["/big"] = (200, {"Content-Type": "application/json"}, b'{"inventory": [' + b"1," * 5000 + b"1]}")
     assert rec._replay_request(_recipe(loopback_server.url("feed.example.org", "/small")), None, "https://abc.example")[0] == 200
-    assert rec._replay_request(_recipe(loopback_server.url("feed.example.org", "/big")), None, "https://abc.example") == (0, None)
+    assert rec._replay_request(_recipe(loopback_server.url("feed.example.org", "/big")), None, "https://abc.example") == (rec._REPLAY_BLOCKED_STATUS, None)
 
 
 def test_recipe_replay_does_not_request_a_private_address(monkeypatch):
@@ -1046,5 +1046,5 @@ def test_recipe_replay_does_not_request_a_private_address(monkeypatch):
     monkeypatch.setattr(client, "import_curl_cffi", lambda: curl)
     monkeypatch.setattr(client, "curl_cffi_requests", lambda: curl)
     monkeypatch.setattr("requests.get", plain.get)
-    assert rec._replay_request(_recipe("https://169.254.169.254/latest"), None, "https://abc.example") == (0, None)
+    assert rec._replay_request(_recipe("https://169.254.169.254/latest"), None, "https://abc.example") == (rec._REPLAY_BLOCKED_STATUS, None)
     assert plain.calls == [] and curl.calls == []

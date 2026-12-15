@@ -183,7 +183,8 @@ def test_loop02_an_unknown_site_total_does_not_make_up_a_perfect_ratio(monkeypat
     state, code, detail = tick.apply_proposal(FakeIO(OLD, canary=(verdict, ratio)), NAME, "abc-com",
                                               {"base_canonical_sha256": bundle.canonical_sha256(OLD), "recipes": [NEW],
                                                "scan_hints": {}}, tmp_path / "rb")
-    assert (state, code) == ("done", "") and "n/a" in detail and "1.00" not in detail
+    # a ratio that cannot be read is not a pass either (R_A_scanner SCANNER-06): the apply is rolled back, still without a made-up 1.00
+    assert (state, code) == ("rolled_back", "canary_fail") and "n/a" in detail and "1.00" not in detail
 
 
 def test_loop02_stamped_ratio_cases():

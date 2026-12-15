@@ -1036,13 +1036,19 @@ def recipe_min_vehicles() -> int:
 _MAX_REPLAY_PAGES = 40
 _REPLAY_TIMEOUT_S = 20.0
 
-# A page past the first that fails with a server-side / transient answer (or a 200 that is not
-# JSON: a CDN error page) is retried before the walk gives up on it. Without the retry one
+# A page that fails with a server-side / transient answer (and, past the first page, a 200 that is
+# not JSON: a CDN error page) is retried before the walk gives up on it. Without the retry one
 # 503 on page 7 of 10 ended the walk, and the 60% that had been collected stood in for the lot.
+# The first page is retried for transient statuses only: a 200 that is not JSON there is more
+# often a dead recipe than a blip, and it would cost three requests every scan.
 _REPLAY_PAGE_RETRIES = 2
 _REPLAY_RETRY_BACKOFF_S = 1.0  # doubled per retry: 1s, 2s
 # Statuses that are never "the feed ended": the page failed, so the rest of the lot is unseen.
 _REPLAY_TRANSIENT_STATUSES = frozenset({0, 408, 425, 429, 502, 503, 504})
+# What ``_replay_request`` answers for a request the guard refused (a non-public address) or cut off (a body over the
+# byte cap or past the deadline). A second attempt would end the same way, so it is never retried; the walk it ends
+# is still incomplete (the lot behind that page is unseen).
+_REPLAY_BLOCKED_STATUS = -1
 
 
 def _replay_text_feed(recipe: Any) -> bool:
@@ -1050,21 +1056,22 @@ def _replay_text_feed(recipe: Any) -> bool:
     return recipe.pagination in (PAGINATION_DEP_SRP, PAGINATION_HTML_PAGE, PAGINATION_JAZEL_SRP) or recipe.provider_hint == "html_cards"
 
 
-def _replay_page_retryable(status: int, parsed: Any, *, text_feed: bool = False) -> bool:
+def _replay_page_retryable(status: int, parsed: Any, *, text_feed: bool = False, first_page: bool = False) -> bool:
     if parsed is not None:
         return False
     if status == 200:
-        return not text_feed  # a 200 that is not JSON is a CDN / error page
+        return not text_feed and not first_page  # past page 1 a 200 that is not JSON is a CDN / error page
     return status >= 500 or status in _REPLAY_TRANSIENT_STATUSES
 
 
 def _replay_page_failure_is_incomplete(status: int, total_count: int, vins_seen: int, *, text_feed: bool = False) -> bool:
     """A page that failed (``parsed is None``, not a 401/403) ends the walk. Is the lot still unseen?
 
-    Transient answers always say so. A 200 that is not JSON and a bare 500 only do when the feed's
-    own total says there is more than was collected: some APIs answer a page past the end that way.
+    Transient answers and a refused or cut-off request always say so. A 200 that is not JSON and a
+    bare 500 only do when the feed's own total says there is more than was collected: some APIs
+    answer a page past the end that way.
     Other 4xx (400/404/410/422...) are how a feed says "no such page": the walk ended normally."""
-    if status in _REPLAY_TRANSIENT_STATUSES:
+    if status in _REPLAY_TRANSIENT_STATUSES or status == _REPLAY_BLOCKED_STATUS:
         return True
     if (status == 200 and not text_feed) or status >= 500:
         return bool(total_count) and vins_seen < total_count
@@ -1072,10 +1079,12 @@ def _replay_page_failure_is_incomplete(status: int, total_count: int, vins_seen:
 
 
 async def _replay_page(recipe: Any, body: Any, base_url: str, page_url: str | None, page_i: int) -> tuple[int, Any | None]:
-    """One page of the replay walk. Pages after the first are retried (with backoff) on a transient failure."""
+    """One page of the replay walk, retried (with backoff) on a transient failure."""
     status, parsed = await asyncio.to_thread(_replay_request, recipe, body, base_url, page_url)
     attempt = 0
-    while page_i > 0 and attempt < _REPLAY_PAGE_RETRIES and _replay_page_retryable(status, parsed, text_feed=_replay_text_feed(recipe)):
+    while attempt < _REPLAY_PAGE_RETRIES and _replay_page_retryable(
+        status, parsed, text_feed=_replay_text_feed(recipe), first_page=page_i == 0
+    ):
         await asyncio.sleep(_REPLAY_RETRY_BACKOFF_S * (2 ** attempt))
         attempt += 1
         status, parsed = await asyncio.to_thread(_replay_request, recipe, body, base_url, page_url)
@@ -1380,7 +1389,7 @@ def _replay_request(
             )
     except FetchBlocked as e:  # refused address, or a body over the limits: no second attempt
         logger.warning("Recipe replay refused (%s): %s", recipe.url[:80], str(e)[:150])
-        return 0, None
+        return _REPLAY_BLOCKED_STATUS, None
     except requests.RequestException as e:
         logger.debug("Recipe replay request failed (%s): %s", recipe.url[:80], str(e)[:150])
         return _replay_impersonated(recipe, req_url, headers, payload)
@@ -1689,9 +1698,11 @@ async def try_fetch_via_recipes(
                     )
                 break
             if parsed is None:
-                if vins and _replay_page_failure_is_incomplete(
+                if _replay_page_failure_is_incomplete(
                     status, int(recipe.total_count or 0), len(vins), text_feed=_replay_text_feed(recipe)
                 ):
+                    # also on the first page, and for a recipe that ends under min_vehicles: whatever it listed
+                    # (nothing, here) stands in for a section of the lot that was not seen
                     walk_incomplete = True
                     logger.warning(
                         "Recipe [%s] %s — page %d failed (HTTP %s) after %d VIN(s); the walk is incomplete",
@@ -1755,8 +1766,9 @@ async def try_fetch_via_recipes(
                 )
         if auth_dead:
             continue
+        if walk_incomplete and not retrying_stale:
+            any_incomplete = True  # a live recipe that did not finish, even one that listed too few cars to count
         if len(vins) >= min_vehicles:
-            any_incomplete = any_incomplete or walk_incomplete
             succeeded_any = True
             recipe.last_ok_at = time.time()
             recipe.field_coverage = {

@@ -24,11 +24,16 @@ from backend.utils.field_clean import clean_car_row_dict
 
 # Next.js/RSC pages carry most cards inside JS string payloads where quotes are
 # escaped (data-vin=\"…\"): Quantum renders 9 cards as DOM and 199 as RSC data.
-# The attribute gaps stop at the next ``<`` and are bounded: an unbounded ``[^>]*`` made a
-# page of repeated ``<a `` openers cost time quadratic in its length (every opener scanned
-# on to the end of the page before failing).
+# The attribute gaps are bounded and read quoted values whole, so a ``<`` or ``>`` inside a quoted attribute value
+# (``data-note='price < 20000'``) does not end the tag, while an unquoted ``<`` still does. An unbounded ``[^>]*`` made a
+# page of repeated ``<a `` openers cost time quadratic in its length (every opener scanned on to the end of the page
+# before failing). The three alternatives of a gap start with different characters (a plain character, ``"``, ``'``), so
+# a gap can only be read one way; the lookahead reads each tag to its ``>`` once (atomically), so a tag that never
+# closes is rejected there and not again for every ``data-vin`` inside it.
+_ATTR_GAP = r"(?:[^<>\"']|\"[^\"]*\"|'[^']*'){0,30000}"
 _VIN_ATTR_RE = re.compile(
-    r"<([a-zA-Z][\w-]*)\b([^<>]{0,4000}?)\bdata-vin=\\?[\"']([A-HJ-NPR-Z0-9]{17})\\?[\"']([^<>]{0,4000})>", re.I
+    r"<([a-zA-Z][\w-]*)\b(?=(?>" + _ATTR_GAP + r")>)(" + _ATTR_GAP + r"?)"
+    r"\bdata-vin=\\?[\"']([A-HJ-NPR-Z0-9]{17})\\?[\"'](" + _ATTR_GAP + r")>", re.I
 )
 _ATTR_RE = re.compile(r"\b(data-[\w-]+|href|src)=\\?[\"']([^\"'\\]*)\\?[\"']", re.I)
 _SLUG_RE = re.compile(r"/(new|used|certified|pre-owned)[-_]?(?:cars?|vehicles?|inventory)?[-/]+([A-Za-z]+)[-/]+([A-Za-z0-9]+)[-/]+((?:19|20)\d{2})\b", re.I)
