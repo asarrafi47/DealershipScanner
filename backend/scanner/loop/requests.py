@@ -418,19 +418,40 @@ def plan_tick(accepted, config, ledger_events, now, hold: bool = False):
     ``accepted`` is a list of ``(request_id, request)``. A deferred request keeps no status and waits for a later
     tick. While ``hold`` is set only ``probe`` and ``validate`` run. At most ``dealers_per_cycle`` distinct dealers per
     tick; a ``rescan`` or ``apply`` needs a free cycle of the UTC day (``cycles_per_day`` ticks at most).
+
+    ``check_request`` judged every request against the ledger as it stood before the tick, so the per-dealer budgets
+    are applied again here to what this tick has already planned: a dealer's attempts (``rescan``, ``apply``) and
+    applies count up as each request is planned, and a dealer is probed at most once per tick. A request that does not
+    fit waits; the next tick sees the ledger and answers it ``rate_limited`` when the budget is gone.
     """
     view = ledger_view(ledger_events, config, now)
+    attempts = dict(view["attempts"])
+    applies = dict(view["applies_today"])
     to_run, deferred = [], []
     dealers_used: set = set()
+    dealers_probed: set = set()
     scan_slot = view["scan_ticks_today"] < config.cycles_per_day
     for rq_id, req in sorted(accepted, key=lambda pair: pair[0]):
         kind = req["kind"]
+        dealers = set(req["dealers"])
         scans = kind in ("rescan", "apply")
-        fits_dealers = len(dealers_used | set(req["dealers"])) <= config.dealers_per_cycle
-        if (scans and (hold or not scan_slot)) or (hold and kind not in ("probe", "validate")) or not fits_dealers:
+        fits_dealers = len(dealers_used | dealers) <= config.dealers_per_cycle
+        over_budget = (
+            (scans and any(attempts.get(d, 0) >= config.attempts_per_dealer for d in dealers))
+            or (kind == "apply" and any(applies.get(d, 0) >= config.applies_per_dealer_per_day for d in dealers))
+            or (kind == "probe" and bool(dealers & dealers_probed))
+        )
+        if (scans and (hold or not scan_slot)) or (hold and kind not in ("probe", "validate")) or not fits_dealers \
+                or over_budget:
             deferred.append((rq_id, req))
             continue
-        dealers_used |= set(req["dealers"])
+        dealers_used |= dealers
+        if kind == "probe":
+            dealers_probed |= dealers
+        for dealer in dealers if scans else ():
+            attempts[dealer] = attempts.get(dealer, 0) + 1
+        for dealer in dealers if kind == "apply" else ():
+            applies[dealer] = applies.get(dealer, 0) + 1
         to_run.append((rq_id, req))
     return to_run, deferred
 
