@@ -171,6 +171,8 @@ def seed_model_generations(*, dry_run: bool = False) -> int:
 
 @lru_cache(maxsize=4096)
 def _generation_rows(make_l: str) -> tuple[tuple[str, str, int, int | None, str], ...]:
+    # Raises on a database error: lru_cache stores nothing for a call that raises, so a
+    # transient failure is not remembered as "this make has no generations".
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -181,8 +183,6 @@ def _generation_rows(make_l: str) -> tuple[tuple[str, str, int, int | None, str]
         )
         return tuple((str(m), str(g), int(ys), (int(ye) if ye is not None else None), str(n))
                      for m, g, ys, ye, n in cur.fetchall())
-    except Exception:
-        return ()
     finally:
         conn.close()
 
@@ -202,7 +202,11 @@ def generation_for(make: str | None, model: str | None, year: Any) -> dict[str, 
     if not mk or not md or not y:
         return None
     best: dict[str, Any] | None = None
-    for m, gen, ys, ye, notes in _generation_rows(mk):
+    try:
+        rows = _generation_rows(mk)
+    except Exception:
+        return None
+    for m, gen, ys, ye, notes in rows:
         ml = m.lower()
         # model row must prefix-match the listing model ("Camry" matches "Camry Hybrid")
         if not (md == ml or md.startswith(ml + " ") or ml.startswith(md + " ")):

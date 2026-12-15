@@ -802,8 +802,9 @@ def inject_brochure_data(result: dict) -> None:
         existing_options = row.get("Options") or ""
         existing_details = row.get("optionDetails") or ""
 
-        # avoid duplicate injection
-        if "[Brochure]" in existing_options:
+        # avoid duplicate injection: the "[Brochure]" marker is only ever written to
+        # optionDetails (never to Options), so that is the cell to look in
+        if detail_tag in existing_details:
             continue
 
         row["Options"] = (existing_options + "; " + option_str).lstrip("; ")

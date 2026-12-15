@@ -262,22 +262,35 @@ def _classify_batch(
         logger.warning("Claude gallery classification failed: %s", e)
         return fallback
 
-    # Build lookup by seq position
-    seq_map = {seq: (i, u) for seq, (i, u, _) in enumerate(images_b64)}
+    # Which image does each reply entry describe? The system prompt's example numbers
+    # the answers 0..N-1 in order, while each image is also labelled with its ORIGINAL
+    # gallery index ("Image 1 (idx=5):"), so a reply may use either convention. They
+    # coincide when the batch holds indices 0..N-1 (the first batch with nothing
+    # dropped); otherwise a reply whose idx values are not all original indices of
+    # this batch, but do all fit 0..N-1, can only be positional.
+    by_original = {i: u for i, u, _ in images_b64}
+    reply_idx: set[int] = set()
+    for entry in parsed:
+        try:
+            reply_idx.add(int(entry.get("idx", -1)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    positional = (
+        bool(reply_idx)
+        and not reply_idx <= set(by_original)
+        and reply_idx <= set(range(len(images_b64)))
+    )
     result_map: dict[int, tuple[int, str, bool, str]] = {}
     for entry in parsed:
         try:
-            seq_key = int(entry.get("idx", -1))
-            # idx in prompt = original index i, but seq = position in images_b64
-            # Claude gets "idx=i" text, so look up by i value
-            orig_i = seq_key
-            orig_u = None
-            for _seq, (_i, _u, _) in enumerate(images_b64):
-                if _i == orig_i:
-                    orig_u = _u
-                    break
-            if orig_u is None:
-                continue
+            idx = int(entry.get("idx", -1))
+            if positional:
+                orig_i, orig_u, _b64 = images_b64[idx]
+            else:
+                orig_i = idx
+                orig_u = by_original.get(orig_i)
+                if orig_u is None:
+                    continue
             keep = bool(entry.get("keep", True))
             cat = str(entry.get("category") or "unknown")
             qual = str(entry.get("quality") or "unknown").lower()
@@ -285,7 +298,7 @@ def _classify_batch(
                 result_map[orig_i] = (orig_i, orig_u, True, f"{cat}:poor")
             else:
                 result_map[orig_i] = (orig_i, orig_u, keep, cat)
-        except (TypeError, ValueError, KeyError):
+        except (AttributeError, IndexError, TypeError, ValueError, KeyError):
             continue
 
     # Fill in fetched images; keep=True for any that Claude didn't classify

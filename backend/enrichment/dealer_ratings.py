@@ -752,15 +752,26 @@ def sync_dealer_ratings(
                 # Record the miss so the next run does not pay to re-ask about a
                 # dealer Google has no (matching) listing for. Nothing about the
                 # inputs changes on its own; --refresh-days reopens these.
+                # A dealer that already HAS a rating keeps it: a refresh that finds
+                # no confirmed match proves nothing against the earlier answer, and
+                # the miss row would replace the stored rating with NULLs (and push
+                # the dealer out of the next refresh window).
                 if not dry_run:
-                    comments_db.upsert_dealer_rating(
-                        int(dealer["id"]),
-                        place_id=(dealer.get("google_place_id") or None),
-                        rating=None,
-                        review_count=None,
-                        source=_MISS_SOURCES[code],
-                    )
-                    stats.written += 1
+                    previous = comments_db.get_dealer_rating(int(dealer["id"]))
+                    if previous and previous.get("google_rating") is not None:
+                        logger.info(
+                            "keeping previous rating for %s (%s): refresh found no confirmed match",
+                            dealer.get("name"), code,
+                        )
+                    else:
+                        comments_db.upsert_dealer_rating(
+                            int(dealer["id"]),
+                            place_id=(dealer.get("google_place_id") or None),
+                            rating=None,
+                            review_count=None,
+                            source=_MISS_SOURCES[code],
+                        )
+                        stats.written += 1
                 if code != "no_result":
                     logger.info("no confirmed match for %s (%s): %s",
                                 dealer.get("name"), code, result.detail)
