@@ -191,10 +191,12 @@ def test_the_refused_lookup_budget_is_its_own_small_daily_amount():
     assert decide(free, ask(pool="new")) is None
 
 
-def test_the_reserved_seller_pool_is_held_by_the_same_budget():
+def test_the_reserved_seller_pool_is_not_held_by_the_refused_lookup_budget():
+    # Changed from the first S7 revision, which closed the reserved pool at 30 cents of refused lookups.
     w = FakeWindow()
-    _voip_rows(w, L.refused_lookup_cents_per_day)
-    assert decide(w, ask(pool="seller", user_id=1)) == lim.BLOCKED_CAP
+    _voip_rows(w, L.refused_lookup_cents_per_day * 3)
+    assert decide(w, ask(pool="new")) == lim.POOL_BUSY  # the budget is spent for new numbers ...
+    assert decide(w, ask(pool="seller", user_id=1)) is None  # ... but the reserved pool is still open
 
 
 def test_refused_lookup_cost_stays_in_the_prepaid_guard():
@@ -214,7 +216,9 @@ def test_a_refused_lookup_costs_the_text_spend_cap_nothing():
 
 
 @pytest.mark.parametrize("which", ["day_pool", "group_pool", "lookup_budget"])
-def test_a_number_with_an_account_gets_the_new_number_answer_unless_its_browser_is_recognised(which):
+def test_a_number_with_an_account_is_served_from_the_known_pool_in_any_browser(which):
+    # Changed from the first S7 revision: a registered number from a browser that is not recognised
+    # no longer meets the new-number limits.
     w = FakeWindow()
     if which == "day_pool":
         w.add(L.new_pool_sends, pool="new")
@@ -222,9 +226,8 @@ def test_a_number_with_an_account_gets_the_new_number_answer_unless_its_browser_
         w.add(L.new_pool_prefix_per_day, pool="new", ip_prefix_hash=PFX, ip_hash="99" * 32, device_hash="98" * 32)
     else:
         _voip_rows(w, L.refused_lookup_cents_per_day)
-    new = decide(w, ask(pool="new"))
-    registered = decide(w, ask(pool="known"))
-    assert new == registered == lim.POOL_BUSY
+    assert decide(w, ask(pool="new")) == lim.POOL_BUSY
+    assert decide(w, ask(pool="known")) is None
     assert decide(w, ask(pool="known", recognized=True)) is None
 
 
@@ -413,7 +416,7 @@ def test_a_refused_token_leaves_no_trace_on_the_address_group_of_an_honest_neigh
 
 
 @pytest.mark.pg
-def test_refused_lookups_stop_at_their_budget_and_registered_numbers_in_a_known_browser_still_sign_in(pg_env):
+def test_refused_lookups_stop_at_their_budget_and_registered_numbers_still_sign_in(pg_env):
     t = _svc()
     budget = 3
     s, prov, clock = t.make(limits=replace(lim.Limits(), refused_lookup_cents_per_day=budget, **_WIDE))
@@ -428,12 +431,11 @@ def test_refused_lookups_stop_at_their_budget_and_registered_numbers_in_a_known_
     busy = t.start(s, 30)
     assert (busy.reason, busy.sentence) == (ps.R_BUSY, ps.BUSY)
     assert prov.lookup_calls == lookups and prov.outbox == []
-    # a registered number from a browser that is not recognised gets the same answer ...
-    same = t.start(s, 70, nonce="n70", ip="10.9.70.1", device="other")
-    assert (same.reason, same.sentence) == (busy.reason, busy.sentence)
-    # ... and from a browser that completed a code check for it, a code
+    # a registered number still gets a code, from a browser that is not recognised and from one that is
+    assert t.start(s, 70, nonce="n70", ip="10.9.70.1", device="other").ok
+    clock.tick(minutes=1)
     assert t.start(s, 70, nonce="n71", ip="10.9.71.1", device="dev", device_tags=t._tags(70, "dev")).ok
-    assert [p.to for p in prov.outbox] == [t.num(70)]
+    assert [p.to for p in prov.outbox] == [t.num(70), t.num(70)]
 
 
 @pytest.mark.pg
@@ -457,15 +459,15 @@ def test_refused_lookups_leave_the_spend_cap_to_texts_and_stay_in_the_ledger(pg_
 
 
 @pytest.mark.pg
-def test_with_the_new_number_pool_used_up_a_registered_and_an_unregistered_number_get_the_same_answer(pg_env):
+def test_with_the_new_number_pool_used_up_a_registered_number_still_gets_a_code_in_any_browser(pg_env):
     t = _svc()
     s, prov, clock = t.make(limits=replace(lim.Limits(), **_WIDE))
     t.fill(15, pool="new")
     t.known(72, 72)
     registered = t.start(s, 72, nonce="r", ip="10.9.72.1", device="a")
     unregistered = t.start(s, 73, nonce="r", ip="10.9.73.1", device="a")
-    assert registered == replace(unregistered, session_nonce=registered.session_nonce)
-    assert registered.sentence == ps.BUSY and prov.outbox == []
+    assert registered.ok and [p.to for p in prov.outbox] == [t.num(72)]
+    assert (unregistered.reason, unregistered.sentence) == (ps.R_BUSY, ps.BUSY)
 
 
 @pytest.mark.pg

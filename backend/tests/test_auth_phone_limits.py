@@ -238,9 +238,7 @@ def test_new_number_pool_fifteen_and_two_per_address_group():
     assert decide(w, ask(pool="new")) is None
     w.add(1, pool="new")
     assert decide(w, ask(pool="new")) == lim.POOL_BUSY
-    # A number with an account gets the same answer as a new one unless the browser is recognised for it
-    assert decide(w, ask(pool="known")) == lim.POOL_BUSY
-    assert decide(w, ask(pool="known", recognized=True)) is None
+    assert decide(w, ask(pool="known")) is None  # a known number still gets a code
     w = FakeWindow()
     w.add(2, pool="new", ip_prefix_hash=PFX, ip_hash="99" * 32, device_hash="98" * 32)
     assert decide(w, ask(pool="new")) == lim.POOL_BUSY

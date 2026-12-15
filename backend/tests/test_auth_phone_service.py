@@ -494,17 +494,15 @@ def test_twenty_concurrent_starts_at_cap_minus_one_let_exactly_one_through(env):
     assert len(prov.outbox) == 1
 
 
-def test_with_the_new_number_pool_used_up_a_known_number_still_gets_a_code_in_a_recognised_browser(env):
+def test_with_the_new_number_pool_used_up_a_known_number_still_gets_a_code(env):
     s, prov, clock = make()
     fill(15, pool="new")
     assert start(s, 71).reason == svc_mod.R_BUSY
     known(72, 72)
-    # a browser that completed a code check for this number keeps the shopper share ...
-    assert start(s, 72, device_tags=_tags(72, "dev")).ok
-    # ... any other browser gets the answer an unknown number gets (secured in test_secfix_s7_phone.py)
+    assert start(s, 72).ok
+    # in any browser, recognised or not
     clock.tick(minutes=1)
-    other = start(s, 72, nonce="n2", ip="10.9.72.1", device="other")
-    assert (other.reason, other.sentence) == (svc_mod.R_BUSY, svc_mod.BUSY)
+    assert start(s, 72, nonce="n2", ip="10.9.72.1", device="other").ok
 
 
 def test_shopper_share_used_up_a_dealer_code_still_goes_out_and_the_reverse(env):
