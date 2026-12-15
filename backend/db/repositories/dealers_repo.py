@@ -52,6 +52,9 @@ def record_scan_outcomes(outcomes: list[Any], *, finished_at: str) -> int:
                 "filtered_count": o.get("filtered_count"),
                 "intercept_count": o.get("intercept_count"),
                 "recipe_fetch": o.get("recipe_fetch"),
+                # The recipe walk ended on a failed page / the page cap: a partial lot, never a
+                # basis for retiring the cars it did not list (pipeline.reconcile reads this).
+                "recipe_incomplete": bool(o.get("recipe_incomplete")),
                 "http_only": bool(o.get("http_only")),
                 # VIN ownership guard (2026-09-29): VINs this scan found but did not
                 # write because another dealer owns them (active, fresh).

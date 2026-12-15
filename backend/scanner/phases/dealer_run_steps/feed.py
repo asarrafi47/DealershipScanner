@@ -39,6 +39,12 @@ async def fetch_recipe_feed(run: DealerRun) -> None:
         )
         if _recipe_hit:
             recipe_records, _recipe_vins = _recipe_hit
+            # A walk that ended on a failed page (or the page cap) saw only part of the lot:
+            # the rows are still written, but nothing the feed did not list may be retired
+            # from it (inventory_reconcile / pipeline reconcile read this flag).
+            _recipe_incomplete = bool(_recipe_cov.pop("incomplete", 0))
+            if _recipe_incomplete:
+                result["recipe_incomplete"] = True
             if _http_only():
                 # load_recipes reads the cache file and syncs with dealer_recipes.
                 await asyncio.to_thread(_apply_recipe_provider_hint, run)
@@ -47,6 +53,8 @@ async def fetch_recipe_feed(run: DealerRun) -> None:
                 k: round(float(v), 3) for k, v in _recipe_cov.items() if k != "n"
             }
             _ok, _why = recipe_yield_replaces_browser(_recipe_vins, _known, _recipe_cov)
+            if _recipe_incomplete:
+                _ok, _why = False, "replay walk ended early (failed page or page cap)"
             if _ok:
                 result["recipe_fetch"] = "full"
                 logger.info(

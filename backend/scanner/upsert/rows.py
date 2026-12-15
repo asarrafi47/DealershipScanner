@@ -103,14 +103,25 @@ def coerce_price(value: Any) -> int | None:
     return price
 
 
+# cars.mileage is a 32-bit INTEGER column: a larger value (a mis-mapped feed
+# field such as a phone number or timestamp) fails the INSERT and rolls the
+# whole dealer chunk back, so it is treated as "no odometer reading" instead.
+_MAX_MILEAGE = 2_147_483_647
+
+
 def coerce_mileage(value: Any) -> int | None:
     """Mileage as an int; NULL when the feed had no odometer (a stored 0 on a
     used row hides the gap from the completeness tally and the VDP gap fill,
-    F12 2026-09-28)."""
+    F12 2026-09-28). NULL too for a non-finite or out-of-range value (``inf``,
+    ``1e999``, a negative or above the int4 column) so one bad field cannot
+    abort the dealer's write."""
     try:
-        return int(float(str(value).replace(",", ""))) if value is not None and str(value).strip() != "" else None
-    except (TypeError, ValueError):
+        if value is None or str(value).strip() == "":
+            return None
+        miles = int(float(str(value).replace(",", "")))
+    except (TypeError, ValueError, OverflowError):
         return None
+    return miles if 0 <= miles <= _MAX_MILEAGE else None
 
 
 def coerce_msrp(value: Any) -> int | None:
@@ -118,7 +129,7 @@ def coerce_msrp(value: Any) -> int | None:
         msrp = int(round(float(value))) if value is not None and str(value).strip() != "" else None
         if msrp is not None and msrp <= 0:
             msrp = None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         msrp = None
     return msrp
 

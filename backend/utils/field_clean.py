@@ -765,7 +765,7 @@ def clean_car_row_dict(d: dict[str, Any]) -> dict[str, Any]:
             continue
         try:
             n = int(float(str(v).replace(",", "").strip()))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             out[num_key] = None
             continue
         if num_key == "cylinders":

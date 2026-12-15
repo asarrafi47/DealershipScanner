@@ -44,7 +44,7 @@ def bucket_counts(conn, dealer_id: str, *, since_iso: str | None = None, before_
 
 def reconcile_dealer(conn, dealer_id: str, since_iso: str, baseline: int, rows_this_run: int, verdict: str,
                      *, dry_run: bool = False, baseline_buckets: dict[str, int] | None = None,
-                     rows_buckets: dict[str, int] | None = None) -> dict[str, Any]:
+                     rows_buckets: dict[str, int] | None = None, feed_incomplete: bool = False) -> dict[str, Any]:
     """Retire the dealer's active rows this run did not return.
 
     The scanner has never done this (``listing_removed_at`` was NULL on all
@@ -55,6 +55,9 @@ def reconcile_dealer(conn, dealer_id: str, since_iso: str, baseline: int, rows_t
     ``RECONCILE_MIN_SHARE`` of the rows seen in the baseline window, so a
     section-scoped or truncated replay can never un-list a lot. Rows are
     retired, never deleted (price history / attribution key off ``cars.id``).
+    ``feed_incomplete`` (the scan's recipe walk ended on a failed page or the page
+    cap, ``summary_json.recipe_incomplete``) retires nothing: the rows it did not
+    return were not seen, so a share-of-baseline above the bar proves nothing.
 
     *baseline_buckets* (the pre-run rows per condition bucket over the same
     window as *baseline*) and *rows_buckets* (the run's own rows per bucket) turn
@@ -65,6 +68,9 @@ def reconcile_dealer(conn, dealer_id: str, since_iso: str, baseline: int, rows_t
     out = {"eligible": False, "stale": 0, "retired": 0, "reason": ""}
     if verdict not in ("ok", "thin", "inaccurate"):
         out["reason"] = f"verdict {verdict}"
+        return out
+    if feed_incomplete:
+        out["reason"] = "partial_feed (recipe walk ended early)"
         return out
     # The 30-day baseline is 0 for a dealer nobody scanned lately, and a
     # share-of-zero guard passes anything: on 2026-09-26 an 8-row run retired

@@ -421,6 +421,7 @@ def run_listing_gap_fill_for_vins(vins: list[str]) -> dict[str, Any]:
         "ddg_patch_fields": 0,
         "skipped_complete": 0,
         "skipped_cap": 0,
+        "errors": 0,
     }
     cap = _max_vins_per_run()
     allow_ddg = (os.environ.get("LISTING_GAP_FILL_ALLOW_DDG") or "1").strip().lower() not in (
@@ -450,6 +451,15 @@ def run_listing_gap_fill_for_vins(vins: list[str]) -> dict[str, Any]:
             return True
 
     def _heal_one(vin: str) -> None:
+        # One VIN's failure (a bad row, a transient DB error) must not cancel the
+        # rest of the work list: pool.map re-raises it and drops every queued VIN.
+        try:
+            _heal_one_inner(vin)
+        except Exception:  # noqa: BLE001
+            logger.exception("Listing gap fill failed for %s", vin)
+            _bump("errors")
+
+    def _heal_one_inner(vin: str) -> None:
         raw = get_car_by_vin(vin)
         if not raw:
             return

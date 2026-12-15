@@ -1035,6 +1035,51 @@ def recipe_min_vehicles() -> int:
 _MAX_REPLAY_PAGES = 40
 _REPLAY_TIMEOUT_S = 20.0
 
+# A page past the first that fails with a server-side / transient answer (or a 200 that is not
+# JSON: a CDN error page) is retried before the walk gives up on it. Without the retry one
+# 503 on page 7 of 10 ended the walk, and the 60% that had been collected stood in for the lot.
+_REPLAY_PAGE_RETRIES = 2
+_REPLAY_RETRY_BACKOFF_S = 1.0  # doubled per retry: 1s, 2s
+# Statuses that are never "the feed ended": the page failed, so the rest of the lot is unseen.
+_REPLAY_TRANSIENT_STATUSES = frozenset({0, 408, 425, 429, 502, 503, 504})
+
+
+def _replay_text_feed(recipe: Any) -> bool:
+    """The recipe walks HTML pages, where an empty body is how the last page answers."""
+    return recipe.pagination in (PAGINATION_DEP_SRP, PAGINATION_HTML_PAGE, PAGINATION_JAZEL_SRP) or recipe.provider_hint == "html_cards"
+
+
+def _replay_page_retryable(status: int, parsed: Any, *, text_feed: bool = False) -> bool:
+    if parsed is not None:
+        return False
+    if status == 200:
+        return not text_feed  # a 200 that is not JSON is a CDN / error page
+    return status >= 500 or status in _REPLAY_TRANSIENT_STATUSES
+
+
+def _replay_page_failure_is_incomplete(status: int, total_count: int, vins_seen: int, *, text_feed: bool = False) -> bool:
+    """A page that failed (``parsed is None``, not a 401/403) ends the walk. Is the lot still unseen?
+
+    Transient answers always say so. A 200 that is not JSON and a bare 500 only do when the feed's
+    own total says there is more than was collected: some APIs answer a page past the end that way.
+    Other 4xx (400/404/410/422...) are how a feed says "no such page": the walk ended normally."""
+    if status in _REPLAY_TRANSIENT_STATUSES:
+        return True
+    if (status == 200 and not text_feed) or status >= 500:
+        return bool(total_count) and vins_seen < total_count
+    return False
+
+
+async def _replay_page(recipe: Any, body: Any, base_url: str, page_url: str | None, page_i: int) -> tuple[int, Any | None]:
+    """One page of the replay walk. Pages after the first are retried (with backoff) on a transient failure."""
+    status, parsed = await asyncio.to_thread(_replay_request, recipe, body, base_url, page_url)
+    attempt = 0
+    while page_i > 0 and attempt < _REPLAY_PAGE_RETRIES and _replay_page_retryable(status, parsed, text_feed=_replay_text_feed(recipe)):
+        await asyncio.sleep(_REPLAY_RETRY_BACKOFF_S * (2 ** attempt))
+        attempt += 1
+        status, parsed = await asyncio.to_thread(_replay_request, recipe, body, base_url, page_url)
+    return status, parsed
+
 
 # facetFilters keys that select an SRP section (condition / make / model / body),
 # never a rooftop; a whole-lot replay must not carry them
@@ -1511,7 +1556,10 @@ async def try_fetch_via_recipes(
     When ``coverage_out`` is a dict it is filled (in place) with
     :func:`recipe_field_coverage` over the parsed vehicles behind the returned
     records, so the caller can judge whether the replay is complete enough to
-    REPLACE the browser scrape, not merely whether it listed enough VINs.
+    REPLACE the browser scrape, not merely whether it listed enough VINs. It also
+    gets ``"incomplete": 1.0`` when a recipe's walk ended on a failed page (after
+    retries) or at the page cap while the feed's own total says more remains: the
+    yield is then only part of the lot, and the caller must not retire the rest.
 
     Returns ``(records, unique_vin_count)`` — intercept-shaped ``[(url, body), ...]``
     plus the VIN yield — when a recipe returns at least ``recipe_min_vehicles()``
@@ -1568,6 +1616,7 @@ async def try_fetch_via_recipes(
     union_vehicles: list[dict] = []
     auth_dead_status: int | None = None
     succeeded_any = False
+    any_incomplete = False
 
     def _finish_status() -> None:
         # One hint write per replay: a dealer with any working recipe is not
@@ -1602,10 +1651,11 @@ async def try_fetch_via_recipes(
         vehicles: list[dict] = []
         pages = 1 if recipe.pagination == PAGINATION_NONE else _MAX_REPLAY_PAGES
         auth_dead = False
+        walk_incomplete = False
         for page_i in range(pages):
             body = _mutate_for_page(recipe, template, page_i) if template is not None else None
             page_url = _url_for_page(recipe, page_i)
-            status, parsed = await asyncio.to_thread(_replay_request, recipe, body, base_url, page_url)
+            status, parsed = await _replay_page(recipe, body, base_url, page_url, page_i)
             if status in (401, 403):
                 if not vins:
                     # Failed before collecting anything — the recipe's auth is dead.
@@ -1629,6 +1679,14 @@ async def try_fetch_via_recipes(
                     )
                 break
             if parsed is None:
+                if vins and _replay_page_failure_is_incomplete(
+                    status, int(recipe.total_count or 0), len(vins), text_feed=_replay_text_feed(recipe)
+                ):
+                    walk_incomplete = True
+                    logger.warning(
+                        "Recipe [%s] %s — page %d failed (HTTP %s) after %d VIN(s); the walk is incomplete",
+                        dealer_name, recipe.url[:80], page_i + 1, status, len(vins),
+                    )
                 break
             store_scoped = recipe_is_store_scoped(recipe, dealer_name)
             if store_scoped:
@@ -1677,9 +1735,18 @@ async def try_fetch_via_recipes(
             vins |= new
             if recipe.total_count and len(vins) >= recipe.total_count:
                 break
+        else:
+            # The cap ended the walk (no break): more pages remain when the feed's total says so.
+            if pages > 1 and recipe.total_count and len(vins) < recipe.total_count:
+                walk_incomplete = True
+                logger.warning(
+                    "Recipe [%s] %s — page cap %d reached with %d of %d VIN(s); the walk is incomplete",
+                    dealer_name, recipe.url[:80], pages, len(vins), recipe.total_count,
+                )
         if auth_dead:
             continue
         if len(vins) >= min_vehicles:
+            any_incomplete = any_incomplete or walk_incomplete
             succeeded_any = True
             recipe.last_ok_at = time.time()
             recipe.field_coverage = {
@@ -1695,6 +1762,8 @@ async def try_fetch_via_recipes(
             if not union:
                 if coverage_out is not None:
                     coverage_out.update(recipe_field_coverage(vehicles))
+                    if any_incomplete:
+                        coverage_out["incomplete"] = 1.0
                 await asyncio.to_thread(_finish_status)
                 return records, len(vins)
             union_records.extend(records)
@@ -1704,6 +1773,8 @@ async def try_fetch_via_recipes(
     if union and len(union_vins) >= min_vehicles:
         if coverage_out is not None:
             coverage_out.update(recipe_field_coverage(union_vehicles))
+            if any_incomplete:
+                coverage_out["incomplete"] = 1.0
         logger.info(
             "Recipe fetch [%s]: %d unique VIN(s) combined across %d recipe replay(s)",
             dealer_name, len(union_vins), len(union_records),

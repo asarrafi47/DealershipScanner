@@ -795,7 +795,7 @@ def norm_int(v) -> int:
     try:
         s = str(v).replace(",", "").strip()
         return int(float(s)) if s else 0
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return 0
 
 

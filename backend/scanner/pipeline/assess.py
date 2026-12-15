@@ -121,6 +121,7 @@ def _assess(conn, dealer_id: str, since_iso: str, known_before: int, recipe_info
     out.update({
         "run_id": r["id"], "provider": r.get("provider"), "minutes": round(float(r.get("duration_seconds") or 0) / 60, 1),
         "rows": n, "recipe_fetch": s.get("recipe_fetch"), "recipe_coverage": s.get("recipe_coverage"),
+        "recipe_incomplete": bool(s.get("recipe_incomplete")),
         "http_first": (s.get("vdp_prefetch") or {}).get("http_first"), "vdp_recipes": (s.get("vdp_prefetch") or {}).get("vdp_recipes"),
         "error": (r.get("error") or None),
         "coverage": {k: cc.get(k) for k in KEY_FIELDS + SECONDARY_FIELDS + MILEAGE_COVERAGE_KEYS if k in cc},

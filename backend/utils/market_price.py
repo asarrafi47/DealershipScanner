@@ -119,7 +119,7 @@ def mileage_band(mileage: Any) -> str:
     """Bucket mileage for cohort matching (used + low-mile new)."""
     try:
         m = int(float(mileage))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "unknown"
     if m < 0:
         return "unknown"
