@@ -37,7 +37,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import requests
 
 # bare imports like `from scraping.xxx` and `from oem.intake.xxx` require backend/ on sys.path
 _backend_dir = str(Path(__file__).resolve().parents[1])
@@ -479,8 +478,12 @@ def _image_to_jpeg_b64(raw: bytes, *, quality: int = VISION_JPEG_QUALITY) -> str
     try:
         from PIL import Image
 
-        im = Image.open(BytesIO(raw))
-        im = im.convert("RGB")
+        from backend.utils.image_limits import open_image_capped
+
+        opened = open_image_capped(raw)
+        if opened is None:  # unreadable, or a pixel grid over the cap
+            return None
+        im = opened.convert("RGB")
         w, h = im.size
         if max(w, h) > VISION_MAX_DIM:
             scale = VISION_MAX_DIM / max(w, h)
@@ -745,6 +748,10 @@ _GALLERY_UA = (
 )
 
 
+# Decoded bytes kept of one gallery image; a longer body is refused.
+_GALLERY_IMAGE_MAX_BYTES = 16 * 1024 * 1024
+
+
 def _fetch_image_b64_optimized(
     url: str, timeout: int = 25, *, referer: str | None = None
 ) -> str | None:
@@ -761,7 +768,14 @@ def _fetch_image_b64_optimized(
     if rfer.lower().startswith("http"):
         headers["Referer"] = rfer[:2000]
     try:
-        resp = requests.get(safe_url, timeout=timeout, headers=headers)
+        # The URL comes from a listing: every hop is vetted against the shared address
+        # rule, the connection is pinned to the vetted address, and the body is read
+        # through a byte cap and a deadline.
+        from backend.utils.guarded_fetch import guarded_get
+
+        resp = guarded_get(
+            safe_url, timeout=timeout, headers=headers, max_bytes=_GALLERY_IMAGE_MAX_BYTES, deadline_s=60.0,
+        )
         resp.raise_for_status()
         return _image_to_jpeg_b64(resp.content)
     except Exception as e:

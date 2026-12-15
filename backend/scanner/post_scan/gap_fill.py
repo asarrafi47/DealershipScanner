@@ -48,17 +48,28 @@ def _max_vins_per_run() -> int:
     return max(1, min(5000, v))
 
 
+# A listing page is cut at this many decoded bytes (largest real VDPs are well under 3 MB).
+_LISTING_HTML_MAX_BYTES = 8 * 1024 * 1024
+
+
 def _requests_fetch_html(url: str, timeout_s: float = 22.0) -> str | None:
+    """GET a listing page. The URL comes from a feed or a scraped page, so the fetch goes
+    through ``guarded_get``: every hop is vetted, the connection is pinned to the vetted
+    address and the body is read through a byte cap and a deadline."""
+    from backend.utils.guarded_fetch import guarded_get
+
     try:
-        r = requests.get(
+        r = guarded_get(
             url,
             headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
             timeout=timeout_s,
+            max_bytes=_LISTING_HTML_MAX_BYTES,
+            truncate=True,
         )
         r.raise_for_status()
         text = r.text
         return text if len(text) > 500 else None
-    except requests.RequestException as e:
+    except requests.RequestException as e:  # includes a refused hop (FetchBlocked)
         logger.debug("requests fetch failed %s: %s", url[:80], e)
         return None
 
@@ -81,7 +92,13 @@ def _playwright_fetch_html(url: str, timeout_ms: int = 65000) -> str | None:
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     )
     from backend.scanner.http_fetch import playwright_proxy_kwargs
+    from backend.utils.guarded_fetch import FetchBlocked, check_first_hop
 
+    try:
+        check_first_hop(url)
+    except FetchBlocked as e:
+        logger.info("gap_fill: browser fetch refused for %s: %s", url[:80], e)
+        return None
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, **playwright_proxy_kwargs())
@@ -150,7 +167,7 @@ def _fetch_listing_html_via_chain(url: str) -> str | None:
 
     from backend.scanner.browser_gate import browser_allowed
 
-    fetchers = [ImpersonatingFetcher(), _RequestsListingFetcher()]
+    fetchers = [ImpersonatingFetcher(guarded=True), _RequestsListingFetcher()]
     if browser_allowed():
         fetchers.append(_PlaywrightListingFetcher())
     chain = ScraperChain(fetchers=fetchers, extractors=[])

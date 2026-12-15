@@ -33,6 +33,7 @@ Public API
 from __future__ import annotations
 
 import os
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -88,8 +89,16 @@ def open_url(req_or_url: Any, timeout: float | None = None):
 
     Drop-in for ``urllib.request.urlopen(req, timeout=...)``. Raises the same
     exceptions on connection/proxy failure, so existing try/except handlers keep
-    working unchanged.
+    working unchanged. A URL whose scheme is not http(s), or whose host is, or resolves
+    to, a non-global address is refused first with ``urllib.error.URLError`` (only the
+    first URL is judged; the opener follows redirects itself).
     """
+    from backend.utils.guarded_fetch import FetchBlocked, check_first_hop
+
+    try:
+        check_first_hop(getattr(req_or_url, "full_url", None) or str(req_or_url))
+    except FetchBlocked as exc:
+        raise urllib.error.URLError(f"destination refused: {exc}") from exc
     opener = proxied_opener()
     if timeout is None:
         return opener.open(req_or_url)

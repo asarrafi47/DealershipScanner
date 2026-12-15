@@ -24,7 +24,12 @@ from backend.utils.field_clean import clean_car_row_dict
 
 # Next.js/RSC pages carry most cards inside JS string payloads where quotes are
 # escaped (data-vin=\"…\"): Quantum renders 9 cards as DOM and 199 as RSC data.
-_VIN_ATTR_RE = re.compile(r"<([a-zA-Z][\w-]*)\b([^>]*?)\bdata-vin=\\?[\"']([A-HJ-NPR-Z0-9]{17})\\?[\"']([^>]*)>", re.I)
+# The attribute gaps stop at the next ``<`` and are bounded: an unbounded ``[^>]*`` made a
+# page of repeated ``<a `` openers cost time quadratic in its length (every opener scanned
+# on to the end of the page before failing).
+_VIN_ATTR_RE = re.compile(
+    r"<([a-zA-Z][\w-]*)\b([^<>]{0,4000}?)\bdata-vin=\\?[\"']([A-HJ-NPR-Z0-9]{17})\\?[\"']([^<>]{0,4000})>", re.I
+)
 _ATTR_RE = re.compile(r"\b(data-[\w-]+|href|src)=\\?[\"']([^\"'\\]*)\\?[\"']", re.I)
 _SLUG_RE = re.compile(r"/(new|used|certified|pre-owned)[-_]?(?:cars?|vehicles?|inventory)?[-/]+([A-Za-z]+)[-/]+([A-Za-z0-9]+)[-/]+((?:19|20)\d{2})\b", re.I)
 _YEAR_MAKE_MODEL_RE = re.compile(r"\b((?:19|20)\d{2})\s+([A-Z][A-Za-z-]+)\s+([A-Za-z0-9 .-]{1,40}?)(?:\s{2,}|$|\s+(?:for sale|[\|•·]))", re.I)

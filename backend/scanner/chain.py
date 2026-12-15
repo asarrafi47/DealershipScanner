@@ -189,6 +189,10 @@ class ScraperChain:
 # ---------------------------------------------------------------------------
 
 
+# Decoded bytes a guarded fetch keeps of one page (cut at the cap).
+_GUARDED_HTML_MAX_BYTES = 8 * 1024 * 1024
+
+
 class ImpersonatingFetcher(Fetcher):
     """
     Plain HTTP with a real browser's TLS fingerprint.
@@ -216,8 +220,11 @@ class ImpersonatingFetcher(Fetcher):
     # Ordered by observed hit rate.
     PROFILES = IMPERSONATE_PROFILES
 
-    def __init__(self, timeout_s: float = 25.0):
+    def __init__(self, timeout_s: float = 25.0, guarded: bool = False):
         self.timeout_s = timeout_s
+        # guarded: the URL came from data (a listing's own link), so every hop is
+        # vetted and pinned and the body is capped (``utils.guarded_fetch``).
+        self.guarded = guarded
         self._winning: dict[str, str] = {}
 
     def available(self) -> bool:
@@ -236,6 +243,11 @@ class ImpersonatingFetcher(Fetcher):
 
         cffi_requests = client.import_curl_cffi()
         proxies = client.scanner_proxies()
+        if self.guarded:
+            from backend.utils.guarded_fetch import GuardedCurl, vet_destination
+
+            vet_destination(url)  # one clear refusal instead of one per signature
+            cffi_requests = GuardedCurl(cffi_requests, max_bytes=_GUARDED_HTML_MAX_BYTES)
 
         host = self._host(url)
         # Try the signature that already worked for this host first.

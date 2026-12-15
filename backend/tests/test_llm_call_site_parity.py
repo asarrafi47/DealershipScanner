@@ -357,6 +357,9 @@ def _run(site: str, scenario: str, monkeypatch: pytest.MonkeyPatch) -> dict[str,
     monkeypatch.setitem(sys.modules, "anthropic", rec.sdk_module())
     monkeypatch.setattr("requests.post", rec.post)
     monkeypatch.setattr("requests.get", _image_get)
+    # The interior-vision download goes through the guarded fetch (address check, byte
+    # cap), not requests.get; it answers with the same JPEG.
+    monkeypatch.setattr("backend.scanner.post_scan.pipeline._download_interior_image", lambda url: _jpeg_bytes())
     monkeypatch.setattr("backend.vision.claude_rate_limit.acquire_vision_slot", lambda *a, **k: None)
     monkeypatch.setattr("time.sleep", lambda *_a, **_k: None)
     try:

@@ -71,6 +71,10 @@ _MT_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 _MAX_UPLOAD_BYTES = int(os.environ.get("DEALER_UPLOAD_MAX_BYTES", str(8 * 1024 * 1024)))
 _MAX_FILES_PER_REQUEST = int(os.environ.get("DEALER_UPLOAD_MAX_FILES", "8"))
 _MAX_GALLERY_IMAGES = int(os.environ.get("DEALER_GALLERY_MAX_IMAGES", "24"))
+# Per dealer account: total bytes kept under UPLOAD_ROOT/<user id>, and upload requests a minute.
+_DEALER_UPLOAD_QUOTA_BYTES = int(os.environ.get("DEALER_UPLOAD_QUOTA_BYTES", str(500 * 1024 * 1024)))
+_DEALER_UPLOAD_RPM = int(os.environ.get("RATE_LIMIT_DEALER_UPLOAD_PER_MIN", "30"))
+_MT_PIL_FORMAT = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
 _DEALER_VIN_RPM = int(os.environ.get("RATE_LIMIT_DEALER_VIN_PER_MIN", "20"))
 _DEALER_AUTH_RPM = int(os.environ.get("RATE_LIMIT_DEALER_AUTH_PER_MIN", "20"))
 _MIN_DEALER_PASSWORD = Config.MIN_PASSWORD_LENGTH
@@ -310,6 +314,45 @@ def _vehicle_upload_dir(user_id: int, vehicle_id: int) -> Path:
     return p
 
 
+def _dealer_upload_bytes(user_id: int) -> int:
+    """Bytes already stored for one dealer account (all vehicles)."""
+    total = 0
+    root = UPLOAD_ROOT / str(user_id)
+    for dirpath, _dirs, names in os.walk(root):
+        for n in names:
+            try:
+                total += os.stat(os.path.join(dirpath, n)).st_size
+            except OSError:
+                continue
+    return total
+
+
+def _image_upload_problem(data: bytes, mime: str) -> str | None:
+    """Why *data* is not the image its declared type says, as a sentence for the dealer; ``None`` if it is.
+
+    The content is read, not just the client-declared type: the leading bytes must be
+    an image of that type, and (where Pillow is installed) the file must open, verify,
+    and declare a pixel grid under the shared cap.
+    """
+    from backend.utils.image_limits import open_image_capped, sniff_image_mime
+
+    if sniff_image_mime(data) != mime:
+        return "Skipped a file whose content is not the image type it claims."
+    try:
+        im = open_image_capped(data)
+    except ImportError:
+        return None
+    if im is None:
+        return "Skipped an unreadable or oversized image."
+    if im.format != _MT_PIL_FORMAT.get(mime):
+        return "Skipped a file whose content is not the image type it claims."
+    try:
+        im.verify()
+    except Exception:  # noqa: BLE001 - any decoder error means a damaged file
+        return "Skipped a damaged image."
+    return None
+
+
 def _safe_upload_basename(name: str) -> str | None:
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
@@ -406,12 +449,16 @@ def inventory_upload_photos(vehicle_id: int):
     if not files:
         flash("Choose one or more images.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
+    if not allow_request(f"dealer_upload:{uid}", max_events=_DEALER_UPLOAD_RPM, window_seconds=60.0):
+        flash("Too many uploads. Try again in a minute.", "error")
+        return redirect(url_for("dealer_portal.inventory_listings"))
     gallery = list(car.get("gallery") or [])
     if len(gallery) >= _MAX_GALLERY_IMAGES:
         flash("Gallery is full; delete images before adding more.", "error")
         return redirect(url_for("dealer_portal.inventory_listings"))
     saved = 0
     upload_dir = _vehicle_upload_dir(uid, vehicle_id)
+    stored_bytes = _dealer_upload_bytes(uid)
     for i, f in enumerate(files):
         if saved >= _MAX_FILES_PER_REQUEST:
             break
@@ -426,16 +473,23 @@ def inventory_upload_photos(vehicle_id: int):
         ext = _MT_EXT.get(mt)
         if not ext:
             continue
+        # Read at most one byte past the limit, so an oversized file is refused before
+        # anything is written.
+        data = f.stream.read(_MAX_UPLOAD_BYTES + 1)
+        if len(data) > _MAX_UPLOAD_BYTES:
+            flash("An image exceeded the size limit and was discarded.", "error")
+            continue
+        problem = _image_upload_problem(data, mt)
+        if problem:
+            flash(problem, "error")
+            continue
+        if stored_bytes + len(data) > _DEALER_UPLOAD_QUOTA_BYTES:
+            flash("Your photo storage limit is reached; delete photos before adding more.", "error")
+            break
         fname = secrets.token_urlsafe(16).replace("-", "")[:24] + ext
         dest = upload_dir / fname
-        f.save(dest)
-        try:
-            if dest.stat().st_size > _MAX_UPLOAD_BYTES:
-                dest.unlink(missing_ok=True)
-                flash("An image exceeded the size limit and was discarded.", "error")
-                continue
-        except OSError:
-            _log.warning("Could not stat uploaded file %s", dest)
+        dest.write_bytes(data)
+        stored_bytes += len(data)
         rel = f"/dealer-uploads/{uid}/{vehicle_id}/{fname}"
         gallery.append(rel)
         saved += 1
