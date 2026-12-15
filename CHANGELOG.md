@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.5.78] - 2026-12-15
+
+- **Car page spacing, on phone and on desktop (no migration, no flag).** The owner reported that spacing is messed up on individual listings.
+  - **Phone and small-tablet layout, now in `dev`.** The 1.5.66 / 1.5.67 phone layout (PR #83, mobile-only partials `css/18-mobile-shell.css` to `css/24-mobile-auth.css`, the audit harness in `scripts/mobile_audit/`, `docs/MOBILE_BROWSER.md`) had been open and green since 2026-11-30 but never merged, so the live site still had the old phone styles: the menu button sat on top of "Back to results", Save, Compare and Share stacked at odd widths, and a dead gap opened above "At a glance". It is merged here (conflicts were only `VERSION` and `CHANGELOG.md`; the two older entries for 1.5.66 and 1.5.67 are below). Re-proved on current `dev`: every page and state at 1280, 1440 and 1920 px is pixel-identical to `dev` (222 of 222) before the two desktop edits below.
+  - **Desktop, approved by the owner on 2026-12-15 (`03-car-page.css` only).** The Specs tab's "Full specifications" grid had no gap between its columns, so a right-aligned value ran into the next column's label ("2018MAKE", "188,681 miENGINE"); it now has a 40 px column gutter (rows stay flush). The estimated-MSRP line ("Est. MSRP range: ...") and the dealer-listed MSRP line ("+$1,896 over MSRP") inherited the big price's `letter-spacing: -0.035em` and read as "Est.MSRP range:$43,799"; they now use normal tracking. A second pixel run shows the only desktop screenshots that changed are the Specs tab of the car page at 1280, 1440 and 1920 px (the fictional test cars carry no MSRP line; those two lines were checked on real listings).
+  - Tests: `backend/tests/test_car_page_spacing.py` pins the gutter and the two letter-spacing resets (and that the price figure itself stays tight); `test_mobile_css_guard.py` still holds the mobile partials to phone and tablet widths.
+
 ## [1.5.77] - 2026-12-15
 
 - **Privacy page retention text, and a guarded `vars` action in the release workflow (no migration; phone sign-in stays off until the owner variables and a contact line are set).**
