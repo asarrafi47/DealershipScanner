@@ -103,6 +103,12 @@ def provider_name() -> str:
     return _env("AUTH_PHONE_PROVIDER").lower() or PROVIDER_TWILIO
 
 
+def fake_provider_opted_in() -> bool:
+    """``AUTH_PHONE_ALLOW_FAKE_PROVIDER``: the explicit opt-in the fake provider needs on a Railway deploy
+    (a dev service). Without it the registry refuses the fake there even when FLASK_ENV is not production."""
+    return _env("AUTH_PHONE_ALLOW_FAKE_PROVIDER").lower() in _TRUE
+
+
 def allowed_countries() -> frozenset[str]:
     """``SMS_ALLOWED_COUNTRIES``: comma-separated ISO region codes, default ``US``."""
     raw = _env("SMS_ALLOWED_COUNTRIES")

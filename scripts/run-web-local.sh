@@ -20,5 +20,6 @@ if ! pg_isready -h 127.0.0.1 -p 5432 -U dealership -d dealership >/dev/null 2>&1
   exit 1
 fi
 
-exec "$ROOT/.venv/bin/gunicorn" -w 1 --threads 4 -b "0.0.0.0:${PORT}" \
+# Loopback only: this script runs FLASK_ENV=development with an unencrypted users DB.
+exec "$ROOT/.venv/bin/gunicorn" -w 1 --threads 4 -b "127.0.0.1:${PORT}" \
   --timeout 120 backend.main:app

@@ -320,7 +320,7 @@ Merge rules for parallel sessions: regenerate `app_surface.json` last after reba
 - **Steps:**
   1. Release as `docs/RELEASING.md` says; apply the C1 and S5 migrations to production first; confirm `GUNICORN_WORKERS=1`.
   2. Chat limits first (C-cards): watch the admin usage page for a week with the default numbers; set the dollar cap from real numbers; set the model provider's spend limit.
-  3. Dev service with `AUTH_PHONE_PROVIDER=fake`: click through the pages on a phone.
+  3. Dev service with `AUTH_PHONE_PROVIDER=fake` (on Railway this also needs `AUTH_PHONE_ALLOW_FAKE_PROVIDER=1`): click through the pages on a phone.
   4. Dev service with real Twilio and Turnstile variables and `AUTH_PHONE_ALLOWED_NUMBERS` set to the owner's own number: sign up, sign in, sign out, change number, five wrong codes, the 60-second resend wait, a VoIP number refused, a non-US number refused; check Twilio's usage page shows exactly the sends you made and the cost matches about 6 cents each.
   5. Production, flag on with the allow-list of two or three people and a lower number than launch: `SMS_DAILY_SEND_CAP=10` and `SMS_DAILY_SPEND_CAP_CENTS=100` (alert at 5): one week of nightly summaries.
   6. Go to the first-month launch numbers (30 a day, alert at 15, 3 dollars a day: the code defaults, so unset the two variables or set 30 and 300), remove the allow-list; send the claim-link announcement in batches the new-number pool can absorb (about 10 a day), or raise `SMS_NEW_NUMBER_SHARE_PCT` for that week; 300 sends and 15 dollars a day are only later targets the owner may choose after a month of real numbers; announce the change to existing users with the claim link (S11) and keep the staff page for admins and dealers.

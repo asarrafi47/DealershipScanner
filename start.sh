@@ -4,7 +4,9 @@
 # Prerequisite: the web app must already be listening on PORT (default 5001).
 # The tunnel serves the public site, so the app must run under gunicorn — never
 # the Werkzeug dev server in run.py. In another terminal:
-#   python3 -m gunicorn -w 1 --threads 4 -b 0.0.0.0:5001 backend.main:app
+#   python3 -m gunicorn -w 1 --threads 4 -b 127.0.0.1:5001 backend.main:app
+# The tunnel connects to 127.0.0.1, so gunicorn binds loopback only. For a physical device on
+# the LAN (ios/README.md) set BIND_ALL=1 to bind all interfaces instead.
 #
 # Optional: START_WEB=1 ./start.sh  — also launch gunicorn if nothing is listening yet.
 set -e
@@ -21,6 +23,11 @@ fi
 export PYTHONPATH="${SCRIPT_DIR}/backend${PYTHONPATH:+:${PYTHONPATH}}"
 
 PORT="${PORT:-5001}"
+if [ "${BIND_ALL:-0}" = "1" ]; then
+    BIND_HOST="0.0.0.0"
+else
+    BIND_HOST="127.0.0.1"
+fi
 TUNNEL_NAME="${CLOUDFLARED_TUNNEL_NAME:-sarraficars}"
 PUBLIC_URL="${PUBLIC_SITE_URL:-https://sarraficars.com}"
 
@@ -55,12 +62,12 @@ _start_web_if_requested() {
     if [ "${START_WEB:-0}" != "1" ]; then
         echo "[start] ERROR: No web server on http://127.0.0.1:${PORT}"
         echo "[start] Start the app in another terminal, then re-run ./start.sh:"
-        echo "        python3 -m gunicorn -w 1 --threads 4 -b 0.0.0.0:${PORT} backend.main:app"
+        echo "        python3 -m gunicorn -w 1 --threads 4 -b ${BIND_HOST}:${PORT} backend.main:app"
         echo "[start] Or start both here: START_WEB=1 ./start.sh"
         exit 1
     fi
     echo "[start] START_WEB=1 — launching gunicorn on port $PORT..."
-    python3 -m gunicorn -w 1 --threads 4 -b "0.0.0.0:${PORT}" \
+    python3 -m gunicorn -w 1 --threads 4 -b "${BIND_HOST}:${PORT}" \
         --timeout 120 --graceful-timeout 30 \
         backend.main:app &
     SERVER_PID=$!

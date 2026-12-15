@@ -1,6 +1,8 @@
 # Dependabot version updates (security updates are enabled separately in the
 # repository settings). PRs target dev, never main: main moves only by
-# fast-forward to a tagged release (docs/RELEASING.md).
+# fast-forward to a tagged release (docs/RELEASING.md). Every block waits 7 days
+# before proposing a new release (cooldown), so a freshly published version has
+# time to be pulled or flagged before it is proposed here.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -8,6 +10,8 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       pip-minor-and-patch:
@@ -21,6 +25,8 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
 
   # Actions are pinned by commit SHA with the version in a comment; Dependabot
@@ -30,7 +36,19 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       actions:
         patterns: ["*"]
+
+  # Base images of Dockerfile.web, Dockerfile.scanner and Dockerfile.discovery.
+  - package-ecosystem: docker
+    directory: "/"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3

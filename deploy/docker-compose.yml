@@ -38,7 +38,8 @@ services:
       # moves its data if anyone needs it).
       - postgres18_data:/var/lib/postgresql
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Loopback only: the superuser password above is a well-known local default.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dealership -d dealership"]
       interval: 5s
@@ -53,7 +54,7 @@ services:
       dockerfile: Dockerfile.web
     image: dealership-web:dev
     ports:
-      - "${WEB_PORT:-8000}:8000"
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

@@ -4,6 +4,20 @@ backend/node_modules/
 .env.docker-local
 *.log
 
+# Credential files and dumps: never commit (.env.example is the tracked template)
+.env.*
+!.env.example
+*.pem
+*.p8
+*.key
+*.dump
+*.sql.gz
+*.har
+
+# Xcode per-user state (developer account name, local paths, open files)
+xcuserdata/
+*.xcuserstate
+
 # Runtime / local app SQLite (paths configurable via USERS_DB_PATH, INVENTORY_DB_*, etc.)
 # Reference DBs under data/ remain tracked. Untrack with: git rm --cached <path>
 /users.db

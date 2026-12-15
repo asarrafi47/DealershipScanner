@@ -42,6 +42,24 @@ def _pg_conn():
     return connect()
 
 
+# Exact placeholder values (compared case-insensitively) that production refuses for
+# ADMIN_PASSWORD: the development default and the template values shipped in the repo.
+_PLACEHOLDER_ADMIN_PASSWORDS = frozenset({"changeme", "change_me", "change-me", "password"})
+
+
+def _assert_admin_password_not_placeholder(plain: str) -> None:
+    """Production refuses the development default and template placeholders as ADMIN_PASSWORD.
+
+    Only the exact placeholder values are refused (no length rule), and the error never echoes
+    the password.
+    """
+    if plain.strip().lower() in _PLACEHOLDER_ADMIN_PASSWORDS:
+        raise RuntimeError(
+            "FLASK_ENV=production refuses a placeholder ADMIN_PASSWORD (such as 'changeme'); "
+            "set a long random ADMIN_PASSWORD for /dev admin bootstrap."
+        )
+
+
 def _env_admin() -> tuple[str, str, str]:
     user = (os.environ.get("ADMIN_USERNAME") or "admin").strip() or "admin"
     email = (os.environ.get("ADMIN_EMAIL") or "admin@localhost").strip() or "admin@localhost"
@@ -57,6 +75,8 @@ def _pg_seed_env_admin(cur, *, force_password: bool) -> None:
                 "FLASK_ENV=production requires ADMIN_PASSWORD to be set for /dev admin bootstrap."
             )
         plain = "changeme"
+    elif is_production_env():
+        _assert_admin_password_not_placeholder(plain)
     cur.execute("SELECT 1 FROM admin_users WHERE lower(username) = lower(%s)", (user,))
     existing = cur.fetchone()
     cur.execute(
@@ -232,6 +252,11 @@ def init_admin_db() -> None:
             raise RuntimeError(
                 "FLASK_ENV=production requires ADMIN_PASSWORD to be set for /dev admin bootstrap."
             )
+        try:
+            _assert_admin_password_not_placeholder(default_pw_plain)
+        except RuntimeError:
+            conn.close()
+            raise
     else:
         default_pw_plain = (os.environ.get("ADMIN_PASSWORD") or "changeme").strip() or "changeme"
     default_pw = hash_password(default_pw_plain)

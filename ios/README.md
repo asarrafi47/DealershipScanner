@@ -36,7 +36,7 @@ Set your Team → **⌘R**.
 | **Debug** | `http://127.0.0.1:5001` (run `./start.sh` at repo root) |
 | **Release** | `https://sarraficars.com` |
 
-Physical device (Debug): set `SARRAFI_API_BASE_URL` in `Resources/Info.plist` to `http://<your-mac-lan-ip>:5001`. LAN HTTP may require an ATS exception for that IP, or use an HTTPS tunnel to production.
+Physical device (Debug): set `SARRAFI_API_BASE_URL` in `Resources/Info.plist` to `http://<your-mac-lan-ip>:5001`. LAN HTTP may require an ATS exception for that IP, or use an HTTPS tunnel to production. The local web server binds loopback only; to reach it from a device, start it on all interfaces on purpose (`BIND_ALL=1 START_WEB=1 ./start.sh`, or `PUBLIC=1 python run.py`) and only on a network you trust.
 
 ## APIs
 
