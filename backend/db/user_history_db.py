@@ -171,6 +171,45 @@ def record_compare_session(user_id: int, car_ids: list[int]) -> None:
         conn.close()
 
 
+COMPARE_SESSIONS_RETENTION_DAYS = 400
+
+
+def purge_old_compare_sessions(
+    days: int = COMPARE_SESSIONS_RETENTION_DAYS, batch: int = 5000
+) -> int:
+    """Delete ``compare_sessions`` older than *days*, in batches (one commit per batch).
+
+    Returns the number of rows deleted; never raises. Nothing schedules this yet: it is
+    meant to be called from a cron or post-scan step once the window is confirmed.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    size = max(1, int(batch))
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    total = 0
+    try:
+        conn = get_users_conn()
+        try:
+            while True:
+                cur = conn.execute(
+                    "DELETE FROM compare_sessions WHERE id IN "
+                    "(SELECT id FROM compare_sessions WHERE compared_at < ? LIMIT ?)",
+                    (cutoff, size),
+                )
+                n = int(cur.rowcount or 0)
+                conn.commit()
+                total += n
+                if n < size:
+                    break
+        finally:
+            conn.close()
+    except Exception:
+        _log.warning("purge_old_compare_sessions failed", exc_info=True)
+    return total
+
+
 def _compared_ids(conn, user_id: int, limit: int) -> list[int]:
     rows = conn.execute(
         "SELECT car_id FROM car_compare_history "

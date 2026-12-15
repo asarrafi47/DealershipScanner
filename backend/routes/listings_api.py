@@ -805,7 +805,9 @@ def api_search_smart():
         return jsonify({"ok": False, "error": "payload_too_large"}), 413
 
     data = request.get_json() or {}
-    q = (data.get("query") or data.get("q") or "").strip()[:_SMART_QUERY_MAX_LEN]
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    q = str(data.get("query") or data.get("q") or "").strip()[:_SMART_QUERY_MAX_LEN]
     filters = parse_natural_query(q)
     from backend.utils.hybrid_search import hybrid_smart_search
 
@@ -917,9 +919,11 @@ def api_toggle_save(car_id):
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     uid = int(uid)
-    if not get_car_by_id(car_id, include_inactive=False):
-        return jsonify({"ok": False, "error": "not_found"}), 404
     currently_saved = is_car_saved(uid, car_id)
+    # Only a NEW save needs a live listing: a car that sold or was delisted stays in the
+    # saved list, so un-saving it must keep working (it used to 404 and could never leave).
+    if not currently_saved and not get_car_by_id(car_id, include_inactive=False):
+        return jsonify({"ok": False, "error": "not_found"}), 404
     if currently_saved:
         unsave_car(uid, car_id)
     else:
@@ -970,7 +974,9 @@ def api_saved_searches_create():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True)
-    filters = _clean_saved_search_filters((body or {}).get("filters"))
+    if not isinstance(body, dict):
+        body = {}  # a list or scalar body has no filters: the 400 below, not an AttributeError
+    filters = _clean_saved_search_filters(body.get("filters"))
     if filters is None:
         return jsonify({"ok": False, "error": "filters_required"}), 400
     try:
@@ -1057,6 +1063,8 @@ def api_hidden_dealers_add():
     if not uid:
         return jsonify({"ok": False, "error": "not_logged_in"}), 401
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
     dealer_id = _clean_dealer_id_param(body.get("dealer_id"))
     if not dealer_id:
         return jsonify({"ok": False, "error": "dealer_id_required"}), 400

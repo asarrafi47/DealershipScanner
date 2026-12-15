@@ -90,6 +90,19 @@ _generation = 0
 _redis_skip_until: dict[int, float] = {}
 
 _REDIS_HIT = "hit"
+
+# The in-process answer cache gets one entry per signed-in user and was only ever pruned by a
+# revoke; above this many entries the expired ones are dropped (it is only a cache: Postgres
+# stays the authority).
+_CACHE_MAX_ENTRIES = 20000
+
+
+def _prune_cache_locked(now: float) -> None:
+    """Drop expired answers (call with ``_lock`` held); if the cache is still full, empty it."""
+    for uid in [u for u, (stored_at, _v) in _cache.items() if now - stored_at >= CACHE_SECONDS_SHOPPER]:
+        del _cache[uid]
+    if len(_cache) >= _CACHE_MAX_ENTRIES:
+        _cache.clear()
 _REDIS_MISS = "miss"  # Redis answered and has no fresh value: ask Postgres
 _REDIS_OFF = "off"  # unset, breaker open or an error: the pre-R4 path (in-process cache, Postgres)
 _NONE_MARK = "-"
@@ -260,6 +273,8 @@ def get_valid_after(user_id: int, *, strict: bool) -> float | None:
     with _lock:
         fresh = gen == _generation
         if fresh:
+            if len(_cache) >= _CACHE_MAX_ENTRIES:
+                _prune_cache_locked(now)
             _cache[uid] = (now, value)
     # A read slower than the strict window is not shared: a revoke may have landed (and its
     # protective key expired) while it ran, and another process's write is invisible here.

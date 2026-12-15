@@ -665,6 +665,133 @@ def test_list_script_refuses_without_a_database_address(monkeypatch, capsys):
 
 
 # ---------------------------------------------------------------------------
+# Editing a saved vehicle: a blank field is a removal (WEB-08)
+# ---------------------------------------------------------------------------
+
+
+def _flashes(client) -> list:
+    with client.session_transaction() as sess:
+        return list(sess.get("_flashes") or [])
+
+
+def _edit_form(**over: str) -> dict:
+    """What the portal's prefilled edit form submits: every field, blank when empty."""
+    form = {
+        "title": "2003 Honda Accord", "year": "2003", "make": "Honda", "model": "Accord",
+        "trim": "", "price": "", "mileage": "", "transmission": "", "drivetrain": "",
+        "fuel_type": "", "exterior_color": "", "interior_color": "", "cylinders": "",
+        "body_style": "", "engine_description": "", "stock_number": "", "notes": "",
+    }
+    form.update(over)
+    return form
+
+
+def test_edit_form_blank_values_remove_the_stored_values(
+    app_factory, sqlite_inventory, fake_turnstile, settings_rows, portal_db
+):
+    """A seller who empties trim, price, stock # and notes and saves gets those values removed,
+    in the portal and on the synced public row, instead of "Vehicle updated." and no change."""
+    from backend.db import dealer_portal_db as ddb
+
+    app = app_factory(MARKETPLACE_POSTING_ENABLED="1").app
+    dealer = _user("editlot1", "dealership_owner")
+    vid = ddb.insert_vehicle(dealer, {"vin": _VIN_A, "year": 2003, "make": "Honda", "model": "Accord"})
+    with app.test_client() as c:
+        _sign_in(c, dealer)
+        _post(c, f"/inventory/{vid}/update", _edit_form(
+            trim="WRONGTRIM", price="9999", stock_number="S1", notes="stale note", mileage="120000"))
+        saved = ddb.get_vehicle(dealer, vid)
+        assert (saved["trim"], saved["price"], saved["stock_number"], saved["notes"]) == (
+            "WRONGTRIM", 9999.0, "S1", "stale note")
+        public = _car(_VIN_A)
+        assert public["trim"] == "WRONGTRIM" and public["price"] == 9999
+
+        c.get("/inventory/listings")  # drain the first save's flash
+        _post(c, f"/inventory/{vid}/update", _edit_form(mileage="120000"))  # trim/price/stock #/notes blank
+        flashes = _flashes(c)
+    after = ddb.get_vehicle(dealer, vid)
+    assert after["trim"] is None and after["price"] is None
+    assert after["stock_number"] is None and after["notes"] is None
+    assert after["mileage"] == 120000  # a value still in the form is kept
+    assert after["make"] == "Honda" and after["model"] == "Accord"  # required fields stay
+    public = _car(_VIN_A)
+    assert public["trim"] is None and public["price"] is None
+    assert public["stock_number"] is None and public["description"] is None
+    assert public["mileage"] == 120000 and public["make"] == "Honda"
+    assert ("success", "Vehicle updated.") in flashes
+
+
+def test_edit_form_leaves_a_field_it_does_not_submit_alone(
+    app_factory, sqlite_inventory, fake_turnstile, settings_rows, portal_db
+):
+    from backend.db import dealer_portal_db as ddb
+
+    app = app_factory(MARKETPLACE_POSTING_ENABLED="1").app
+    dealer = _user("editlot2", "dealership_owner")
+    vid = ddb.insert_vehicle(dealer, {"vin": _VIN_B, "make": "Honda", "trim": "EX", "price": 9000.0})
+    with app.test_client() as c:
+        _sign_in(c, dealer)
+        _post(c, f"/inventory/{vid}/update", {"stock_number": "S9"})  # only one field is posted
+    after = ddb.get_vehicle(dealer, vid)
+    assert after["trim"] == "EX" and after["price"] == 9000.0 and after["stock_number"] == "S9"
+
+
+def test_edit_form_says_so_when_nothing_changed(
+    app_factory, sqlite_inventory, fake_turnstile, settings_rows, portal_db
+):
+    from backend.db import dealer_portal_db as ddb
+
+    app = app_factory(MARKETPLACE_POSTING_ENABLED="1").app
+    dealer = _user("editlot3", "dealership_owner")
+    vid = ddb.insert_vehicle(dealer, {"vin": _VIN_C, "year": 2003, "make": "Honda", "model": "Accord",
+                                      "title": "2003 Honda Accord", "price": 9000.0})
+    with app.test_client() as c:
+        _sign_in(c, dealer)
+        _post(c, f"/inventory/{vid}/update", _edit_form(price="9000"))
+        assert ("info", "No changes to save.") in _flashes(c)
+        c.get("/inventory/listings")  # drain
+        _post(c, f"/inventory/{vid}/update", _edit_form(price="9100"))
+        flashes = _flashes(c)
+    assert ("success", "Vehicle updated.") in flashes
+    assert ("info", "No changes to save.") not in flashes
+
+
+def test_edit_form_blank_numbers_and_text_that_is_not_a_number(
+    app_factory, sqlite_inventory, fake_turnstile, settings_rows, portal_db
+):
+    from backend.db import dealer_portal_db as ddb
+
+    app = app_factory(MARKETPLACE_POSTING_ENABLED="1").app
+    dealer = _user("editlot4", "dealership_owner")
+    vid = ddb.insert_vehicle(dealer, {"vin": _VIN_A, "make": "Honda", "model": "Accord",
+                                      "mileage": 50000, "cylinders": 4, "price": 8000.0})
+    with app.test_client() as c:
+        _sign_in(c, dealer)
+        _post(c, f"/inventory/{vid}/update", _edit_form(mileage="", cylinders="four", price="abc"))
+    after = ddb.get_vehicle(dealer, vid)
+    assert after["mileage"] is None  # blank removes it
+    assert after["cylinders"] == 4 and after["price"] == 8000.0  # junk text is ignored, not stored
+
+
+def test_clearing_a_value_only_touches_this_sellers_public_row(
+    site, sqlite_inventory
+):
+    from backend.dealer.portal_sync import clear_portal_vehicle_public_fields
+
+    seller = _user("editlot5", "dealership_owner")
+    sqlite_inventory.add_cars([
+        {"vin": _VIN_A, "dealer_id": f"dealer-portal-{seller}", "price": 100, "trim": "EX"},
+        {"vin": _VIN_B, "dealer_id": "some-scanned-dealer", "price": 200, "trim": "LX"},
+    ])
+    clear_portal_vehicle_public_fields(seller, _VIN_A, ["price", "trim"])
+    clear_portal_vehicle_public_fields(seller, _VIN_B, ["price", "trim"])  # not this seller's row
+    clear_portal_vehicle_public_fields(seller, _VIN_A, ["vin", "dealer_id"])  # not a clearable column
+    a, b = _car(_VIN_A), _car(_VIN_B)
+    assert a["price"] is None and a["trim"] is None and a["dealer_id"] == f"dealer-portal-{seller}"
+    assert b["price"] == 200 and b["trim"] == "LX"
+
+
+# ---------------------------------------------------------------------------
 # Postgres tier: the grandfather rule and the script on the real schema
 # ---------------------------------------------------------------------------
 

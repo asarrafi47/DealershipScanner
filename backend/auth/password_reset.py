@@ -150,7 +150,7 @@ def complete_password_reset(*, token: str, new_password: str) -> tuple[bool, str
         profile.get("username") or "user",
         profile.get("email") or "user@local",
         new_password,
-        min_password_len=8,
+        min_password_len=Config.MIN_PASSWORD_LENGTH,
     )
     if fmt_err:
         return False, fmt_err

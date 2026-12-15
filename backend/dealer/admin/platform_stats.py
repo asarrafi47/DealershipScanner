@@ -137,11 +137,12 @@ def platform_health() -> dict[str, Any]:
         health["active_jobs"] = sum(
             1 for j in jobs if (j.get("status") or "") in ("queued", "running")
         )
+        # Failures are listed on their own: counted inside the 50 newest jobs of any status they
+        # were missed once more than 50 jobs had run since (the queue returns 100 at most).
+        cutoff = _iso_day_ago()
+        failed_jobs = list_recent_jobs(limit=100, status="failed")
         health["failed_jobs_24h"] = sum(
-            1
-            for j in jobs
-            if (j.get("status") or "") == "failed"
-            and (j.get("finished_at") or "") >= _iso_day_ago()
+            1 for j in failed_jobs if (j.get("finished_at") or "") >= cutoff
         )
         catalog = list_dealer_catalog(limit=500)
         health["catalog_dealers"] = len(catalog)
@@ -163,7 +164,9 @@ def platform_health() -> dict[str, Any]:
 def _iso_day_ago() -> str:
     from datetime import datetime, timedelta, timezone
 
-    return (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d")
+    # The same format ``finish_job`` writes to ``dealer_jobs.finished_at`` (``isoformat()``,
+    # UTC), so the string comparison is exact. A bare date made the window 24 to 48 hours.
+    return (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
 
 
 def build_platform_dashboard(*, usage_audience: str = "all", usage_days: int = 30) -> dict[str, Any]:

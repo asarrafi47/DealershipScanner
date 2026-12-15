@@ -1,4 +1,3 @@
-import sqlite3
 import threading
 import time
 from functools import lru_cache
@@ -14,7 +13,39 @@ __all__ = [
     "_user_dict_from_row",
     "_user_row_is_active",
     "_schedule_password_rehash",
+    "is_db_error",
+    "is_integrity_error",
+    "is_operational_error",
 ]
+
+
+def _class_named(exc: BaseException, name: str, module_prefixes: tuple[str, ...] = ()) -> bool:
+    for cls in type(exc).__mro__:
+        if cls.__name__ == name and (
+            not module_prefixes or cls.__module__.split(".")[0] in module_prefixes
+        ):
+            return True
+    return False
+
+
+# Production users.db is opened through sqlcipher3, whose exception classes are NOT
+# subclasses of sqlite3's, so ``except sqlite3.IntegrityError`` / ``OperationalError`` /
+# ``Error`` never match there. Match by class name instead (the convention of
+# ``admin_users_db``), which covers sqlite3, sqlcipher3 and the Postgres drivers alike
+# without importing a second driver.
+def is_integrity_error(exc: BaseException) -> bool:
+    """True for a unique/constraint violation from any DB-API driver."""
+    return _class_named(exc, "IntegrityError")
+
+
+def is_operational_error(exc: BaseException) -> bool:
+    """True for a lock/timeout/missing-object error from any DB-API driver."""
+    return _class_named(exc, "OperationalError")
+
+
+def is_db_error(exc: BaseException) -> bool:
+    """True for any ``sqlite3`` / ``sqlcipher3`` error (the ``Error`` family)."""
+    return _class_named(exc, "Error", ("sqlite3", "sqlcipher3"))
 
 
 def get_conn():
@@ -97,7 +128,9 @@ def _schedule_password_rehash(user_id: int, password: str, stored_hash: str) -> 
                 conn.commit()
                 conn.close()
                 return
-            except sqlite3.OperationalError as ex:
+            except Exception as ex:
+                if not is_operational_error(ex):
+                    raise
                 if "locked" not in str(ex).lower() or attempt >= 5:
                     return
                 time.sleep(0.08 * (attempt + 1))

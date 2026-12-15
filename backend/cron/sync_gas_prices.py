@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -510,12 +511,21 @@ def build_payload() -> dict[str, Any]:
 
 def write_payload(payload: dict[str, Any]) -> Path:
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = OUTPUT_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    tmp_path.replace(OUTPUT_PATH)
+    # A per-call temp name, so two concurrent writers never share (and one never consumes)
+    # the other's temp file before the atomic replace.
+    tmp_path = OUTPUT_PATH.with_name(f"{OUTPUT_PATH.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp_path.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        tmp_path.replace(OUTPUT_PATH)
+    except BaseException:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
     return OUTPUT_PATH
 
 

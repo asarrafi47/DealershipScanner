@@ -627,8 +627,10 @@ def api_car_chat(car_id: int):
         pass
 
     body = request.get_json() or {}
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
 
-    message = (body.get("message") or body.get("q") or "").strip()
+    message = str(body.get("message") or body.get("q") or "").strip()
     if not message:
         return jsonify({"ok": False, "error": "message_required"}), 400
     if len(message) > Config.CHAT_MAX_MESSAGE_CHARS:

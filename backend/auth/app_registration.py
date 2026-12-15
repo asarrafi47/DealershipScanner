@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
-
-from backend.db.users_db import save_user, user_exists_by_email, user_exists_by_username
+from backend.db.users_db import is_integrity_error, save_user, user_exists_by_email, user_exists_by_username
 from backend.utils.registration_validation import (
     normalize_registration_email,
     normalize_registration_username,
@@ -59,7 +57,10 @@ def register_general_app_user(
 
     try:
         uid = save_user(username_n, email_n, password, role=ROLE_GENERAL, org_id=None)
-    except sqlite3.IntegrityError:
+    except Exception as ex:
+        # By class name: SQLCipher's IntegrityError is not a sqlite3.IntegrityError.
+        if not is_integrity_error(ex):
+            raise
         return (
             None,
             "duplicate_user",

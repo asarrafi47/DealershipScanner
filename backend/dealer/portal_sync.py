@@ -312,6 +312,52 @@ def sync_portal_vehicle_to_public_listings(user_id: int, vehicle: dict[str, Any]
     return SYNC_PUBLISHED
 
 
+# Portal field -> public ``cars`` column, for the values a seller may remove (WEB-08).
+_CLEARABLE_PUBLIC_COLUMNS = {
+    "year": "year",
+    "mileage": "mileage",
+    "price": "price",
+    "trim": "trim",
+    "transmission": "transmission",
+    "drivetrain": "drivetrain",
+    "fuel_type": "fuel_type",
+    "exterior_color": "exterior_color",
+    "interior_color": "interior_color",
+    "cylinders": "cylinders",
+    "body_style": "body_style",
+    "engine_description": "engine_description",
+    "stock_number": "stock_number",
+    "notes": "description",
+}
+
+
+def clear_portal_vehicle_public_fields(user_id: int, vin: str, fields: list[str]) -> None:
+    """NULL the named portal fields on this seller's public ``cars`` row.
+
+    ``upsert_vehicles`` keeps a stored value when the incoming one is empty, so a value the
+    seller removed in the portal would otherwise stay on the public listing. Touches only the
+    row stamped with THIS caller's own portal dealer_id (exact match) and only the whitelisted
+    columns named in *fields*. Never raises.
+    """
+    v = str(vin or "").strip()
+    cols = [_CLEARABLE_PUBLIC_COLUMNS[f] for f in fields if f in _CLEARABLE_PUBLIC_COLUMNS]
+    if not v or not cols:
+        return
+    try:
+        from backend.db.repositories.base_repo import db_conn
+
+        sets = ", ".join(f"{c} = NULL" for c in dict.fromkeys(cols))
+        with db_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                f"UPDATE cars SET {sets} WHERE UPPER(TRIM(vin)) = ? AND dealer_id = ?",
+                (v.upper(), dealer_portal_dealer_id(user_id)),
+            )
+            conn.commit()
+    except Exception:
+        _log.exception("dealer-portal sync: failed to clear fields on vin=%s", v)
+
+
 def remove_portal_vehicle_from_public_listings(vin: str, user_id: int) -> None:
     """Retire (not delete) the public ``cars`` row for a deleted portal vehicle.
 

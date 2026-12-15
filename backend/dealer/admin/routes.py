@@ -154,12 +154,22 @@ def admin_home():
     return render_template("admin/dashboard.html", dash=dash, scans=scans)
 
 
+def _int_arg(name: str, default: int) -> int:
+    """An integer query argument; a missing or malformed value falls back to *default*."""
+    try:
+        return int(request.args.get(name) or default)
+    except (TypeError, ValueError):
+        return default
+
+
 @store_admin_bp.route("/inventory")
 def admin_inventory():
     p = _session_profile()
     assert p
-    page = int(request.args.get("page") or 1)
-    per_page = int(request.args.get("per_page") or 40)
+    # Clamped here exactly as ``list_inventory_rows`` clamps (per_page 5..100, page >= 1), so
+    # the page size used for ``total_pages`` and the pager is the one that was queried.
+    page = max(1, min(1_000_000, _int_arg("page", 1)))
+    per_page = max(5, min(100, _int_arg("per_page", 40)))
     sort = (request.args.get("sort") or "scraped_at").strip()
     direction = (request.args.get("dir") or "desc").strip()
     q = (request.args.get("q") or "").strip()
@@ -276,7 +286,7 @@ def admin_inventory_review(car_id: int):
 def admin_inventory_export():
     p = _session_profile()
     assert p
-    rows = invq.export_inventory_rows(p, limit=int(request.args.get("limit") or 5000))
+    rows = invq.export_inventory_rows(p, limit=_int_arg("limit", 5000))
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(

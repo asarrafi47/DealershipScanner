@@ -219,7 +219,10 @@ def _reco_refresh_async(user_id: int, limit: int, geo_kw: dict, key: tuple) -> b
     """Start ONE background rebuild for *key* (no-op while one runs). True if started."""
     with _reco_guard:
         if len(_reco_refreshers) >= 500:
-            _reco_refreshers.clear()
+            # Only finished refreshers: clearing a running one let a second rebuild start
+            # for the same key.
+            for k in [k for k, r in _reco_refreshers.items() if not r.running()]:
+                del _reco_refreshers[k]
         refresher = _reco_refreshers.setdefault(key, BackgroundRefresher(f"home-reco-{key[0]}"))
     return refresher.kick(lambda: _reco_build_and_store(user_id, limit, geo_kw, key))
 
@@ -256,10 +259,18 @@ def _recommendations_for_user(
     if state == "miss":
         with _reco_guard:
             lock = _reco_build_locks.setdefault(key, threading.Lock())
-        with lock:
-            state, rows, heading = _reco_lookup(key)
-            if state == "miss":
-                rows, heading = _reco_build_and_store(user_id, limit, geo_kw, key)
+        try:
+            with lock:
+                state, rows, heading = _reco_lookup(key)
+                if state == "miss":
+                    rows, heading = _reco_build_and_store(user_id, limit, geo_kw, key)
+        finally:
+            # One lock per (user, limit, geo) key would otherwise accumulate forever. A
+            # caller still waiting on this lock object re-reads the cache under it, so
+            # dropping the dict entry cannot start a second build for a stored key.
+            with _reco_guard:
+                if _reco_build_locks.get(key) is lock:
+                    del _reco_build_locks[key]
     return (list(rows) if serialize else len(rows)), dict(heading)
 
 
@@ -286,11 +297,24 @@ def _recommendations_for_user_uncached(
     if not viewed_cars and not compared_cars:
         return (0 if not serialize else []), default_heading
 
+    # History still tells us which makes/models the shopper likes (``seen_mm`` below), but a
+    # car that sold or was delisted links to a 404 page, and one from a dealership the shopper
+    # hid must not come back through the "recently viewed" fill, so neither is a candidate row.
+    hidden_ids = {
+        str(d).strip().lower()
+        for d in (geo_kw.get("exclude_dealer_ids") or ())
+        if str(d).strip()
+    }
     by_id: dict[int, dict] = {}
     for c in viewed_cars + compared_cars:
         cid = c.get("id")
-        if cid is not None:
-            by_id[int(cid)] = c
+        if cid is None:
+            continue
+        if c.get("listing_active") in (0, "0", False):
+            continue
+        if hidden_ids and str(c.get("dealer_id") or "").strip().lower() in hidden_ids:
+            continue
+        by_id[int(cid)] = c
 
     seen_mm = _make_model_pairs_from_cars(viewed_cars)
     seen_keys = {(m.lower(), d.lower()) for m, d in seen_mm}

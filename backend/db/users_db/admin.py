@@ -1,7 +1,7 @@
 from backend.utils.phone_placeholder import is_placeholder_email
 
 from ._common import _users_select_columns, get_conn
-from .accounts import delete_user_by_email, save_user, user_exists_by_username
+from .accounts import delete_user_core, save_user, user_exists_by_username
 from .auth import clear_user_password_reset_token, reset_user_password
 from .schema import sync_env_admin_user_row
 
@@ -487,7 +487,10 @@ def delete_user_by_id(user_id: int, *, allow_env_admin: bool = False) -> tuple[b
     email = str(row[0] or "").strip()
     if not email:
         return False, "User not found."
-    if delete_user_by_email(email):
+    # By id, not by email: the email lookup can resolve to a different account (legacy
+    # databases may hold case-variant duplicate emails), which would delete the wrong
+    # user and skip the env-admin check above for the row actually removed.
+    if delete_user_core(uid):
         return True, None
     return False, "Could not delete user."
 

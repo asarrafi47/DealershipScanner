@@ -381,6 +381,18 @@ def generate_json(prompt: str, schema: dict, *, system: str | None = None, model
 # already running (started by hand or by another app) is left alone on exit.
 
 _managed_proc: subprocess.Popen | None = None
+_shutdown_hook_registered = False
+
+
+def _register_shutdown_hook() -> None:
+    """Register ``shutdown_managed_server`` with atexit once per process."""
+    global _shutdown_hook_registered
+    if _shutdown_hook_registered:
+        return
+    import atexit
+
+    atexit.register(shutdown_managed_server)
+    _shutdown_hook_registered = True
 
 
 def server_reachable(timeout_s: float = 1.5) -> bool:
@@ -425,13 +437,14 @@ def ensure_server_running(wait_s: float = 15.0) -> bool:
     except OSError as exc:
         logger.warning("local_llm: failed to start ollama serve: %s", exc)
         return False
+    # Registered as soon as the child exists, not only once it answers: a slow first start
+    # (model load) that outlasts ``wait_s`` used to leave an orphaned ``ollama serve`` that
+    # nothing would ever stop. The process stays tracked, so a late start is still used.
+    _register_shutdown_hook()
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         if server_reachable(timeout_s=1.0):
             logger.info("local_llm: started managed ollama serve (pid %s)", _managed_proc.pid)
-            import atexit
-
-            atexit.register(shutdown_managed_server)
             return True
         if _managed_proc.poll() is not None:
             logger.warning("local_llm: ollama serve exited immediately (code %s)", _managed_proc.returncode)

@@ -319,8 +319,14 @@ def api_auth_login():
     if not allow_request(f"login:{_login_ip_key(ip)}", max_events=Config.RATE_LIMIT_LOGIN_PER_MIN, window_seconds=60.0):
         return jsonify({"ok": False, "error": "rate_limited"}), 429
     data = request.get_json(silent=True) or {}
-    login_input = (data.get("login") or "").strip()
-    attempts = submitted_password_attempts(data.get("password"))
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    login_raw = data.get("login") or ""
+    password_raw = data.get("password") or ""
+    if not isinstance(login_raw, str) or not isinstance(password_raw, str):
+        return jsonify({"ok": False, "error": "bad_request"}), 400
+    login_input = login_raw.strip()
+    attempts = submitted_password_attempts(password_raw)
     if not login_input or not attempts:
         return jsonify({"ok": False, "error": "missing_credentials"}), 400
     slot = _reserve_login_slot(login_input)

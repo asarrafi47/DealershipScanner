@@ -724,6 +724,11 @@ def _spawn_facet_options_rebuild(token: Any) -> None:
             try:
                 facets = _build_filter_options_uncached()
             except Exception:
+                # Keep serving the old facets, and bump the build clock anyway: without
+                # it a failing rebuild is retried on every request instead of at the
+                # throttled interval (the grid-cars rebuild above does the same).
+                _log.warning("facet options rebuild failed", exc_info=True)
+                _facet_options_built_at = _facet_clock()
                 return
             _facet_options_cache_token = token
             _facet_options_cache_value = facets
