@@ -25,6 +25,7 @@ from backend.scanner.loop.config import (
     REASON_MAX_CHARS,
 )
 from backend.scanner.loop.scrub import clean_line
+from backend.utils.outbound_url import destination_host_blocked
 
 REJECT_CODES = (
     "schema", "unknown_dealer", "do_not_scan", "recipe_only_not_revived", "too_many_dealers", "blocked_egress",
@@ -185,7 +186,7 @@ def parse_request(raw) -> dict:
 
 
 def url_ok(url) -> bool:
-    """https only, a public-looking DNS name, no userinfo, port 443 or none, at most 2,048 characters."""
+    """https only, a public-looking DNS name (no IP literal in any spelling), no userinfo, port 443 or none, at most 2,048 characters."""
     if not isinstance(url, str) or not url or len(url) > 2048 or _CTRL_RE.search(url):
         return False
     try:
@@ -207,7 +208,28 @@ def url_ok(url) -> bool:
         pass
     if not _HOST_RE.fullmatch(host):  # needs a dot: a single-label host is refused
         return False
+    last_label = host.rsplit(".", 1)[-1]
+    if last_label.isdigit() or re.fullmatch(r"0x[0-9a-f]*", last_label):  # no TLD is all digits: an IPv4 spelling
+        return False
+    if destination_host_blocked(host):  # private-use names and anything else the shared host rule refuses, no DNS
+        return False
     return not any(host.endswith(suffix) or host == suffix[1:] for suffix in _BAD_SUFFIXES)
+
+
+def host_in(host, domains) -> bool:
+    """True when *host* is one of *domains* or a subdomain of one (whole labels only)."""
+    h = str(host or "").lower().rstrip(".")
+    return bool(h) and any(h == d or h.endswith("." + d) for d in (str(x).lower().strip(".") for x in domains) if d)
+
+
+def hosts_outside(proposal, domains) -> list:
+    """The hosts of the proposal's recipe URLs that are not in *domains* (or a subdomain of one)."""
+    out = []
+    for row in proposal.get("recipes") or ():
+        host = urlsplit(row["url"]).hostname or ""
+        if not host_in(host, domains) and host not in out:
+            out.append(host)
+    return out
 
 
 def _check_recipe(row, dealer_id) -> None:

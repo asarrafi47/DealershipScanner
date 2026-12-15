@@ -273,7 +273,11 @@ def process(clone: Path, ledger_path: Path, config, ctx: dict, executors: dict, 
         try:
             if request["proposal"]:
                 proposal = req.parse_proposal(_read_regular(clone / request["proposal"], MAX_PROPOSAL_BYTES), dealers[0])
-            state, code, detail = executors[kind](name, request, proposal)
+            if proposal is not None and _recipe_host_refused(proposal, dealers[0], ctx):
+                state, code, detail = "rejected", "blocked_egress", (
+                    "a recipe URL is not on the dealer's site or on a host the stored recipes already use")
+            else:
+                state, code, detail = executors[kind](name, request, proposal)
         except (req.ParseError, OSError):
             state, code, detail = "rejected", "schema", "the proposal is missing or does not parse"
         except Exception as exc:  # noqa: BLE001
@@ -283,6 +287,17 @@ def process(clone: Path, ledger_path: Path, config, ctx: dict, executors: dict, 
         counts["ran"] += 1
     write_fix_cycles(clone, events, config, now)
     return counts
+
+
+def _recipe_host_refused(proposal, dealer_id, ctx) -> bool:
+    """True when a recipe of *proposal* points at a host that is neither the dealer's own site nor a host some
+    stored recipe already uses. Applies when the wrapper supplies ``ctx["recipe_hosts"]`` (``{dealer_id: domains}``)
+    and ``ctx["platform_hosts"]``: a replay sends the recipe's headers and body to that host from Railway's egress."""
+    bound = ctx.get("recipe_hosts")
+    if bound is None:
+        return False
+    allowed = set(bound.get(dealer_id) or ()) | set(ctx.get("platform_hosts") or ())
+    return bool(req.hosts_outside(proposal, allowed))
 
 
 def _reject(clone, name, kind, dealers, code, detail, now, log, tick_id, sha, per_dealer=None):

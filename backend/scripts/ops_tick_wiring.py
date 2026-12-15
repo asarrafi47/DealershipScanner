@@ -190,6 +190,52 @@ def read_hints() -> dict:
     return out
 
 
+def site_domain(url) -> str:
+    """The host of a roster site URL without a leading ``www.``; empty when it has none."""
+    from urllib.parse import urlsplit
+
+    try:
+        host = (urlsplit(str(url or "").strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def stored_recipe_hosts() -> set:
+    """Every host a stored recipe's URL names, in one query. A read failure is logged and reads as none, so a
+    proposal is then held to the dealer's own site."""
+    from urllib.parse import urlsplit
+
+    try:
+        from backend.db.inventory_db import get_conn
+
+        conn = get_conn()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT recipes_json FROM dealer_recipes WHERE recipes_json IS NOT NULL")
+            rows = cur.fetchall()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("tick: stored recipe hosts unreadable, proposals are held to the dealer's site: %s",
+                       type(exc).__name__)
+        return set()
+    hosts = set()
+    for (raw,) in rows:
+        try:
+            parsed = json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            continue
+        for row in parsed if isinstance(parsed, list) else ():
+            try:
+                host = (urlsplit(str(row.get("url") or "")).hostname or "").lower().rstrip(".")
+            except (AttributeError, ValueError):
+                continue
+            if host:
+                hosts.add(host)
+    return hosts
+
+
 def build(env, config, clone: Path):
     """``(io, probe_rescan, ctx)`` for ``ops_tick.main``."""
     from backend.scanner import manifest
@@ -198,5 +244,7 @@ def build(env, config, clone: Path):
     by_id = {str(d["dealer_id"]): d for d in roster if d.get("dealer_id")}
     ids = set(by_id)
     ctx = {"manifest_ids": ids, "do_not_scan": manifest.load_do_not_scan_ids(),
-           "recipe_only_not_revived": set(), "blocked": blocked_dealers(ids)}
+           "recipe_only_not_revived": set(), "blocked": blocked_dealers(ids),
+           "recipe_hosts": {d: {site_domain(row.get("url"))} - {""} for d, row in by_id.items()},
+           "platform_hosts": stored_recipe_hosts()}
     return RealIO(env, by_id), (lambda kind, dealers: scan(env, kind, dealers)), ctx

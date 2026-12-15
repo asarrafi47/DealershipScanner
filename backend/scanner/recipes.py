@@ -57,6 +57,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlsplit, urlunparse
 
 from backend.scanner.net import client as net_client
+from backend.utils.guarded_fetch import FetchBlocked
 
 logger = logging.getLogger("scanner")
 
@@ -1283,6 +1284,11 @@ def _url_for_page(recipe: EndpointRecipe, page_index: int) -> str:
 # Cloudflare and Akamai use 403; DataDome and some Akamai configs use 405/429.
 _TLS_FINGERPRINT_STATUSES = net_client.TLS_FINGERPRINT_STATUSES
 
+# A replay response is read through these limits (decoded bytes, and total read time), so a
+# feed that never ends or expands without bound cannot hold the scan's memory or its time.
+_REPLAY_MAX_BYTES = 16 * 1024 * 1024
+_REPLAY_DEADLINE_S = 90.0
+
 
 def _replay_proxy_kwargs() -> dict[str, Any]:
     """``{"proxies": ...}`` when SCANNER_HTTP_PROXY (or HTTPS_PROXY/HTTP_PROXY) is set, else
@@ -1320,7 +1326,7 @@ def _replay_impersonated(
         cffi_requests, req_url, method=recipe.method, via_get=recipe.method == "GET",
         profiles=net_client.IMPERSONATE_PROFILES,
         accept=lambda r: r.status_code == 200, on_error=_failed,
-        timeout=_REPLAY_TIMEOUT_S, **send_kwargs,
+        timeout=_REPLAY_TIMEOUT_S, max_bytes=_REPLAY_MAX_BYTES, deadline_s=_REPLAY_DEADLINE_S, **send_kwargs,
     )
     if got.response is not None:
         resp, profile = got.response, got.profile
@@ -1360,17 +1366,21 @@ def _replay_request(
         headers["Content-Type"] = "application/json"
     payload = json.dumps(body) if body is not None else None
 
+    limits = {"max_bytes": _REPLAY_MAX_BYTES, "deadline_s": _REPLAY_DEADLINE_S}
     try:
         if recipe.method == "GET":
             resp = net_client.send(
                 requests, "GET", req_url, via_get=True, headers=headers, timeout=_REPLAY_TIMEOUT_S,
-                **_replay_proxy_kwargs(),
+                **limits, **_replay_proxy_kwargs(),
             )
         else:
             resp = net_client.send(
                 requests, recipe.method, req_url, via_get=False, headers=headers,
-                data=payload, timeout=_REPLAY_TIMEOUT_S, **_replay_proxy_kwargs(),
+                data=payload, timeout=_REPLAY_TIMEOUT_S, **limits, **_replay_proxy_kwargs(),
             )
+    except FetchBlocked as e:  # refused address, or a body over the limits: no second attempt
+        logger.warning("Recipe replay refused (%s): %s", recipe.url[:80], str(e)[:150])
+        return 0, None
     except requests.RequestException as e:
         logger.debug("Recipe replay request failed (%s): %s", recipe.url[:80], str(e)[:150])
         return _replay_impersonated(recipe, req_url, headers, payload)

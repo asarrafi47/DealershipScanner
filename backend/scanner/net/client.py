@@ -28,6 +28,7 @@ The proxy plumbing for urllib (``open_url``) stays in
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from types import ModuleType
@@ -147,16 +148,37 @@ def scanner_proxies() -> dict[str, str] | None:
 # ── Sending ──────────────────────────────────────────────────────────────────
 
 
-def send(lib: Any, method: str, url: str, *, via_get: bool, **kwargs: Any) -> Any:
+def send(
+    lib: Any, method: str, url: str, *, via_get: bool, max_bytes: int | None = None,
+    deadline_s: float | None = None, **kwargs: Any,
+) -> Any:
     """One request through *lib* (``curl_cffi.requests`` or ``requests``).
 
     *via_get* calls ``lib.get(url, ...)``; otherwise ``lib.request(method, url, ...)``.
     *kwargs* go through untouched, so a call site sends exactly the keyword set it
     names (no defaults are added here).
+
+    The URL is checked first (``guarded_fetch.check_first_hop``): a scheme other than
+    http(s), or a host that is, or resolves to, a non-global address, raises
+    ``FetchBlocked`` before anything is sent. The client follows redirects itself, so
+    only the first hop is judged here.
+
+    *max_bytes* reads the body as a stream through that decoded-byte cap (and
+    *deadline_s*, a total read time); a longer body raises ``FetchTooLarge``. Without it
+    the call is exactly as before.
     """
-    if via_get:
-        return lib.get(url, **kwargs)
-    return lib.request(method, url, **kwargs)
+    from backend.utils import guarded_fetch
+
+    guarded_fetch.check_first_hop(url)
+    deadline = None
+    if max_bytes is not None:
+        kwargs["stream"] = True
+        if deadline_s is not None:
+            deadline = time.monotonic() + deadline_s
+    resp = lib.get(url, **kwargs) if via_get else lib.request(method, url, **kwargs)
+    if max_bytes is not None:
+        guarded_fetch.read_capped(resp, max_bytes, deadline=deadline)
+    return resp
 
 
 @dataclass

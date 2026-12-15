@@ -192,6 +192,32 @@ def sticker_preview_dpi() -> int:
     return max(120, min(300, dpi))
 
 
+# The stored PDF can come from a dealer-supplied URL, and a page's size is whatever its
+# MediaBox says, so the render is bounded: a page side over _STICKER_PREVIEW_MAX_SIDE_PT
+# is not rendered, and the DPI is lowered until the bitmap is at most
+# _STICKER_PREVIEW_MAX_PIXELS (a Letter page at 200 dpi is 3.7 MP, so real stickers are
+# untouched).
+_STICKER_PREVIEW_MAX_SIDE_PT = 3000.0
+_STICKER_PREVIEW_MAX_PIXELS = 25_000_000
+_STICKER_PREVIEW_MIN_DPI = 36
+
+
+def _clamped_preview_dpi(width_pt: float, height_pt: float, dpi: int) -> int | None:
+    """*dpi*, lowered so a *width_pt* x *height_pt* page renders to at most
+    ``_STICKER_PREVIEW_MAX_PIXELS``; ``None`` when the page is empty, oversized or would
+    need a DPI below ``_STICKER_PREVIEW_MIN_DPI``."""
+    try:
+        w, h = float(width_pt), float(height_pt)
+    except (TypeError, ValueError):
+        return None
+    if not (0 < w <= _STICKER_PREVIEW_MAX_SIDE_PT and 0 < h <= _STICKER_PREVIEW_MAX_SIDE_PT):
+        return None  # also False for NaN
+    pixels = w * h * (dpi / 72.0) ** 2
+    if pixels > _STICKER_PREVIEW_MAX_PIXELS:
+        dpi = int(dpi * (_STICKER_PREVIEW_MAX_PIXELS / pixels) ** 0.5)
+    return dpi if dpi >= _STICKER_PREVIEW_MIN_DPI else None
+
+
 def ensure_sticker_preview_png(local_pdf: Path, *, dpi: int | None = None) -> Path | None:
     """Render page 1 of the stored Monroney PDF to PNG for in-page display."""
     if not local_pdf.is_file():
@@ -221,6 +247,10 @@ def ensure_sticker_preview_png(local_pdf: Path, *, dpi: int | None = None) -> Pa
         doc = fitz.open(str(local_pdf))
         try:
             page = doc[0]
+            render_dpi = _clamped_preview_dpi(page.rect.width, page.rect.height, render_dpi)
+            if render_dpi is None:
+                logger.warning("Window sticker preview skipped for %s: page size out of range", local_pdf)
+                return None
             pix = page.get_pixmap(dpi=render_dpi, alpha=False)
             png_path.write_bytes(pix.tobytes("png"))
         finally:

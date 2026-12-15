@@ -40,6 +40,8 @@ from html import unescape
 from typing import NamedTuple
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
+import requests
+
 from backend.utils.outbound_url import (
     destination_host_blocked_after_dns as _destination_host_blocked,
 )
@@ -256,40 +258,41 @@ def duckduckgo_html_result_links(
 _MAX_FETCH_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Re-validate the destination host on every redirect hop (blocks SSRF via 30x)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        host = (urlparse(newurl).hostname or "").strip()
-        if not host or _destination_host_blocked(host):
-            raise urllib.error.URLError(f"blocked redirect host: {host!r}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
-
-
 def fetch_page_text_http(url: str, *, timeout_sec: int = 20) -> tuple[str, str]:
     """
-    Fetch *url* with urllib and return ``(title, plain_text)``.
+    Fetch *url* over HTTP and return ``(title, plain_text)``.
 
     Strips scripts/styles/tags; not suitable for heavy JS SPAs but fast for guides.
+    The URL comes from a search result, so every hop (the first request and each
+    redirect) is vetted against the shared address rule, the connection is pinned to
+    the vetted address, and the body is read through a byte cap and a deadline
+    (``guarded_fetch.guarded_get``). A refused hop raises ``urllib.error.URLError``.
     """
+    from backend.utils.guarded_fetch import FetchBlocked, guarded_get
+
     host = (urlparse(url).hostname or "").strip()
     if not host or _destination_host_blocked(host):
         raise urllib.error.URLError(f"blocked host: {host!r}")
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": _USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml",
-            "Accept-Language": "en-US,en;q=0.9",
-        },
-    )
-    with _SAFE_OPENER.open(req, timeout=timeout_sec) as resp:
-        raw = resp.read(_MAX_FETCH_BYTES + 1)
-    if len(raw) > _MAX_FETCH_BYTES:
-        raw = raw[:_MAX_FETCH_BYTES]
+    try:
+        resp = guarded_get(
+            url,
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            timeout=timeout_sec,
+            max_bytes=_MAX_FETCH_BYTES,
+            max_redirects=5,
+            deadline_s=max(30.0, float(timeout_sec) * 3),
+            truncate=True,
+        )
+        resp.raise_for_status()
+    except FetchBlocked as exc:
+        raise urllib.error.URLError(f"blocked fetch: {exc}") from exc
+    except requests.RequestException as exc:
+        raise urllib.error.URLError(str(exc)) from exc
+    raw = resp.content
     html = raw.decode("utf-8", errors="replace")
     title_m = re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
     title = unescape(re.sub(r"\s+", " ", title_m.group(1))).strip() if title_m else ""
