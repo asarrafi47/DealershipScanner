@@ -641,3 +641,66 @@ def test_a_flood_of_code_guesses_is_turned_away_before_the_vendor_and_spends_no_
     clear_rate_limit_state()  # a minute later
     assert _verify(client).status_code == 302  # the throttled request did not spend the code or an attempt
     assert _me(client).status_code == 200
+
+
+# ----------------------------------------------------------------- open to everyone (owner, 2026-12-15)
+
+
+def _number(i: int) -> str:
+    """A fictional US test number, +1 202 555 0100 plus ``i`` (all different, all of the allowed country)."""
+    return "(202) 555-%04d" % (100 + i)
+
+
+def _start_from_network(app, i: int, number: str):
+    """A start from a visitor on their own /24 network (a different one for each ``i``)."""
+    return _start(_client(app, f"10.{i}.0.7"), number)
+
+
+def test_a_visitor_who_starts_at_register_signs_up_by_phone_and_the_second_visit_signs_in_again(phone_app, pg_db):
+    """"Get started" is /register. With phone sign-up open it leads with the phone link, and that path makes the account."""
+    visitor = _client(phone_app.app)
+    page = visitor.get("/register").get_data(as_text=True)
+    link = re.search(r'<a href="([^"]+)" class="rgs-submit rgs-submit--link">Sign up with your phone number</a>', page)
+    assert link, "the phone sign-up link is missing from /register"
+    assert visitor.get(link.group(1)).status_code == 200
+
+    done = _sign_in(visitor)
+    assert done.status_code == 302 and done.headers["Location"].endswith("/home")
+    me = _me(visitor).get_json()
+    assert me["ok"] is True and me["user"]["role"] == "general_user"
+    home = visitor.get("/home").get_data(as_text=True)  # a new person is not greeted with a generated handle
+    assert "Welcome" in home and "Welcome back, user-" not in home and "user-1-" not in home
+    assert [(r[2], r[3]) for r in _identities(pg_db)] == [(E164_A, "active")]
+
+    returning = _client(phone_app.app, "127.0.0.2")
+    assert _sign_in(returning).status_code == 302
+    assert _me(returning).get_json()["user"]["id"] == me["user"]["id"]
+    assert len(_identities(pg_db)) == 1
+
+
+def test_the_launch_defaults_let_fifteen_new_numbers_a_day_in_and_then_say_busy(phone_app, pg_db):
+    """30 texts a day, half for new numbers: the 16th new number of the day is told to try after midnight.
+    Why the owner raises SMS_DAILY_SEND_CAP and SMS_NEW_NUMBER_SHARE_PCT before an open launch."""
+    for i in range(15):
+        started = _start_from_network(phone_app.app, i, _number(i))
+        assert started.status_code == 303, (i, started.get_data(as_text=True)[:300])
+    sixteenth = _start_from_network(phone_app.app, 15, _number(15))
+    assert sixteenth.status_code == 429
+    assert "busy right now" in sixteenth.get_data(as_text=True)
+    assert len(registry.get_provider().outbox) == 15  # the refusal is a ledger row, not a text
+    assert _send_count(pg_db) == 16
+
+
+def test_the_open_profile_lets_a_busy_day_of_new_numbers_in_from_many_networks(phone_app, pg_db, monkeypatch):
+    """With the limits of ``docs/auth_sms/OPEN_TO_EVERYONE.md`` (``OPEN_PROFILE``), 40 new numbers on 40 different
+    networks all get a code, and the 16th is not turned away the way it is at the launch defaults."""
+    from backend.scripts.phone_signup_preflight import OPEN_PROFILE
+
+    for name, value in OPEN_PROFILE:
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("SMS_PREPAID_CENTS", "100000")
+    for i in range(40):
+        started = _start_from_network(phone_app.app, i, _number(i))
+        assert started.status_code == 303, (i, started.get_data(as_text=True)[:300])
+    assert _send_count(pg_db) == 40
+    assert len(registry.get_provider().outbox) == 40

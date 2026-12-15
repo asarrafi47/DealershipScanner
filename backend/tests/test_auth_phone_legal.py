@@ -79,16 +79,47 @@ def test_legal_approved_only_on_exact_version(monkeypatch: pytest.MonkeyPatch) -
     assert legal.legal_approved() is True
 
 
+def _without_owner_text(missing: list[str]) -> list[str]:
+    """The draft pages still carry bracketed owner notes; those are checked on their own below."""
+    return [m for m in missing if not m.startswith("owner text left")]
+
+
 def test_missing_legal_pages_without_app_checks_templates_only() -> None:
     # The support contact is the config check's job (SUPPORT_CONTACT in missing_for_production).
-    assert legal.missing_legal_pages() == []
+    assert _without_owner_text(legal.missing_legal_pages()) == []
 
 
 def test_missing_legal_pages_with_app(monkeypatch: pytest.MonkeyPatch) -> None:
     from backend.main import app
 
     monkeypatch.setenv("SUPPORT_CONTACT", "help@example.com")
-    assert legal.missing_legal_pages(app) == []
+    assert _without_owner_text(legal.missing_legal_pages(app)) == []
+
+
+def test_owner_notes_found_in_the_shipped_drafts_and_named_by_file_and_line_only() -> None:
+    notes = legal.owner_notes()  # empty once the owner's answers are in the text; the checks below then hold trivially
+    assert all(name.endswith(".html") for name, _n, _t in notes)
+    assert all(text.startswith("[") and text.endswith("]") and "owner" in text.lower() for _f, _n, text in notes)
+    named = [m for m in legal.missing_legal_pages() if m.startswith("owner text left")]
+    assert len(named) == len(notes)
+    # file and line only: the sentence itself is never in a boot log line
+    assert all("confirms" not in m and "[" not in m for m in named)
+
+
+def test_owner_notes_clear_once_the_text_has_the_owners_answers(tmp_path) -> None:
+    for template, _endpoint in legal.LEGAL_PAGES:
+        (tmp_path / template).write_text("<p>Final text. Logs are kept 14 days.</p>\n", encoding="utf-8")
+    assert legal.owner_notes(tmp_path) == []
+    (tmp_path / "privacy.html").write_text(
+        "<p>Kept 30 days.</p>\n<p>Backups: [The owner states the backup retention.]</p>\n", encoding="utf-8"
+    )
+    assert legal.owner_notes(tmp_path) == [("privacy.html", 2, "[The owner states the backup retention.]")]
+
+
+def test_owner_text_is_not_found_in_ordinary_brackets(tmp_path) -> None:
+    for template, _endpoint in legal.LEGAL_PAGES:
+        (tmp_path / template).write_text("<p>See [section 4] and the car's owner (you).</p>\n", encoding="utf-8")
+    assert legal.owner_notes(tmp_path) == []
 
 
 def test_missing_legal_pages_names_missing_endpoints_and_templates(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

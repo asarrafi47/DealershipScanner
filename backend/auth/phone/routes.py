@@ -566,6 +566,12 @@ def render_login_entry():
     """``/login`` while the flag is on: the phone page. A POST (an old form) never reads a password."""
     if request.method == "POST":
         return redirect(url_for("login_page"), 303)
+    from backend.auth import oauth_link
+
+    if oauth_link.pending_link_notice():
+        # A Google or Apple sign-in waits for its account's password (backend.auth.oauth_link): only the
+        # password form can finish it, and it shows the notice. The phone page has neither.
+        return redirect(url_for("staff_login_page"), 303)
     error = None
     if request.args.get("_error", "") == "session_expired":
         error = SESSION_EXPIRED_MESSAGE

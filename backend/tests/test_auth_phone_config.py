@@ -49,6 +49,7 @@ def _full_production(mp, **override):
         "TWILIO_API_KEY_SECRET": "keysecret-test",
         "TWILIO_VERIFY_SERVICE_SID": "VAtest",
         "SUPPORT_CONTACT": "help@sarraficars.example",
+        "TRUST_PROXY_HEADERS": "1",  # production is always behind Cloudflare and Railway (soft problem otherwise)
     }
     values.update(override)
     for k, v in values.items():

@@ -204,6 +204,51 @@ test("the number form is refused until the box is ticked, then goes through once
     assert.equal(send.getAttribute("aria-disabled"), "false");
 });
 
+// ---------------------------------------------------------------- a tap before the person check has a token
+
+function widgetPage(tokenValue) {
+    const widget = makeEl("widget");
+    const field = makeEl("token");
+    field.value = tokenValue;
+    return numberPage({
+        els: {
+            "ph-start-form": {},
+            "ph-consent": { checked: true },
+            "ph-send": { text: "Text me a code", attrs: { "aria-disabled": "false" } },
+            "ph-status": { text: "" },
+        },
+        selectors: { ".cf-turnstile": widget, 'input[name="cf-turnstile-response"]': tokenValue === null ? null : field },
+    });
+}
+
+test("a tap before the person check has a token waits, says so, and sends nothing", () => {
+    const page = widgetPage(null); // the widget is on the page but has not made its response field yet
+    const { "ph-start-form": form, "ph-send": send, "ph-status": status } = page.els;
+    const ev = form.fire("submit");
+    assert.equal(ev.defaultPrevented, true);
+    assert.match(status.textContent, /has not finished/);
+    assert.equal(send.textContent, "Text me a code", "the button is not spent");
+    assert.equal(send.getAttribute("aria-disabled"), "false");
+});
+
+test("an empty response field counts as not finished; a filled one goes through and clears the sentence", () => {
+    const empty = widgetPage("");
+    assert.equal(empty.els["ph-start-form"].fire("submit").defaultPrevented, true);
+    assert.match(empty.els["ph-status"].textContent, /has not finished/);
+
+    const ready = widgetPage("token-from-cloudflare");
+    ready.els["ph-status"].textContent = "The check that you are a person has not finished.";
+    const ev = ready.els["ph-start-form"].fire("submit");
+    assert.equal(ev.defaultPrevented, false);
+    assert.equal(ready.els["ph-status"].textContent, "");
+    assert.equal(ready.els["ph-send"].textContent, "Sending…");
+});
+
+test("a page without the widget element leaves the decision to the server", () => {
+    const page = numberPage({ els: { "ph-start-form": {}, "ph-consent": { checked: true }, "ph-send": { text: "Text me a code", attrs: { "aria-disabled": "false" } } } });
+    assert.equal(page.els["ph-start-form"].fire("submit").defaultPrevented, false);
+});
+
 // ---------------------------------------------------------------- the person check did not load
 
 function checkPage(extra) {

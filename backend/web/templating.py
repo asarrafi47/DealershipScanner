@@ -17,6 +17,7 @@ from backend.auth.session import billing_enabled as _billing_enabled
 from backend.billing import access as paid_access
 from backend.utils.car_serialize import format_display_value
 from backend.utils.csrf import LazyCsrfToken
+from backend.utils.phone_placeholder import is_generated_username
 from backend.utils.runtime_env import is_production_env
 from backend.web.css_bundle import CSS_BUNDLE_PARTS, CSS_BUNDLE_PATH, css_bundle_ready
 from backend.web.static import static_cache_ver
@@ -75,6 +76,13 @@ def inject_csrf_and_flags():
         "csp_nonce": getattr(g, "csp_nonce", "") or "",
         "is_production": is_production_env(),
         "logged_in_user": session.get("username") or session.get("admin_username"),
+        # The name to greet the person with: empty for a phone account that never chose one (its username
+        # is a generated handle), so the page says "Welcome" and the menu says "Account".
+        "logged_in_user_label": (
+            ""
+            if is_generated_username(session.get("username"))
+            else (session.get("username") or session.get("admin_username") or "")
+        ),
         "is_admin": _is_admin,
         "is_store_admin": _is_admin,
         **paid_access.template_context(),

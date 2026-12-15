@@ -120,7 +120,7 @@
         {% endif %}
         <a href="{{ url_for('account_profile_page') }}" class="app-sidebar__link{% if nav_active == 'profile' %} app-sidebar__link--active{% endif %}"
             {% if nav_active == 'profile' %}aria-current="page"{% endif %}>
-            {{ icon('user', 16, 'app-sidebar__icon') }}<span>{{ logged_in_user }}</span>
+            {{ icon('user', 16, 'app-sidebar__icon') }}<span>{{ logged_in_user_label or "Account" }}</span>
         </a>
         {% include "_app_logout.html" %}
     </div>

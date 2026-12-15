@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.5.76] - 2026-12-15
+
+- **Phone sign-up for everyone: the code side (no migration; `AUTH_PHONE_LOGIN_ENABLED` stays off in production, so merging and releasing this changes nothing visible).** The owner decided on 2026-12-15 that every visitor can sign up by phone, with no allow-list. The go-live order, the limits for an open launch and the owner-only items are in `docs/auth_sms/OPEN_TO_EVERYONE.md`.
+  - **`/register` leads with the phone.** With the flag on, no allow-list and the production boot check passing (`config.open_to_everyone()`), "Sign up with your phone number" comes first, then "or use email" and the working email form. Nothing changes with the flag off, with an allow-list, or when the boot check turned phone off. A failed email sign-up keeps the link.
+  - **Phone page.** The form no longer submits before the person check (Turnstile) has produced its token, because an early tap burned one of the few attempts an address gets; the lede now says US mobile numbers, that landline and internet (VoIP) numbers usually cannot get a code, and that an existing email and password account signs in below. A Google or Apple sign-in waiting for a password goes to `/staff/login` instead of the phone page.
+  - **Boot check keeps phone off in three more cases:** bracketed owner notes left in `terms`, `privacy` or `sms_consent` (setting `LEGAL_PAGES_APPROVED_VERSION` only removes the DRAFT banner, so the notes would have been published word for word; the critical log line names `file:line`, never the sentence); `TRUST_PROXY_HEADERS` unset (every visitor would count as one address); and a Cloudflare published test key as `TURNSTILE_SITE_KEY`.
+  - **Greeting.** A phone-created account has a generated username (`user-<id>-<hex>`); the home page and the sidebar no longer print it ("Welcome" and "Account" instead).
+  - **Pre-flight.** `python -m backend.scripts.phone_signup_preflight [--target-signups N] [--json] [--print-profile]` judges the environment as if the flag were on and prints what is missing (blocker, owner item, warning), what the limits let through (the launch defaults admit about 15 new numbers a day), the worst-case daily cost and the proxy and origin rows. It changes nothing, sends nothing and prints names and plain numbers only; exit 0 go, 1 blocker, 2 owner items only. `--print-profile` lists the Railway variables for about 300 new sign-ups a day (about $25, at most $43).
+  - Tests: `backend/tests/test_auth_phone_open_signup.py`, `test_phone_signup_preflight.py`, additions to `test_auth_phone_boot.py`, `test_auth_phone_config.py`, `test_auth_phone_legal.py`, `backend/tests/js/phone_login.test.js`, and three Postgres-tier tests in `test_auth_phone_login_e2e.py` (the `/register` path signs up and signs in again; the launch defaults admit exactly 15 new numbers a day, the 16th is told it is busy; the open profile admits 40 numbers from 40 networks).
+
 ## [1.5.75] - 2026-12-15
 
 - **Deep bug audit and security hardening wave (no migration, no flag changes; web needs the checks below before its next deploy).** A full read of the code by 24 audit passes, every finding re-checked by an independent verifier and reproduced where possible, then fixed with a regression test each. Billing, phone login and the connector stay off.

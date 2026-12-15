@@ -326,6 +326,32 @@
     outline-offset: 3px;
 }
 
+/* /register while phone sign-up is open to everyone: the phone link leads, in the primary button's
+   look; "or use email" and the email form follow. Absent from the page while the flag is off. */
+.rgs-phone {
+    margin-top: 34px;
+}
+
+.rgs-phone .rgs-submit--link {
+    margin-top: 0;
+    box-sizing: border-box;
+    color: #fffcf8;
+    text-decoration: none;
+}
+
+.rgs-phone .rgs-submit--link:hover,
+.rgs-phone .rgs-submit--link:focus-visible {
+    color: #fffcf8;
+}
+
+.rgs-phone .rgs-or {
+    margin-top: 22px;
+}
+
+.rgs-phone + .rgs-form {
+    margin-top: 0;
+}
+
 .rgs-alt {
     margin-top: 26px;
     text-align: center;
