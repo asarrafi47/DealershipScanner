@@ -289,8 +289,6 @@ def premium_webhook():
             _log.info("premium revoked for user_id=%d (status=%s)", user_id, status)
         elif str((obj.get("metadata") or {}).get("premium") or "").strip() != "1":
             _log.info("premium renew ignored for user_id=%d: subscription metadata lacks premium=1", user_id)
-        elif str((obj.get("metadata") or {}).get("premium") or "").strip() != "1":
-            _log.info("premium renew ignored for user_id=%d: subscription metadata lacks premium=1", user_id)
         else:
             md = obj.get("metadata") or {}
             plan_id = (md.get("plan_id") or "").strip().lower() or None

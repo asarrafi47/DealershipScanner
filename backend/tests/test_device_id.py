@@ -139,7 +139,6 @@ def test_the_design_table_was_parsed():
 
 
 def test_every_design_route_that_needs_the_cookie_gets_it(app):
-    c = app.test_client()
     needed = [p for _m, p in _design_routes() if p not in _NO_COOKIE_ROUTES]
     assert needed
     for path in needed:

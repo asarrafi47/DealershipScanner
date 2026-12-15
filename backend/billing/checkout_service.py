@@ -14,6 +14,7 @@ from backend.billing.stripe_billing import (
     billing_enabled,
     checkout_session_subscription_active,
     stripe_secret_key,
+    _stripe_to_dict,
 )
 
 
@@ -68,7 +69,7 @@ def create_plan_checkout_session(
         **checkout_discount_kwargs(discount),
     }
     cs = stripe.checkout.Session.create(**kwargs)
-    return dict(cs) if not isinstance(cs, dict) else cs
+    return _stripe_to_dict(cs) if not isinstance(cs, dict) else cs
 
 
 def verify_plan_checkout_session(*, session_id: str, user_id: int, plan_id: str) -> bool:
@@ -89,7 +90,7 @@ def verify_plan_checkout_session(*, session_id: str, user_id: int, plan_id: str)
     stripe.api_key = stripe_secret_key()
     cs = stripe.checkout.Session.retrieve(sid, expand=["subscription"])
     if not isinstance(cs, dict):
-        cs = dict(cs)
+        cs = _stripe_to_dict(cs)
     if (cs.get("status") or "").strip().lower() != "complete":
         return False
     pay = (cs.get("payment_status") or "").strip().lower()

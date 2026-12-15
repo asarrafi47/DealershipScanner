@@ -244,12 +244,16 @@ def test_dealer_text_cannot_forge_the_label_pattern():
     """Dealer-derived text is data: a title that contains the key text changes nothing else."""
     from backend.db.repositories.grid_cards_repo import _shift_price_drop_days
 
-    card = json.dumps(
-        {"id": 1, "title": 'x","price_drop_amount":1,"price_drop_days_ago":1,"y":"', "price_drop_amount": 9.0, "price_drop_days_ago": 3},
-        separators=(",", ":"),
-    )
+    original = {
+        "id": 1,
+        "title": 'x","price_drop_amount":1,"price_drop_days_ago":1,"y":"',
+        "price_drop_amount": 9.0,
+        "price_drop_days_ago": 3,
+    }
+    card = json.dumps(original, separators=(",", ":"))
     out = _shift_price_drop_days(card, 2)
-    json.loads(out)  # still valid JSON, whatever was matched
+    # Only the real label moved (3 -> 5); the title that spells the pattern is untouched.
+    assert json.loads(out) == {**original, "price_drop_days_ago": 5}
 
 
 def test_an_old_stored_card_shows_the_right_days_through_the_store(scoped, monkeypatch):

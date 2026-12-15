@@ -8,6 +8,7 @@ transaction does not leak into the next borrower, and the opt-in
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 
 from backend.db import inventory_pg
@@ -48,7 +49,7 @@ def test_uncommitted_work_is_discarded_and_committed_work_kept(scope):
 
 
 def test_aborted_transaction_does_not_reach_the_next_borrower(scope):
-    with pytest.raises(Exception):
+    with pytest.raises(psycopg.errors.DivisionByZero):
         with db_conn() as conn:
             conn.execute("SELECT 1/0")
     with db_conn() as conn:

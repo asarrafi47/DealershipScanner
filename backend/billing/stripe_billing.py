@@ -133,6 +133,19 @@ def create_premium_checkout_session(
     return cs
 
 
+def _stripe_to_dict(obj: Any) -> dict[str, Any]:
+    """Plain dict for a Stripe API object.
+
+    In current stripe releases ``StripeObject`` is no longer a ``dict``, so
+    ``dict(obj)`` raises TypeError; ``to_dict()`` is the supported conversion.
+    Plain dicts (and older dict-based objects) keep the previous ``dict(obj)`` path.
+    """
+    to_dict = getattr(obj, "to_dict", None)
+    if callable(to_dict):
+        return to_dict()
+    return dict(obj)
+
+
 def construct_webhook_event(payload: bytes, sig_header: str) -> dict[str, Any]:
     import stripe  # type: ignore
 
@@ -141,7 +154,7 @@ def construct_webhook_event(payload: bytes, sig_header: str) -> dict[str, Any]:
     if not secret:
         raise RuntimeError("STRIPE_WEBHOOK_SECRET is not set.")
     evt = stripe.Webhook.construct_event(payload=payload, sig_header=sig_header, secret=secret)
-    return dict(evt)
+    return _stripe_to_dict(evt)
 
 
 def checkout_session_subscription_active(cs: dict[str, Any]) -> bool:
@@ -154,7 +167,7 @@ def checkout_session_subscription_active(cs: dict[str, Any]) -> bool:
     sub = cs.get("subscription")
     if not isinstance(sub, dict):
         try:
-            sub = dict(sub) if sub is not None and not isinstance(sub, str) else None
+            sub = _stripe_to_dict(sub) if sub is not None and not isinstance(sub, str) else None
         except (TypeError, ValueError):
             sub = None
     if not sub:
@@ -182,7 +195,7 @@ def verify_premium_checkout_session(*, session_id: str, user_id: int) -> bool:
     stripe.api_key = stripe_secret_key()
     cs = stripe.checkout.Session.retrieve(sid, expand=["subscription"])
     if not isinstance(cs, dict):
-        cs = dict(cs)
+        cs = _stripe_to_dict(cs)
     if (cs.get("status") or "").strip().lower() != "complete":
         return False
     pay = (cs.get("payment_status") or "").strip().lower()
@@ -214,7 +227,7 @@ def construct_premium_webhook_event(payload: bytes, sig_header: str) -> dict[str
     if not secret:
         raise RuntimeError("STRIPE_PREMIUM_WEBHOOK_SECRET is not set.")
     evt = stripe.Webhook.construct_event(payload=payload, sig_header=sig_header, secret=secret)
-    return dict(evt)
+    return _stripe_to_dict(evt)
 
 
 def create_customer_portal_session(*, request: Any, customer_id: str) -> dict[str, Any]:
@@ -234,6 +247,6 @@ def create_customer_portal_session(*, request: Any, customer_id: str) -> dict[st
         return_url=return_url,
     )
     if not isinstance(portal, dict):
-        portal = dict(portal)
+        portal = _stripe_to_dict(portal)
     return portal
 

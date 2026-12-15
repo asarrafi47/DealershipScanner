@@ -15,7 +15,19 @@ import pytest
 
 from backend.scanner import http_fetch
 
-_PROXY_VARS = ("SCANNER_HTTP_PROXY", "HTTPS_PROXY", "HTTP_PROXY")
+# urllib's getproxies() also reads the lowercase and ALL_PROXY spellings; a runner with
+# only ``https_proxy`` set (cloud sandboxes, corporate hosts) must not change the result.
+_PROXY_VARS = (
+    "SCANNER_HTTP_PROXY",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
 
 
 @pytest.fixture(autouse=True)
