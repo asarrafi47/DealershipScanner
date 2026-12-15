@@ -50,7 +50,11 @@ def scan_dealer_specials(
     seen_hashes: set[str] = set()
     for page in fetched.ok_pages:
         result.pages_ok += 1
-        offers = extract_offers_from_html(page.html or "", source_url=page.url)
+        try:
+            offers = extract_offers_from_html(page.html or "", source_url=page.url)
+        except Exception as e:  # noqa: BLE001 - never let one dealer's page abort a sweep
+            result.error = result.error or f"{type(e).__name__}: {e}"
+            continue
         page_new = 0
         for off in offers:
             h = off.get("offer_hash")

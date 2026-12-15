@@ -216,6 +216,11 @@ def reconcile_dealer_inventory_after_scan(
     if stats.get("error"):
         out["skipped_reason"] = "dealer_error"
         return _finish()
+    if stats.get("recipe_incomplete"):
+        # The recipe walk ended on a failed page or the page cap: what was not returned was
+        # not seen, so it is not evidence the car is gone.
+        out["skipped_reason"] = "partial_feed"
+        return _finish()
     if deduped < min_rows:
         out["skipped_reason"] = f"below_min_rows(deduped={deduped},min={min_rows})"
         return _finish()

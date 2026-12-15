@@ -230,7 +230,9 @@ def load_roster() -> list[str]:
     ROSTER_REPORT.clear()
     raw = (os.environ.get("SCAN_DEALERS") or "").strip()
     if raw:
-        return _without_user_ids([d.strip() for d in raw.split(",") if d.strip()])
+        # A dealer named twice is scanned once (first position kept): two shards
+        # must never share a dealer.
+        return _without_user_ids(list(dict.fromkeys(d.strip() for d in raw.split(",") if d.strip())))
     if (os.environ.get("SCAN_FLEET") or "").strip().lower() in ("1", "true", "yes"):
         from backend.scanner.manifest import _load_scannable_dealers, apply_scannable_roster_rule
 
@@ -282,7 +284,9 @@ def active_rows(dealer_ids: list[str]) -> dict[str, int]:
 
 def make_shards(dealer_ids: list[str], n: int, weights: dict[str, int]) -> list[list[str]]:
     """Longest-processing-time-first: biggest lots first, each onto the lightest shard.
-    Scan time tracks row count (VDP prefetch per car), so shards finish together."""
+    Scan time tracks row count (VDP prefetch per car), so shards finish together.
+    A dealer id listed twice lands in one shard only."""
+    dealer_ids = list(dict.fromkeys(dealer_ids))
     n = max(1, min(n, len(dealer_ids)))
     shards: list[list[str]] = [[] for _ in range(n)]
     load = [0] * n

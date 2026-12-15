@@ -36,7 +36,20 @@ def _host_to_dealer_id(url: str) -> str:
     its inventory under the same ``dealer_id`` the hostname produces, or the
     registry row, its inventory and its specials never line up.
     """
-    return re.sub(r"^https?://(www\.)?", "", (url or "").strip(), flags=re.I).split("/")[0].replace(".", "-")
+    from urllib.parse import urlparse
+
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    # Same canonical form as routes/dealership_page._host_to_dealer_id: lower-cased
+    # host, no ``www.``, no port, query or fragment, scheme optional.
+    try:
+        host = urlparse(raw if "://" in raw else "http://" + raw).netloc.lower().strip()
+    except ValueError:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host.split(":")[0].strip().replace(".", "-")
 
 
 def _shared_host_identity(conn) -> tuple[set[str], dict[int, str]]:
@@ -204,6 +217,7 @@ def _load_active_inventory_dealers() -> list[dict]:
         WHERE COALESCE(listing_active, 1) = 1
           AND dealer_id IS NOT NULL AND TRIM(dealer_id) != ''
         GROUP BY dealer_id
+        ORDER BY dealer_id
         """
     )
     rows = cur.fetchall()
@@ -274,6 +288,7 @@ def _load_scannable_dealers() -> list[dict]:
                                     AND COALESCE(c.listing_active, 1) = 1)
                     THEN 1 ELSE 0 END
           FROM scannable s
+         ORDER BY s.dealer_id
         """
     )
     rows = cur.fetchall()

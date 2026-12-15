@@ -487,56 +487,70 @@ def recover_dealer(
             pacer.wait()  # rate-pace across workers so the VDP keeps its gallery
             data = complete_from_vdp(source_url)
             return car_id, image_url, gallery, carfax_url, data, None
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
-            return car_id, image_url, gallery, carfax_url, None, str(exc)
+        except Exception as exc:  # noqa: BLE001
+            # URLError / HTTPError / timeouts, and http.client.IncompleteRead (a truncated
+            # body is an HTTPException, not an OSError): one bad fetch is one error, not
+            # an abort of the pass that rolls back the uncommitted patches.
+            return car_id, image_url, gallery, carfax_url, None, f"{type(exc).__name__}: {exc}"
 
     patched_ids: list[int] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool, db_conn() as conn:
         cur = conn.cursor()
         futures = [pool.submit(_job, r) for r in rows]
-        for i, fut in enumerate(as_completed(futures), 1):
-            car_id, image_url, gallery, carfax_url, data, err = fut.result()
-            if err is not None:
-                stats["errors"] += 1
-                logger.debug("[%s] car %s fetch error: %s", dealer_id, car_id, err)
-                continue
-            stats["fetched"] += 1
-            imgs = dedupe_urls_order_prefer_large(data["gallery"]) if data["gallery"] else []
-            carfax = data.get("carfax_url")
+        try:
+            for i, fut in enumerate(as_completed(futures), 1):
+                car_id, image_url, gallery, carfax_url, data, err = fut.result()
+                if err is not None:
+                    stats["errors"] += 1
+                    logger.debug("[%s] car %s fetch error: %s", dealer_id, car_id, err)
+                    continue
+                stats["fetched"] += 1
+                imgs = dedupe_urls_order_prefer_large(data["gallery"]) if data["gallery"] else []
+                carfax = data.get("carfax_url")
 
-            updates: dict[str, Any] = {}
-            if imgs:
-                stats["with_images"] += 1
-                stats["total_photos"] += len(imgs)
-                if _image_url_fillable(image_url):
-                    updates["image_url"] = imgs[0]
-                if _gallery_fillable(gallery):
-                    updates["gallery"] = json.dumps(imgs)
-            else:
-                stats["no_gallery"] += 1
-            if carfax:
-                stats["with_carfax"] += 1
-                if _carfax_fillable(carfax_url):
-                    updates["carfax_url"] = carfax
+                updates: dict[str, Any] = {}
+                if imgs:
+                    stats["with_images"] += 1
+                    stats["total_photos"] += len(imgs)
+                    if _image_url_fillable(image_url):
+                        updates["image_url"] = imgs[0]
+                    if _gallery_fillable(gallery):
+                        updates["gallery"] = json.dumps(imgs)
+                else:
+                    stats["no_gallery"] += 1
+                if carfax:
+                    stats["with_carfax"] += 1
+                    if _carfax_fillable(carfax_url):
+                        updates["carfax_url"] = carfax
 
-            if not updates:
-                continue
-            stats["rows_patched"] += 1
-            if dry_run:
-                continue
-            set_sql = ", ".join(f"{f} = ?" for f in updates)
-            cur.execute(
-                f"UPDATE cars SET {set_sql} WHERE id = ?", (*updates.values(), car_id)
-            )
-            patched_ids.append(car_id)
-            if len(patched_ids) % 200 == 0:
-                conn.commit()
-                logger.info("[%s] committed %d patched so far", dealer_id, len(patched_ids))
-            if i % 250 == 0:
-                logger.info(
-                    "[%s] progress %d/%d (patched=%d)",
-                    dealer_id, i, len(rows), stats["rows_patched"],
+                if not updates:
+                    continue
+                stats["rows_patched"] += 1
+                if dry_run:
+                    continue
+                set_sql = ", ".join(f"{f} = ?" for f in updates)
+                cur.execute(
+                    f"UPDATE cars SET {set_sql} WHERE id = ?", (*updates.values(), car_id)
                 )
+                patched_ids.append(car_id)
+                if len(patched_ids) % 200 == 0:
+                    conn.commit()
+                    logger.info("[%s] committed %d patched so far", dealer_id, len(patched_ids))
+                if i % 250 == 0:
+                    logger.info(
+                        "[%s] progress %d/%d (patched=%d)",
+                        dealer_id, i, len(rows), stats["rows_patched"],
+                    )
+        except BaseException:
+            # Stop the queued fetches (the pool would otherwise wait for every paced one
+            # before the error surfaces) and keep the patches already made.
+            pool.shutdown(wait=False, cancel_futures=True)
+            if not dry_run:
+                try:
+                    conn.commit()
+                except Exception:  # noqa: BLE001
+                    logger.exception("[%s] commit of pending patches failed", dealer_id)
+            raise
         if not dry_run:
             conn.commit()
 
