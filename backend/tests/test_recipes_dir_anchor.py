@@ -144,7 +144,10 @@ def test_recipe_path_is_unchanged_after_chdir(tmp_path, monkeypatch):
 def test_in_process_dirs_are_absolute_and_consistent():
     # RECIPES_DIR may be monkeypatched by a fixture; the resolver is not.
     assert rec.resolve_recipes_dir().is_absolute()
-    if not os.environ.get("RECIPES_CACHE_DIR"):
+    override = (os.environ.get("RECIPES_CACHE_DIR") or "").strip()
+    if override:
+        assert rec.resolve_recipes_dir() == Path(override).expanduser().absolute()
+    else:
         assert rec.resolve_recipes_dir() == DEFAULT_DIR
 
 

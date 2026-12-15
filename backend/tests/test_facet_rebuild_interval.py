@@ -1,8 +1,18 @@
 """Facet rebuild throttle: at most one background rebuild per interval (fake clock)."""
 from __future__ import annotations
 
+import pytest
+
 from backend.db.repositories import listings_repo as lr
 from backend.db.repositories.facets import queries as fq
+
+
+@pytest.fixture(autouse=True)
+def _reset_facet_cache_after_test():
+    """The stub build/spawn below write the module's cache globals directly, which
+    monkeypatch cannot undo; reset them so a later /listings test never reads {'n': N}."""
+    yield
+    lr.clear_inventory_listings_cache()
 
 
 class _Clock:
@@ -53,6 +63,11 @@ def test_cold_start_builds_inline_then_interval_gates_rebuilds(monkeypatch):
     clock.t += 300
     lr.get_filter_options()
     assert len(spawned) == 1 and lr.get_filter_options() == {"n": 2}
+
+
+def test_stub_cache_is_not_left_behind_by_the_previous_test():
+    """Regression: the test above leaves {'n': 2} in the cache unless the module resets it."""
+    assert "n" not in (lr._facet_options_cache_value or {})
 
 
 def test_zero_disables_throttle(monkeypatch):

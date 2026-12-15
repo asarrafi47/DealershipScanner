@@ -93,6 +93,29 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _restore_os_environ() -> Iterator[None]:
+    """Whatever a test leaves in ``os.environ`` is undone when it ends.
+
+    ``monkeypatch.delenv(name, raising=False)`` on an absent variable records no undo,
+    so code under test that then writes ``os.environ[name]`` (vault_role._apply,
+    ``os.environ.setdefault`` in scan_efficiency, gunicorn.conf.py at load) left the
+    value set for every later test: a dev-users key leaked from test_vault_role broke
+    test_init_admin_db whenever the two ran in that order. The snapshot is taken after
+    the broader-scoped fixtures, so values they set stay; monkeypatch's own undo is
+    unaffected (it sets/deletes by recorded original values).
+    """
+    before = dict(os.environ)
+    try:
+        yield
+    finally:
+        for key in [k for k in os.environ if k not in before]:
+            del os.environ[key]
+        for key, value in before.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
+
+
+@pytest.fixture(autouse=True)
 def _inventory_sqlite_tests_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default tests to SQLite inventory unless they set INVENTORY_DATABASE_URL.
 

@@ -59,7 +59,7 @@ def test_search_cars_dealer_filter_matches_host_only(
 ) -> None:
     dbp = tmp_path / "inv_reg_filter.db"
     monkeypatch.setattr(inventory_db, "DB_PATH", str(dbp))
-    inventory_db._registry_backfill_ran = True
+    monkeypatch.setattr(inventory_db, "_registry_backfill_ran", True, raising=False)
     init_inventory_db()
     conn = sqlite3.connect(str(dbp))
     cur = conn.cursor()

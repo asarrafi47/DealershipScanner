@@ -125,22 +125,35 @@ class FakePipe:
 
     def execute(self):
         self.r._hit()
+        self.r._expire_due()
         out = []
+        # Redis semantics the app's rate-limit and cache code can depend on: a read or trim of
+        # a missing key does not create it, a sorted set that becomes empty is deleted, ZADD
+        # returns the number of NEW members, and EXPIRE arms a real expiry on an existing key.
         for op in self.ops:
-            s = self.r.z.setdefault(op[1], {})
+            key = op[1]
+            s = self.r.z.get(key, {})
             if op[0] == "rem":
                 gone = [m for m, sc in s.items() if sc <= op[2]]
                 for m in gone:
                     del s[m]
+                if key in self.r.z and not s:
+                    del self.r.z[key]
                 out.append(len(gone))
             elif op[0] == "add":
+                added = sum(1 for m in op[2] if m not in s)
+                s = self.r.z.setdefault(key, s)
                 s.update(op[2])
-                out.append(1)
+                out.append(added)
             elif op[0] == "card":
                 out.append(len(s))
             else:
-                self.r.ttl[op[1]] = op[2]
-                out.append(True)
+                if key in self.r.z or key in self.r.s:
+                    self.r.ttl[key] = op[2]
+                    self.r.expires_at[key] = self.r.now + float(op[2])
+                    out.append(True)
+                else:
+                    out.append(False)
         return out
 
 
