@@ -160,7 +160,7 @@ also sets the kmac-vault variables `VAULT_ADDR` and `VAULT_TOKEN`, which prod do
 web only after `web_source_check` prints `web-source-clear`.
 
 Since P3.7 the script refuses (exit 1, before its first `railway` call, so nothing
-changes) unless two variables are set in the environment:
+changes) unless these variables are set in the environment:
 
 - `TRUSTED_PROXY_HOPS`, a positive integer. It no longer defaults to `1`; prod web needs
   `2` since 1.4.4 (section 7). Read the live value first:
@@ -170,11 +170,15 @@ changes) unless two variables are set in the environment:
   `RAILWAY_SERVICE` sent every call to the checkout's linked service, which is
   scanner-nightly in the main checkout, where a deploying variable change is a deployment
   before P6B.1.
+- `VAULT_ADDR` (or `--vault-addr`), the vault address. It has no default: the script no longer
+  falls back to a hard-coded public hostname, because the vault bearer token is sent to this
+  address. It must be `https://`, or `http://` only for `localhost`, `127.0.0.1` or a
+  `*.railway.internal` host.
 
 If the owner does decide to run it, the form is:
 
 ```bash
-TRUSTED_PROXY_HOPS=2 RAILWAY_SERVICE=web ./deploy/railway/sync-vault-to-railway.sh
+TRUSTED_PROXY_HOPS=2 RAILWAY_SERVICE=web VAULT_ADDR='http://<vault-service>.railway.internal:9999' ./deploy/railway/sync-vault-to-railway.sh
 ```
 
 This sets:
@@ -182,14 +186,14 @@ This sets:
 | Railway variable | Value |
 |------------------|--------|
 | `KMAC_VAULT_AUTO` | `1` |
-| `VAULT_ADDR` | `http://kmac-vault.railway.internal:9999` (override with `--vault-addr`) |
+| `VAULT_ADDR` | the `VAULT_ADDR` from your shell (or `--vault-addr`), which is required |
 | `VAULT_TOKEN` | Copied from local kmac vault token (must match Railway vault) |
 | `VAULT_LOAD_RETRIES` | `8` (vault may cold-start after deploy) |
 | `FLASK_ENV` | `production` |
 | `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_HOPS` | `1` / the `TRUSTED_PROXY_HOPS` value from your shell, which is required (prod web: `2`, section 7) |
 | DB paths | `/data/*.db` (users/dev_users/dealer_portal only — inventory is Postgres) |
 
-If your vault service uses a different name or port, set `VAULT_ADDR` explicitly:
+To pass the address as an option instead of an environment variable:
 
 ```bash
 TRUSTED_PROXY_HOPS=2 RAILWAY_SERVICE=web ./deploy/railway/sync-vault-to-railway.sh --vault-addr 'http://my-vault.railway.internal:9999'

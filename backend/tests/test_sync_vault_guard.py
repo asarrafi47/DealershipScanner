@@ -25,6 +25,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "deploy" / "railway" / "sync-vault-to-railway.sh"
 README = REPO_ROOT / "deploy" / "railway" / "README.md"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+# The script has no default vault address (it must be named), so every run that is meant to get
+# past the guards passes one; tests of the address guard override or drop it.
+VAULT_ADDR_FOR_TESTS = "http://vault.railway.internal:9999"
 
 FAKE_RAILWAY = """#!/bin/sh
 # Fake railway CLI for test_sync_vault_guard.py: record argv, print nothing.
@@ -56,8 +59,10 @@ def _run(sandbox, *args: str, env_extra: dict | None = None, with_railway: bool 
         "PATH": f"{fake_bin}:{SYSTEM_PATH}" if with_railway else SYSTEM_PATH,
         "HOME": str(home),
         "FAKE_RAILWAY_LOG": str(log),
+        "VAULT_ADDR": VAULT_ADDR_FOR_TESTS,
     }
     env.update(env_extra or {})
+    env = {k: v for k, v in env.items() if v is not None}
     proc = subprocess.run([str(SCRIPT), *args], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     calls = []
     if log.exists():
@@ -142,6 +147,65 @@ def test_mirror_sets_name_the_service_too():
     assert len(runs) >= 17, runs
     for line in runs:
         assert "${SVC_ARGS}" in line, line
+
+
+_GOOD_ENV = {"RAILWAY_SERVICE": "web", "TRUSTED_PROXY_HOPS": "2"}
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_vault_addr_has_no_default_and_refuses_before_any_railway_call(sandbox, value):
+    proc, calls = _run(sandbox, env_extra={**_GOOD_ENV, "VAULT_ADDR": value})
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "VAULT_ADDR is not set" in proc.stderr
+    assert "Nothing was changed on Railway" in proc.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "addr",
+    [
+        "http://vault.example.com:9999",
+        "http://x.railway.internal.example.com",
+        "http://example.com/x.railway.internal",
+        "http://user@example.com",
+        "ftp://vault.example.com",
+        "vault.example.com",
+        "https://",
+    ],
+)
+def test_vault_addr_must_be_https_or_loopback_or_private(sandbox, addr):
+    proc, calls = _run(sandbox, env_extra={**_GOOD_ENV, "VAULT_ADDR": addr})
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "VAULT_ADDR must be an https:// URL" in proc.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "addr",
+    [
+        "https://vault.example.com",
+        "https://vault.example.com:8200/base",
+        "http://vault.railway.internal:9999",
+        "http://127.0.0.1:9999",
+        "http://localhost",
+    ],
+)
+def test_vault_addr_that_is_https_or_loopback_or_private_is_the_value_set(sandbox, addr):
+    proc, calls = _run(sandbox, env_extra={**_GOOD_ENV, "VAULT_ADDR": addr})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert ["variables", "--set", f"VAULT_ADDR={addr}", "--service", "web"] in calls
+
+
+def test_vault_addr_option_is_accepted_without_the_variable(sandbox):
+    proc, calls = _run(
+        sandbox, "--vault-addr", "https://vault.example.com", env_extra={**_GOOD_ENV, "VAULT_ADDR": None}
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert ["variables", "--set", "VAULT_ADDR=https://vault.example.com", "--service", "web"] in calls
+
+
+def test_no_public_vault_hostname_is_built_in():
+    assert "kmac-vault-production" not in SCRIPT.read_text(encoding="utf-8")
 
 
 def test_help_needs_no_hops_and_names_the_requirement(sandbox):

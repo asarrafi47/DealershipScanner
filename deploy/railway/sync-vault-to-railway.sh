@@ -13,7 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MIRROR_SECRETS=0
-VAULT_ADDR="${VAULT_ADDR:-https://kmac-vault-production.up.railway.app}"
+VAULT_ADDR="${VAULT_ADDR:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,7 +23,8 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: TRUSTED_PROXY_HOPS=<n> RAILWAY_SERVICE=<service> $0 [--vault-addr URL] [--mirror-secrets]"
+      echo "Usage: TRUSTED_PROXY_HOPS=<n> RAILWAY_SERVICE=<service> VAULT_ADDR=<url> $0 [--vault-addr URL] [--mirror-secrets]"
+      echo "  VAULT_ADDR (or --vault-addr) is required: there is no default vault address."
       echo "  Default: set KMAC_VAULT_AUTO, VAULT_ADDR, VAULT_TOKEN, paths, admin config."
       echo "  --mirror-secrets: also copy Dealer:* values into Railway Variables."
       echo "  TRUSTED_PROXY_HOPS is required (no default): prod web, behind Cloudflare"
@@ -74,6 +75,19 @@ case "${RAILWAY_SERVICE:-}" in
     exit 1
     ;;
 esac
+
+# The vault bearer token goes to VAULT_ADDR, so the address has no built-in default: name it, and
+# use https unless it is a loopback or a Railway private-network (*.railway.internal) host.
+if [[ -z "$VAULT_ADDR" ]]; then
+  echo "ERROR: VAULT_ADDR is not set (or pass --vault-addr). Nothing was changed on Railway." >&2
+  exit 1
+fi
+if ! [[ "$VAULT_ADDR" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$ \
+     || "$VAULT_ADDR" =~ ^http://(localhost|127\.0\.0\.1|([A-Za-z0-9-]+\.)*railway\.internal)(:[0-9]+)?(/.*)?$ ]]; then
+  echo "ERROR: VAULT_ADDR must be an https:// URL, or http:// only for localhost, 127.0.0.1 or" >&2
+  echo "  a *.railway.internal host. Nothing was changed on Railway." >&2
+  exit 1
+fi
 
 if ! command -v railway >/dev/null 2>&1; then
   echo "Install Railway CLI: https://docs.railway.com/guides/cli" >&2

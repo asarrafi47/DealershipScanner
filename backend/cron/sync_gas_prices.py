@@ -143,6 +143,14 @@ FALLBACK_NATIONAL_ELECTRICITY = 0.176
 logger = logging.getLogger("sync_gas_prices")
 
 
+def _redacted(exc: BaseException) -> str:
+    """Error text with the EIA ``api_key`` query value masked (requests puts the full URL in it)."""
+    # Imported here because this file also runs as a script, before ``main`` puts the repo on sys.path.
+    from backend.utils.log_redact import redact_url_secrets
+
+    return redact_url_secrets(exc)
+
+
 def _eia_api_key() -> str:
     return (os.environ.get("EIA_API_KEY") or "").strip().strip('"')
 
@@ -204,11 +212,11 @@ def fetch_eia_weekly_rate(
                     route,
                     attempt,
                     MAX_REQUEST_ATTEMPTS,
-                    exc,
+                    _redacted(exc),
                 )
                 time.sleep(sleep_for)
                 continue
-            logger.warning("EIA request failed for %s: %s", route, exc)
+            logger.warning("EIA request failed for %s: %s", route, _redacted(exc))
             return None
         except ValueError as exc:
             logger.warning("EIA JSON decode failed for %s: %s", route, exc)
@@ -257,7 +265,7 @@ def _fetch_eia_bulk_rows(
         response.raise_for_status()
         payload = response.json()
     except (requests.RequestException, ValueError) as exc:
-        logger.warning("EIA bulk request failed for %s: %s", route, exc)
+        logger.warning("EIA bulk request failed for %s: %s", route, _redacted(exc))
         return []
     rows = (payload.get("response") or {}).get("data") or []
     return rows if isinstance(rows, list) else []

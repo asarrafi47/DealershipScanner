@@ -84,7 +84,9 @@ jobs:
         env:
           REF: ${{ inputs.ref }}
         run: |
-          printf '%s' "$REF" | grep -Eq '^(dev|main|hotfix/[0-9]+\.[0-9]+\.[0-9]+)$' \
+          # [[ =~ ]] matches the whole value; a line-by-line grep would accept a multi-line one.
+          re='^(dev|main|hotfix/[0-9]+\.[0-9]+\.[0-9]+)$'
+          [[ "$REF" =~ $re ]] \
             || { echo "::error::ref must be dev, main or hotfix/<x.y.z>"; exit 1; }
           echo "ref: $REF"
 
@@ -156,7 +158,8 @@ jobs:
           tar -xzf "$tgz" -C "$(npm root -g)/@railway/cli/bin" railway
           rm -f "$tgz"
           railway --version
-          pip install -q "psycopg[binary]>=3.2"
+          # Exact versions, wheels only: the later steps import these while holding RAILWAY_TOKEN.
+          pip install -q --only-binary :all: "psycopg[binary]==3.3.10" "psycopg-binary==3.3.10" "typing-extensions==4.16.0"
       - name: Release guard against main
         run: python3 scripts/release_guard.py --base origin/main
       - name: Railway reachable (output hidden)
@@ -283,7 +286,8 @@ jobs:
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          printf '%s' "$TARGET" | grep -Eq '^[0-9]{1,4}$' || { echo "target must be a migration number"; exit 1; }
+          re='^[0-9]{1,4}$'
+          [[ "$TARGET" =~ $re ]] || { echo "target must be a migration number"; exit 1; }
           npm install -g --ignore-scripts --no-audit --no-fund "@railway/cli@${RAILWAY_CLI_VERSION}"
           tgz="$RUNNER_TEMP/railway.tgz"
           curl -fsSL -o "$tgz" "https://github.com/railwayapp/cli/releases/download/v${RAILWAY_CLI_VERSION}/railway-v${RAILWAY_CLI_VERSION}-x86_64-unknown-linux-musl.tar.gz"
@@ -291,7 +295,8 @@ jobs:
           tar -xzf "$tgz" -C "$(npm root -g)/@railway/cli/bin" railway
           rm -f "$tgz"
           railway --version
-          pip install -q "psycopg[binary]>=3.2"
+          # Exact versions, wheels only: the later steps import these while holding RAILWAY_TOKEN.
+          pip install -q --only-binary :all: "psycopg[binary]==3.3.10" "psycopg-binary==3.3.10" "typing-extensions==4.16.0"
       - name: Apply migrations to prod
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -438,7 +443,8 @@ jobs:
           SCAN_DEALERS: ${{ inputs.scan_dealers }}
         run: |
           set -euo pipefail
-          printf '%s' "$SCAN_DEALERS" | grep -Eq '^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$' \
+          re='^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$'
+          [[ "$SCAN_DEALERS" =~ $re ]] \
             || { echo "scan_dealers must be comma-separated dealer ids"; exit 1; }
           npm install -g --ignore-scripts --no-audit --no-fund "@railway/cli@${RAILWAY_CLI_VERSION}"
           tgz="$RUNNER_TEMP/railway.tgz"

@@ -17,6 +17,8 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 
+from backend.utils.log_redact import redact_url_secrets
+
 log = logging.getLogger(__name__)
 
 _DEFAULT_ALLOWED_SUFFIXES = ("fueleconomy.gov", "epa.gov")
@@ -92,7 +94,7 @@ def google_custom_search_links(query: str, *, num: int = 5) -> list[dict[str, st
         r.raise_for_status()
         data = r.json()
     except Exception as e:
-        log.info("Google CSE request failed: %s", e)
+        log.info("Google CSE request failed: %s", redact_url_secrets(e))
         return []
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):

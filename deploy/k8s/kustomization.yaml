@@ -8,7 +8,8 @@ resources:
   - pv-data.yaml
   - pvc-data.yaml
   - configmap.yaml
-  - secret.yaml
+  # secret.yaml is a template with placeholder values and is not applied from here: create the
+  # dealership-secret Secret out of band (see the command in secret.yaml) before applying this.
   - deployment-web.yaml
   - service-web.yaml
   - ingress.yaml

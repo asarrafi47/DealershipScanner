@@ -16,6 +16,17 @@
 .env
 *.env
 
+# Credential files and dumps: never baked into an image layer by a local `docker build`
+# (Railway deploys stage tracked files only). Nested copies need the `**/` forms.
+.env.*
+**/.env.*
+**/*.pem
+**/*.p8
+**/*.key
+**/*.dump
+**/*.sql.gz
+**/*.har
+
 # Runtime DBs (mounted from PVC in k8s; not baked into image)
 *.db
 *.db-wal
