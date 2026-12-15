@@ -45,5 +45,14 @@
     <span class="app-sidebar-toggle__bar"></span>
     <span class="app-sidebar-toggle__bar"></span>
 </button>
+{# Phone / small-tablet top bar (css/18-mobile-shell.css). `hidden` keeps it out of desktop layouts; the mobile partial shows it at <= 900px. #}
+<div class="app-topbar" id="app-topbar" hidden>
+    <a href="{{ url_for('home') }}" class="app-topbar__brand">Sarrafi Cars</a>
+    {% if nav_active == 'login' %}
+    <a href="/register" class="app-topbar__action">Get started</a>
+    {% else %}
+    <a href="/login" class="app-topbar__action">Sign in</a>
+    {% endif %}
+</div>
 <div class="app-sidebar-backdrop" id="app-sidebar-backdrop" hidden></div>
 <script src="{{ url_for('static', filename='sidebar.js') }}?v={{ static_cache_ver }}" defer nonce="{{ csp_nonce }}"></script>

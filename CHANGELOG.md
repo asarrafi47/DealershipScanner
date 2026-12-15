@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.5.78] - 2026-12-15
+
+- **Car page spacing, on phone and on desktop (no migration, no flag).** The owner reported that spacing is messed up on individual listings.
+  - **Phone and small-tablet layout, now in `dev`.** The 1.5.66 / 1.5.67 phone layout (PR #83, mobile-only partials `css/18-mobile-shell.css` to `css/24-mobile-auth.css`, the audit harness in `scripts/mobile_audit/`, `docs/MOBILE_BROWSER.md`) had been open and green since 2026-11-30 but never merged, so the live site still had the old phone styles: the menu button sat on top of "Back to results", Save, Compare and Share stacked at odd widths, and a dead gap opened above "At a glance". It is merged here (conflicts were only `VERSION` and `CHANGELOG.md`; the two older entries for 1.5.66 and 1.5.67 are below). Re-proved on current `dev`: every page and state at 1280, 1440 and 1920 px is pixel-identical to `dev` (222 of 222) before the two desktop edits below.
+  - **Desktop, approved by the owner on 2026-12-15 (`03-car-page.css` only).** The Specs tab's "Full specifications" grid had no gap between its columns, so a right-aligned value ran into the next column's label ("2018MAKE", "188,681 miENGINE"); it now has a 40 px column gutter (rows stay flush). The estimated-MSRP line ("Est. MSRP range: ...") and the dealer-listed MSRP line ("+$1,896 over MSRP") inherited the big price's `letter-spacing: -0.035em` and read as "Est.MSRP range:$43,799"; they now use normal tracking. A second pixel run shows the only desktop screenshots that changed are the Specs tab of the car page at 1280, 1440 and 1920 px (the fictional test cars carry no MSRP line; those two lines were checked on real listings).
+  - Tests: `backend/tests/test_car_page_spacing.py` pins the gutter and the two letter-spacing resets (and that the price figure itself stays tight); `test_mobile_css_guard.py` still holds the mobile partials to phone and tablet widths.
+
 ## [1.5.77] - 2026-12-15
 
 - **Privacy page retention text, and a guarded `vars` action in the release workflow (no migration; phone sign-in stays off until the owner variables and a contact line are set).**
@@ -51,6 +58,20 @@
 ## [1.5.72] - 2026-12-14
 
 - **CI dependency audit fixed: `filelock` floor (no runtime behavior change).** `pip-audit` in the `pytest` job failed on `filelock` 4.2.4 (30 advisories, fixed in 4.3.0). CI and `Dockerfile.web` install CPU torch from the PyTorch index first, and pip takes torch's dependencies from that index only, which carries nothing newer than 4.2.4, so the later PyPI install kept it. `requirements-web.txt` now has `filelock>=4.3.0`, so the web image and CI get the fixed release. Tests: `backend/tests/test_requirements_hygiene.py`. Docs: `docs/SECURITY_MASTER_TODO.md` (SEC-076).
+
+## [1.5.67] - 2026-11-30
+
+- Phone layout follow-up to 1.5.66: the username and email fields on sign in, register, dealer login and register and password reset carry only `autocapitalize="none"` (a touch-keyboard hint). The extra `autocorrect` and `spellcheck` hints from 1.5.66 are removed, because spell-check underlines on desktop would have changed. The desktop pixel proof (222 screenshots at 1280, 1440 and 1920 px against `dev`) passes on the final code.
+
+## [1.5.66] - 2026-11-30
+
+- **Phone and small-tablet browser layout (the macOS / PC look does not change).** Every page now has a designed layout at 375, 390 and 430 px and at 768 px (portrait iPad); the iOS app's car detail, compare and premium screens are the same pages in a web view and improve with it. No migration, no backend change.
+  - Mobile-only CSS in seven new partials, `css/18-mobile-shell.css` to `css/24-mobile-auth.css`, appended after every older rule (`backend/web/css_bundle.py`, plus media-gated `<link>`s for the dealership page, the admin and dealer-portal consoles). Each holds only `@media (max-width: 767px)` and `@media (min-width: 768px) and (max-width: 1023px)` blocks (a rule may also add `(pointer: coarse)`), so nothing applies at 1024 px or wider. `scripts/mobile_audit/desktop_guard.py` and `backend/tests/test_mobile_css_guard.py` fail otherwise; no older stylesheet changed.
+  - Shell: a fixed 56 px top bar with the menu button instead of a button floating over the first line of text, a finished slide-in drawer with scrim, 16 px form fields (no iOS zoom on focus), 44 px tap targets, a footer that clears the assistant button, a compare tray and a guest banner that fit.
+  - Pages: search results (toolbar, cards, filter sheet as a real full-height sheet), car page (gallery, price block, tabs, sticky "View listing" bar), compare, dealership, home, dashboard, account, premium and billing, find dealers (shorter map, chip rows), recalls, 404, sign in and sign up, legal pages, site admin, dealer inventory portal and the developer consoles (tables become labelled rows). Maps on the car and dealership pages no longer trap a scrolling thumb.
+  - Template edits are class hooks, attributes, viewport meta tags and media-gated stylesheet links only (listed in the pull request). One script change: `find_dealers.js` wraps the distance in a `<span>` so the phone layout can show it; the desktop pixels are identical.
+  - Repeatable audit: `scripts/mobile_audit/` (`stack.sh up`, `audit.py run`) draws every page and state (menu open, filters open, tabs) at phone, tablet and desktop widths on a throwaway Postgres with fictional data and no network, and flags sideways scroll, tap targets under 44 px, text under 12 px, inputs under 16 px, covered and clipped text; `prove_desktop.sh [BASE_REF]` draws the desktop widths from a pristine copy of the base branch and from this checkout and compares the screenshots with zero tolerance. How to use both, the rules for the partials and the known gaps: `docs/MOBILE_BROWSER.md`.
+  - Tests: `backend/tests/test_mobile_css_guard.py`.
 
 ## [1.5.65] - 2026-11-28
 

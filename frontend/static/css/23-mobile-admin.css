@@ -1,0 +1,4179 @@
+/* Mobile browser stylesheet — Site admin, dealer inventory portal and developer consoles. Linked from their base templates (media-gated).
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * HOW THIS FILE IS ORGANISED
+ *  1. (max-width: 1023px)  what phones and small tablets share: page gutters, the dev top bar, table scrollers,
+ *                          filter rows, the user list, the chat-usage page.
+ *  2. (max-width: 767px)   phones only: the admin consoles, stat grids, forms, and tables turned into "entry
+ *                          rows" (one table row = one hairline-separated entry, label over value).
+ *  3. (min-width: 768px) and (max-width: 1023px)   small tablets only.
+ *
+ * TABLES. A wide table either sits in a scroller with edge shadows (.admin-table-wrap, .dev-table-wrap), or, when it
+ * is the page's main list, becomes entry rows. The cell labels of an entry row come from the column headers, which
+ * the page keeps for screen readers; they are repeated here as `--l` custom properties per cell position, because
+ * several of these tables are drawn by JavaScript we do not touch (rows are replaced on every poll).
+ * The owner's editorial rule holds on a phone too: hairlines and type, no cards, tiles or pills.
+ */
+
+/* ============================================================================================
+   1. Phones and small tablets (<= 1023px)
+   ============================================================================================ */
+@media (max-width: 1023px) {
+
+    /* the shell's `.primary-button { display: inline-flex }` beats the [hidden] attribute: a hidden button must stay hidden */
+    .primary-button[hidden],
+    .secondary-button[hidden] {
+        display: none;
+    }
+
+    /* ---- wide tables sit in a scroller; the edge shadow is the affordance (it fades when scrolled to the end) ---- */
+    .admin-table-wrap,
+    .dev-table-wrap {
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-x: contain;
+        background:
+            linear-gradient(to right, var(--bg-page) 30%, rgba(244, 242, 236, 0)) 0 0 / 40px 100% no-repeat local,
+            linear-gradient(to left, var(--bg-page) 30%, rgba(244, 242, 236, 0)) 100% 0 / 40px 100% no-repeat local,
+            linear-gradient(to right, rgba(28, 53, 82, 0.2), rgba(28, 53, 82, 0)) 0 0 / 14px 100% no-repeat scroll,
+            linear-gradient(to left, rgba(28, 53, 82, 0.2), rgba(28, 53, 82, 0)) 100% 0 / 14px 100% no-repeat scroll;
+    }
+
+    .admin-table th,
+    .dev-table th,
+    .admin-mini-table th {
+        font-size: 12px;
+    }
+
+    .admin-table td,
+    .dev-table td,
+    .admin-mini-table td {
+        font-size: 13.5px;
+        line-height: 1.4;
+    }
+
+    /* a long URL or id in a narrow column must wrap at a sensible place, not one letter per line */
+    .dev-table-link {
+        word-break: normal;
+        overflow-wrap: anywhere;
+    }
+
+    /* a scrolling table keeps its column heads on one line (the sort links must never break per letter)
+       and gives the first column room to breathe */
+    .dev-table-wrap .dev-table th {
+        white-space: nowrap;
+    }
+
+    .dev-table-wrap .dev-table th a.dev-table-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        white-space: nowrap;
+    }
+
+    .dev-table-wrap .dev-table td:first-child {
+        min-width: 150px;
+    }
+
+    /* a row whose first cell is a 44px link (dealerships with issues, rooftop attribution): its figures sit in the
+       middle of the row too, not at the top above the centred name */
+    .dev-table-wrap .dev-table tr:not(.dq-check-row):has(td > .dev-table-link) > td {
+        vertical-align: middle;
+    }
+
+    /* "View on site" / "Skip" text actions: a 44px hit area */
+    .dev-view-site-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 4px;
+        font-size: 14px;
+    }
+
+    /* a button that is a link: no underline */
+    a.secondary-button,
+    a.primary-button {
+        text-decoration: none;
+    }
+
+    /* ---- developer pages: the legacy top bar (logo + links), the page gutters ---- */
+    .page > .dev-page {
+        padding: 28px clamp(16px, 3vw, 32px) 56px;
+    }
+
+    .admin-main .dev-page {
+        padding: 0 0 32px;
+    }
+
+    /* the admin sign-in and dev register cards sit near the top: centred, they left 200px of empty cream above the
+       form on a tall phone and jumped when the keyboard opened */
+    .auth-section--admin {
+        align-items: flex-start;
+        padding: 36px 16px 56px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links {
+        gap: 4px 8px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links a,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-logout-button,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 6px;
+        font-size: 14px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links-meta {
+        font-size: 13px;
+    }
+
+    /* ---- filter rows (inventory, scan lab results and database): a tidy two-column grid ---- */
+    .admin-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 12px;
+        align-items: end;
+        margin: 16px 0;
+    }
+
+    .admin-filters label {
+        min-width: 0;
+        font-size: 12px;
+    }
+
+    .admin-filters label:first-child {
+        grid-column: 1 / -1;
+    }
+
+    .admin-filters input[type="search"],
+    .admin-filters select {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .admin-filters label:has(select[name="dealer_id"]) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-filters label:has(input[type="checkbox"]) {
+        grid-column: 1 / -1;
+        min-height: 44px;
+        padding: 0;
+        font-size: 15px;
+        gap: 10px;
+    }
+
+    .admin-filters > button,
+    .admin-filters > .secondary-button {
+        grid-column: 1 / -1;
+    }
+
+    /* previous / page / next */
+    .admin-pagination {
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 16px;
+    }
+
+    .admin-pagination .secondary-button {
+        min-width: 112px;
+    }
+
+    /* ---- the App users list: one entry per user instead of a ten-column table (it overflowed by 600px) ---- */
+    .admin-page--users .users-table-wrap {
+        overflow: visible;
+        background: none;
+        border-top: 1px solid var(--border-medium);
+    }
+
+    .admin-page--users .users-hub .users-table-wrap table {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap thead {
+        display: none;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap tbody {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .admin-page--users .users-hub .users-table-wrap tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-content: start;
+        gap: 12px 16px;
+        padding: 16px 0 14px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--users .users-hub .users-table-wrap tr:last-child {
+        border-bottom: 0;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td {
+        display: block;
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    /* username + id on the left, status on the right of the first line */
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(1) {
+        grid-column: 1;
+        grid-row: 1;
+        min-width: 0;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(1) .users-hub__username {
+        font-size: 17px;
+        line-height: 1.25;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(1) .users-hub__id {
+        font-size: 13px;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(9) {
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: end;
+        text-align: right;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap .status-pill {
+        font-size: 14px;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(2) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        font-size: 15px;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(2) .status-pill {
+        display: inline-block;
+        margin-left: 6px;
+        font-size: 13px;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(3) { --l: "Role"; }
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(4) { --l: "Plan"; }
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(5) { --l: "Billing"; }
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(6) { --l: "Login"; }
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(7) { --l: "Scope"; }
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(8) { --l: "Saved cars"; }
+
+    .admin-page--users .users-hub .users-table-wrap td:nth-child(10) {
+        grid-column: 1 / -1;
+        padding-top: 2px;
+    }
+
+    /* the four row actions get their words back (Edit, Reset password, Suspend, Delete): a 2 x 2 grid of real buttons */
+    .admin-page--users .users-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .admin-page--users .users-actions form {
+        display: block;
+        margin: 0;
+    }
+
+    .admin-page--users .users-actions .icon-button {
+        width: 100%;
+        min-width: 44px;
+        min-height: 44px;
+        justify-content: flex-start;
+        gap: 8px;
+        padding: 8px 12px;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.2;
+        text-align: left;
+    }
+
+    .admin-page--users .users-actions .icon-button svg {
+        flex: 0 0 auto;
+    }
+
+    .admin-page--users .users-actions .sr-only {
+        position: static;
+        width: auto;
+        height: auto;
+        margin: 0;
+        overflow: visible;
+        clip: auto;
+        white-space: normal;
+    }
+
+    .admin-page--users .users-hub td[colspan] {
+        grid-column: 1 / -1;
+        padding: 18px 0;
+        color: var(--text-muted);
+    }
+
+    .admin-page--users .users-hub td[colspan]::before {
+        content: none;
+    }
+
+    /* ---- Chat usage: this page had no stylesheet at all (browser-default tables and headings) ---- */
+    .admin-page--chat-usage .chat-usage {
+        max-width: 760px;
+    }
+
+    .admin-page--chat-usage .chat-usage > p {
+        margin: 0 0 14px;
+        color: var(--text-muted);
+        font-size: 15px;
+        line-height: 1.55;
+    }
+
+    .admin-page--chat-usage .chat-usage h2 {
+        margin: 32px 0 10px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border-light);
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: var(--text);
+    }
+
+    .admin-page--chat-usage .chat-usage h2 + p {
+        margin-top: 0;
+    }
+
+    .admin-page--chat-usage .chat-usage strong {
+        color: var(--text);
+    }
+
+    .admin-page--chat-usage .chat-usage__form {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        gap: 12px;
+        margin: 4px 0 0;
+    }
+
+    .admin-page--chat-usage .chat-usage__form > .primary-button {
+        width: 100%;
+    }
+
+    .admin-page--chat-usage .chat-usage__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        color: var(--text);
+    }
+
+    .admin-page--chat-usage .chat-usage__table th,
+    .admin-page--chat-usage .chat-usage__table td {
+        padding: 10px 10px 10px 0;
+        border-bottom: 1px solid var(--border-light);
+        text-align: left;
+        vertical-align: top;
+        /* break only a word that cannot fit (not `anywhere`: that shrinks a column to one letter and splits "$0.00" and dates) */
+        overflow-wrap: break-word;
+    }
+
+    /* Busiest accounts: a long username may break anywhere, the id and the count never do */
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(3):last-child) td:nth-child(2) {
+        overflow-wrap: anywhere;
+    }
+
+    /* Last 14 days: the date and the figures stay whole (phones turn each day into an entry, below) */
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) :is(th, td) {
+        white-space: nowrap;
+    }
+
+    .admin-page--chat-usage .chat-usage__table thead th {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        white-space: nowrap;
+    }
+
+    .admin-page--chat-usage .chat-usage__table tbody th {
+        width: 44%;
+        font-weight: 600;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage__table tbody tr:last-child th,
+    .admin-page--chat-usage .chat-usage__table tbody tr:last-child td {
+        border-bottom: 0;
+    }
+
+    .admin-page--chat-usage .chat-usage__table td:last-child {
+        padding-right: 0;
+    }
+
+    .admin-page--chat-usage .chat-usage input[type="text"] {
+        width: 100%;
+        min-height: 48px;
+        padding: 10px 12px;
+        border: 1px solid var(--border-medium);
+        border-radius: 4px;
+        background: var(--bg-card);
+        color: var(--text);
+    }
+
+    /* the "Unlimited" tick: a 44px hit area with the box drawn inside it */
+    .admin-page--chat-usage .chat-usage input[type="checkbox"] {
+        -webkit-appearance: none;
+        appearance: none;
+        position: relative;
+        display: block;
+        width: 44px;
+        height: 44px;
+        margin: -8px 0 0 -8px;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+    }
+
+    .admin-page--chat-usage .chat-usage input[type="checkbox"]::before {
+        content: "";
+        position: absolute;
+        inset: 9px;
+        border: 2px solid var(--navy);
+        border-radius: 4px;
+        background: var(--bg-card);
+    }
+
+    .admin-page--chat-usage .chat-usage input[type="checkbox"]:checked::before {
+        background: var(--navy) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fffcf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+    }
+
+    .admin-page--chat-usage .chat-usage input[type="checkbox"]:focus-visible {
+        outline: 2px solid var(--navy);
+        outline-offset: -2px;
+    }
+
+    /* ---- round 2: small fixes shared by phones and small tablets ---- */
+
+    /* a log box with nothing in it yet (Maintenance on /dev and Scanner ops) is not drawn: it was two hairlines with a
+       blank band between them. Once the page writes a line into it, it appears. */
+    .dev-log-pre--compact:empty {
+        display: none;
+    }
+
+    /* the developer console's "Sign out" took its colour from the nav-links div (navy text on the navy bar, 1.2:1);
+       it gets the nav-link colour, lighter on hover and keyboard focus */
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button {
+        color: rgba(252, 250, 246, 0.82);
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button:hover,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button:focus-visible {
+        color: #ffffff;
+    }
+
+    /* the customer-ready checklist drew a bullet and a check mark on every line: the mark is the marker */
+    ul.admin-checklist {
+        list-style: none;
+        padding-left: 2px;
+    }
+
+    /* the incomplete cars (data quality, dev dashboard): the body is a column so the View / Delete row sits at the foot of
+       the card (cards in one row of the tablet grid showed it at different heights), and View lines up with the text
+       above it instead of floating centred in its 44px box */
+    .dev-incomplete-card .result-content {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .dev-incomplete-card .dev-incomplete-actions {
+        margin-top: auto;
+        padding-top: 12px;
+    }
+
+    .dev-incomplete-card .dev-incomplete-actions .dev-view-site-btn {
+        justify-content: flex-start;
+        min-width: 0;
+        padding: 0 12px 0 0;
+    }
+
+    /* the dealer job drawer: long Dealer and URL values wrap instead of running out of the panel; the URL is a 44px target */
+    .admin-page--dealers .dealers-job-sidebar__row > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__row a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    /* ---- Rooftop attribution: one entry per dealer. Its eight columns left the "Why" text one word per line (85px wide),
+            "Resolved by move" cut to "RESO" and the dealer name floating in a 300px-tall cell. Each dealer is now its
+            name and id, a label grid of the six figures, then the reason as a full-width line. The sort links of the
+            column heads stay: they become a one-line "Sort by" row that scrolls sideways if it must. ---- */
+    .admin-page--attribution .dev-table-wrap {
+        overflow: visible;
+        background: none;
+        border-top: 0;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table,
+    .admin-page--attribution .dev-table-wrap .dev-table :is(thead, tbody, tfoot) {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead tr {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        overflow-x: auto;
+        scrollbar-width: none;
+        overscroll-behavior-x: contain;
+        border-top: 1px solid var(--border-medium);
+        border-bottom: 1px solid var(--border-light);
+        background:
+            linear-gradient(to right, var(--bg-page) 30%, rgba(244, 242, 236, 0)) 0 0 / 32px 100% no-repeat local,
+            linear-gradient(to left, var(--bg-page) 30%, rgba(244, 242, 236, 0)) 100% 0 / 32px 100% no-repeat local,
+            linear-gradient(to right, rgba(28, 53, 82, 0.2), rgba(28, 53, 82, 0)) 0 0 / 12px 100% no-repeat scroll,
+            linear-gradient(to left, rgba(28, 53, 82, 0.2), rgba(28, 53, 82, 0)) 100% 0 / 12px 100% no-repeat scroll;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead tr::-webkit-scrollbar {
+        display: none;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead tr::before {
+        content: "Sort by";
+        flex: 0 0 auto;
+        padding-right: 14px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead th {
+        display: block;
+        flex: 0 0 auto;
+        padding: 0 14px 0 0;
+        border: 0;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead th:nth-child(7) {
+        display: none;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) tr {
+        display: grid;
+        padding: 16px 0 14px;
+        border-bottom: 1px solid var(--border-light);
+        background: none;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table tfoot tr {
+        border-top: 1px solid var(--border-medium);
+        border-bottom: 0;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-family: var(--font-ui);
+        font-size: 15px;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(n+2)::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-family: var(--font-ui);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(2) { --l: "Active"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(3) { --l: "Confirmed"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(4) { --l: "Conflicting"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(5) { --l: "Unverified"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(6) { --l: "Stuck"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(7) { --l: "Why"; }
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(8) { --l: "Resolved"; }
+
+    /* the dealer: name (a 44px link) and its id tucked under it */
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(1) {
+        grid-column: 1 / -1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:nth-child(1) .dq-check-detects {
+        margin: -6px 0 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 1.35;
+        max-width: none;
+    }
+
+    /* the stuck count in the badge's own colour, the same size as its neighbours */
+    .admin-page--attribution .dev-table-wrap .dev-table td:nth-child(6) .dq-badge {
+        font-size: inherit;
+        font-weight: 700;
+    }
+
+    /* the reason: a full-width muted line under the figures */
+    .admin-page--attribution .dev-table-wrap .dev-table tbody td:nth-child(7) {
+        grid-column: 1 / -1;
+        order: 2;
+        max-width: none;
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.45;
+        color: var(--text-muted);
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table tbody td:nth-child(8) {
+        order: 1;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) td:empty {
+        display: none;
+    }
+
+    /* the totals row has no total for "Active cars": a dash keeps the figures in their columns */
+    .admin-page--attribution .dev-table-wrap .dev-table tfoot td:nth-child(2):empty {
+        display: block;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table tfoot td:nth-child(2):empty::after {
+        content: "\2014";
+        color: var(--text-muted);
+    }
+}
+
+/* ============================================================================================
+   2. Phones only (<= 767px)
+   ============================================================================================ */
+@media (max-width: 767px) {
+
+    /* ---------------------------------------------------------------------------------------
+       2.1  Developer pages: top bar, gutters, type
+       --------------------------------------------------------------------------------------- */
+
+    /* The legacy top bar was sticky and 100px tall on a phone. Here it is a quiet two-row header that scrolls away:
+       the logo, then the links in a row that scrolls sideways if it must. */
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) {
+        position: relative;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 0;
+        padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .logo {
+        display: flex;
+        align-items: center;
+        min-height: 40px;
+        font-size: 16px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links {
+        flex-wrap: wrap;
+        margin: 0 -10px;
+        padding: 0;
+        gap: 0 2px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links a,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-logout-button,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button {
+        flex: 0 0 auto;
+        justify-content: center;
+        min-width: 44px;
+        padding: 0 10px;
+        font-size: 15px;
+        white-space: nowrap;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links-meta {
+        order: 9;
+        flex: 1 0 100%;
+        padding: 0 10px 4px;
+        overflow-wrap: anywhere;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-logout-form,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-inline-form {
+        flex: 0 0 auto;
+        display: flex;
+        margin: 0;
+    }
+
+    .page > .dev-page {
+        padding: 22px 16px 48px;
+    }
+
+    .dev-main {
+        padding: 22px 16px 48px;
+    }
+
+    .dev-hero,
+    .dev-header {
+        margin-bottom: 26px;
+    }
+
+    .dev-title {
+        margin-bottom: 12px;
+        font-size: 28px;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+    }
+
+    .dev-sub,
+    .dev-intro {
+        font-size: 15px;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-sub code,
+    .dev-intro code,
+    .dev-banner code {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-section {
+        margin-bottom: 36px;
+    }
+
+    .db-section.dev-section > .db-section-header {
+        margin-bottom: 16px;
+    }
+
+    .dev-hint {
+        font-size: 14px;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-hint code,
+    .dev-todo-list code {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-todo-list {
+        padding-left: 1.1rem;
+        font-size: 14px;
+    }
+
+    /* status readouts: label over value, one per row, hairlines between */
+    .dev-status-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+        padding: 0;
+    }
+
+    .dev-status-card {
+        padding: 14px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .dev-status-card:last-child {
+        border-bottom: 0;
+    }
+
+    .dev-status-label,
+    .dev-discovery-title {
+        margin-bottom: 4px;
+        font-size: 12px;
+    }
+
+    .dev-status-meta {
+        margin-top: 4px;
+        font-size: 13px;
+        line-height: 1.45;
+        word-break: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-refresh-status {
+        width: 100%;
+        margin-top: 14px;
+    }
+
+    /* section header with actions: heading, then full-width buttons */
+    .dev-tools-header {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .dev-tool-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    .dev-playground-row {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .dev-playground-row > .primary-button,
+    .dev-playground-row > .secondary-button {
+        width: 100%;
+    }
+
+    .dev-textarea-label {
+        font-size: 12px;
+    }
+
+    .dev-url-textarea,
+    .dev-infer-textarea {
+        min-height: 132px;
+        line-height: 1.4;
+    }
+
+    .dev-log-pre,
+    .dev-scan-log {
+        min-height: 112px;
+        max-height: 320px;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+    .dev-log-pre--compact {
+        min-height: 0;
+    }
+
+    /* the scan lab's log blocks had no style at all */
+    .dev-scan-log {
+        margin: 0;
+        padding: 10px 0;
+        overflow: auto;
+        border-top: 1px solid var(--border-medium);
+        border-bottom: 1px solid var(--border-light);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+
+    .dev-discovery-item {
+        padding: 10px 0;
+    }
+
+    .dev-queue-panel {
+        margin: 18px 0 14px;
+    }
+
+    .dev-queue-table-wrap {
+        max-height: 260px;
+    }
+
+    /* "Incomplete listings" toolbar */
+    .dev-incomplete-toolbar-panel {
+        margin: 16px 0;
+        padding: 14px 0 16px;
+    }
+
+    .dev-incomplete-toolbar {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 14px;
+    }
+
+    .dev-incomplete-filter {
+        flex: 1 1 auto;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    .dev-incomplete-filter label {
+        font-size: 15px;
+    }
+
+    .dev-incomplete-filter select {
+        flex: 0 0 auto;
+        width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        padding: 12px 40px 12px 14px;
+        font-size: 16px;
+    }
+
+    .dev-incomplete-log-btn.secondary-button {
+        width: 100%;
+        padding: 12px 20px;
+        font-size: 15px;
+        white-space: normal;
+    }
+
+    .dev-incomplete-filter-hint {
+        font-size: 14px;
+    }
+
+    .dev-incomplete-action-msg {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-incomplete-issues-lead,
+    .dev-incomplete-issues-meta {
+        font-size: 13px;
+    }
+
+    .dev-incomplete-issues-list {
+        font-size: 14px;
+    }
+
+    /* the incomplete cars: a compact row (small photo left, text right) instead of a full-width photo each */
+    .dev-incomplete-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .dev-incomplete-card,
+    .dev-incomplete-card.result-card {
+        display: grid;
+        grid-template-columns: 116px minmax(0, 1fr);
+        align-items: start;
+        gap: 0 14px;
+        padding: 16px 0;
+    }
+
+    .dev-incomplete-grid .dev-incomplete-card:first-child {
+        border-top: 0;
+    }
+
+    .dev-incomplete-card .result-image-wrap {
+        grid-column: 1;
+    }
+
+    .dev-incomplete-card .result-image {
+        height: 88px;
+    }
+
+    .dev-incomplete-card .result-content {
+        grid-column: 2;
+        min-width: 0;
+        padding: 0;
+    }
+
+    .dev-incomplete-card .result-content h2 {
+        font-size: 15px;
+        line-height: 1.3;
+    }
+
+    .dev-incomplete-card .result-price {
+        margin: 2px 0;
+        font-size: 17px;
+    }
+
+    .dev-incomplete-card .result-trim,
+    .dev-incomplete-card .result-meta,
+    .dev-incomplete-card .result-dealer {
+        font-size: 13px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-incomplete-badge {
+        margin-top: 6px;
+        font-size: 12px;
+    }
+
+    .dev-incomplete-missing {
+        margin-top: 6px;
+    }
+
+    .dev-missing-tag {
+        font-size: 13px;
+    }
+
+    .dev-incomplete-actions {
+        grid-column: 1 / -1;
+        gap: 10px;
+        margin-top: 10px;
+    }
+
+    .dev-incomplete-actions .dev-view-site-btn,
+    .dev-incomplete-card .dev-view-site-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 16px;
+        font-size: 14px;
+    }
+
+    .dev-delete-btn {
+        min-height: 44px;
+        padding: 0 16px;
+        font-size: 14px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.2  Entry rows: a table row becomes a hairline-separated entry, label over value.
+            The base rule (display / spacing / label look) is shared; every table then says
+            how its cells are arranged and what they are called.
+       --------------------------------------------------------------------------------------- */
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table:not([hidden]),
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) thead {
+        display: none;
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) tbody {
+        display: block;
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) tr {
+        display: grid;
+        gap: 12px 16px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+        background: none;
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) td {
+        display: block;
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0;
+        text-transform: none;
+        text-align: left;
+        color: var(--text);
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .dev-table.scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) td:empty {
+        display: none;
+    }
+
+    /* the empty / loading row ("No rows.", "Loading...") is one plain line */
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) td[colspan] {
+        grid-column: 1 / -1;
+        padding: 6px 0;
+        text-align: left;
+        color: var(--text-muted);
+    }
+
+    :is(
+        .admin-page--inventory .admin-table,
+        .admin-page--scans .admin-table,
+        .admin-page--reviews .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"]),
+        .scan-lab-results-table,
+        .dev-table[id="scan-lab-db-table"],
+        .dev-table[id="dev-dealers-table"]
+    ) td[colspan]::before {
+        content: none;
+    }
+
+    /* these tables no longer scroll sideways: drop the edge shadow of their wrapper */
+    .admin-page--inventory .admin-table-wrap,
+    .admin-page--scans .admin-table-wrap,
+    .admin-page--reviews .admin-table-wrap,
+    .dev-table-wrap:has(> .scan-lab-results-table),
+    .dev-table-wrap:has(> #scan-lab-db-table),
+    .dev-table-wrap:has(> #dev-dealers-table),
+    .dev-table-wrap:has(> .dev-table > tbody[id="dev-dealers-tbody"]) {
+        overflow: visible;
+        background: none;
+    }
+
+    /* ---- Chat usage > Settings: one entry per setting, the field full width ---- */
+    .admin-page--chat-usage .chat-usage form .chat-usage__table {
+        display: block;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table thead {
+        display: none;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tbody {
+        display: block;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 16px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table th,
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td {
+        display: block;
+        width: auto;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        font-weight: 400;
+        color: var(--text);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tbody th {
+        grid-column: 1 / -1;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) input {
+        display: block;
+        width: 100%;
+        margin-bottom: 4px;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) span {
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(3) { --l: "Comes from"; }
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(4) { --l: "Unlimited"; }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(5) {
+        --l: "Environment name";
+        grid-column: 1 / -1;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:empty {
+        display: none;
+    }
+
+    /* ---- Chat usage > Last 14 days: one entry per day, the date over four figures (five columns cannot hold a
+            date and four numbers at 320px without breaking them). The rows share four tracks (subgrid), so the
+            figures line up from day to day; without subgrid each row spaces its own four. ---- */
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) {
+        display: block;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) thead {
+        display: none;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) tbody {
+        display: grid;
+        grid-template-columns: repeat(4, auto);
+        justify-content: space-between;
+        column-gap: 8px;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) tr {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(4, auto);
+        grid-template-columns: subgrid;
+        justify-content: space-between;
+        gap: 4px 8px;
+        padding: 14px 0 12px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) tr:last-child {
+        border-bottom: 0;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.3;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:first-child {
+        grid-column: 1 / -1;
+        margin-bottom: 2px;
+        font-weight: 600;
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:not(:first-child)::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 1px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:nth-child(2) { --l: "Messages"; }
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:nth-child(3) { --l: "Tokens"; }
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:nth-child(4) { --l: "Cost"; }
+    .admin-page--chat-usage .chat-usage > .chat-usage__table:has(thead th:nth-child(5)) td:nth-child(5) { --l: "Refusals"; }
+
+    /* ---- Admin > Inventory (11 columns): vehicle + Open on the first line, VIN under it, then the figures ---- */
+    .admin-page--inventory .admin-table tr {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(3) {
+        grid-column: 1 / span 2;
+        grid-row: 1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(11) {
+        grid-column: 3;
+        grid-row: 1;
+        justify-self: end;
+        align-self: start;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(11) a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin: -12px -6px 0 0;
+        padding: 0 6px 0 12px;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(1) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-top: -6px;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(1) code {
+        font-size: 13px;
+        color: var(--text-muted);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(2) { --l: "Stock"; }
+    .admin-page--inventory .admin-table td:nth-child(4) { --l: "Condition"; }
+    .admin-page--inventory .admin-table td:nth-child(5) { --l: "Miles"; }
+    .admin-page--inventory .admin-table td:nth-child(6) { --l: "Price"; }
+    .admin-page--inventory .admin-table td:nth-child(7) { --l: "Photos"; }
+    .admin-page--inventory .admin-table td:nth-child(8) { --l: "Quality"; }
+    .admin-page--inventory .admin-table td:nth-child(9) { --l: "Days"; }
+
+    .admin-page--inventory .admin-table td:nth-child(10) {
+        --l: "Issues";
+        grid-column: span 2;
+        max-width: none;
+        font-size: 13.5px;
+    }
+
+    /* ---- Admin > Scanner runs ---- */
+    .admin-page--scans .admin-table tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-page--scans .admin-table td:nth-child(2) {
+        order: -2;
+        grid-column: 1 / -1;
+        font-size: 15px;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(2) code {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(1) {
+        --l: "Finished (UTC)";
+        order: -1;
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(3) { --l: "Seconds"; }
+    .admin-page--scans .admin-table td:nth-child(4) { --l: "Upserted"; }
+    .admin-page--scans .admin-table td:nth-child(5) { --l: "Inventory / deduped"; }
+    .admin-page--scans .admin-table td:nth-child(6) { --l: "VDPs visited"; }
+
+    .admin-page--scans .admin-table td:nth-child(7) {
+        --l: "Reconcile";
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(8) {
+        --l: "Error";
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(9) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(9) .secondary-button {
+        width: 100%;
+    }
+
+    .admin-page--scans .admin-table .admin-inline-form {
+        margin: 0;
+    }
+
+    /* ---- Admin > Flagged reviews ---- */
+    .admin-page--reviews .admin-table tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-page--reviews .admin-table td:nth-child(1) { --l: "Dealer"; }
+
+    .admin-page--reviews .admin-table td:nth-child(1) a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+    }
+    .admin-page--reviews .admin-table td:nth-child(2) { --l: "Rating"; }
+
+    .admin-page--reviews .admin-table td:nth-child(3) {
+        grid-column: 1 / -1;
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .admin-page--reviews .admin-table td:nth-child(3) p {
+        margin: 0 0 6px;
+    }
+
+    .admin-page--reviews .admin-table td:nth-child(3) .admin-muted {
+        font-size: 13px;
+    }
+
+    .admin-page--reviews .admin-table td:nth-child(4) { --l: "Reports"; }
+    .admin-page--reviews .admin-table td:nth-child(5) { --l: "Posted"; }
+
+    .admin-page--reviews .admin-table td:nth-child(6) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--reviews .reviews-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .admin-page--reviews .reviews-actions .secondary-button {
+        width: 100%;
+    }
+
+    /* ---- Admin > Dealer onboarding ---- */
+    .admin-page--dealers .dealers-hub > section {
+        margin-top: 24px;
+    }
+
+    .admin-page--dealers .dealers-hub > section > h2 {
+        font-size: 20px;
+    }
+
+    .admin-page--dealers .dealers-hub__live {
+        display: block;
+        margin: 4px 0 0;
+        font-size: 13px;
+    }
+
+    .admin-page--dealers .dealers-hub .error-box,
+    .admin-page--dealers #dealers-onboarding-paused {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .admin-page--dealers .dealers-form {
+        max-width: none;
+    }
+
+    /* catalog: dealer, then pairs */
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(1) {
+        grid-column: 1 / -1;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(2) { --l: "Provider"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(3) { --l: "Interval (h)"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(4) { --l: "Next scan"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(5) { --l: "Last scan"; }
+
+    /* jobs (the page redraws these rows every 5 s): dealer + status on the first line */
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(2) {
+        order: -3;
+        grid-column: 1;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(4) {
+        order: -2;
+        grid-column: 2;
+        justify-self: end;
+        text-align: right;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(4) .status-pill {
+        font-size: 14px;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(1) { --l: "Job"; order: 1; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(3) { --l: "Type"; order: 2; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(6) { --l: "Created"; order: 3; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(7) { --l: "Finished"; order: 4; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(5) { --l: "Worker"; order: 5; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(8) { --l: "Cars"; order: 6; }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(9) {
+        --l: "Result";
+        order: 7;
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td.dealers-job-actions {
+        --l: none;
+        order: 8;
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .admin-page--dealers .dealers-job-detail-btn,
+    .admin-page--dealers .dealers-job-retry-btn,
+    .admin-page--dealers .dealers-job-smart-retry-btn {
+        flex: 1 1 auto;
+        min-height: 44px;
+        margin: 0;
+        padding: 0 16px;
+        border-color: var(--border-medium);
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-job-retry-btn {
+        border-color: #fecaca;
+    }
+
+    .admin-page--dealers .dealers-job-smart-retry-btn {
+        border-color: #93c5fd;
+    }
+
+    .admin-page--dealers .dealers-jobs-flash {
+        font-size: 14px;
+    }
+
+    /* the job details panel: full screen height on a phone, its close button a real tap target */
+    .admin-page--dealers .dealers-job-sidebar {
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        border-left: 0;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__head {
+        padding: calc(8px + env(safe-area-inset-top, 0px)) 8px 8px 16px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        font-size: 28px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__body {
+        padding: 16px 16px 24px;
+        font-size: 15px;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__row {
+        grid-template-columns: 96px minmax(0, 1fr);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__label,
+    .admin-page--dealers .dealers-job-sidebar__section h3,
+    .admin-page--dealers .dealers-job-diagnosis h3,
+    .admin-page--dealers .dealers-job-diagnosis__meta {
+        font-size: 12px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__log {
+        font-size: 12px;
+    }
+
+    .admin-page--dealers .dealers-job-diagnosis p,
+    .admin-page--dealers .dealers-job-confidence,
+    .admin-page--dealers .dealers-job-sidebar__status {
+        font-size: 14px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__foot {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__foot .primary-button {
+        width: 100%;
+    }
+
+    /* ---- Dev > Recent dealerships (dev dashboard and scanner ops) ---- */
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) tr {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(1) {
+        grid-column: 1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(7) {
+        grid-column: 2;
+        grid-row: 1;
+        align-self: start;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(2) {
+        grid-column: 1 / -1;
+        font-size: 14px;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(3) { --l: "Location"; grid-column: 1; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(4) { --l: "Lat / Lon"; grid-column: 2; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(5) { --l: "Added"; grid-column: 1; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(6) { --l: "Duplicate of"; grid-column: 2; }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) .dev-mono {
+        font-size: 13px;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) tr.dev-empty-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* ---- Scan lab > results (JS-drawn rows: photo, vehicle, price, miles, dealer, DQ, status, link) ---- */
+    .dev-table.scan-lab-results-table tr {
+        grid-template-columns: 96px repeat(2, minmax(0, 1fr));
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(1) {
+        grid-column: 1;
+        grid-row: 1 / span 2;
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(1) .scan-lab-thumb {
+        width: 96px;
+        height: 64px;
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(2) {
+        grid-column: 2 / -1;
+        grid-row: 1;
+        font-size: 15px;
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(2) .dev-hint {
+        font-size: 13px;
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(3) { --l: "Price"; grid-column: 2; grid-row: 2; }
+    .dev-table.scan-lab-results-table td:nth-child(4) { --l: "Miles"; grid-column: 3; grid-row: 2; }
+
+    .dev-table.scan-lab-results-table td:nth-child(5) {
+        --l: "Dealer";
+        grid-column: 1 / -1;
+    }
+
+    .dev-table.scan-lab-results-table td:nth-child(6) { --l: "Quality"; }
+    .dev-table.scan-lab-results-table td:nth-child(7) { --l: "Status"; }
+
+    .dev-table.scan-lab-results-table td:nth-child(8) a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 600;
+    }
+
+    .dev-table.scan-lab-results-table .scan-lab-incomplete td:first-child {
+        box-shadow: none;
+        padding-left: 0;
+    }
+
+    /* an incomplete car: a thin orange edge drawn in the page gutter (as on the data-quality checks), so the row's
+       text lines up with the other rows instead of sitting 12px further right */
+    .dev-table.scan-lab-results-table tr.scan-lab-incomplete {
+        position: relative;
+    }
+
+    .dev-table.scan-lab-results-table tr.scan-lab-incomplete::before {
+        content: "";
+        position: absolute;
+        top: 16px;
+        bottom: 16px;
+        left: -12px;
+        width: 3px;
+        background: #d97706;
+    }
+
+    #scan-lab-listings-more {
+        width: 100%;
+    }
+
+    /* ---- Scan lab > database editor ---- */
+    #scan-lab-db-table tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    #scan-lab-db-table td:nth-child(3) {
+        order: -1;
+        grid-column: 1 / -1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    #scan-lab-db-table td:nth-child(1) { --l: "Row id"; }
+    #scan-lab-db-table td:nth-child(2) { --l: "VIN"; }
+    #scan-lab-db-table td:nth-child(4) { --l: "Price"; }
+    #scan-lab-db-table td:nth-child(5) { --l: "Dealer"; }
+
+    #scan-lab-db-table td:nth-child(6) {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    #scan-lab-db-table td:nth-child(6) .secondary-button {
+        flex: 1 1 auto;
+    }
+
+    #scan-lab-db-table td:nth-child(6) a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 64px;
+        min-height: 44px;
+        font-weight: 600;
+    }
+
+    #scan-lab-db-table code,
+    .dev-table.scan-lab-results-table code {
+        font-size: 13px;
+    }
+
+    #scan-lab-edit-json {
+        min-height: 280px;
+        font-size: 14px;
+    }
+
+    /* ---- Developer console (manifest): the dealers.json editor as one form per dealer ---- */
+    .dev-panel-head {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .dev-panel-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .dev-infer-row {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+    }
+
+    .dev-infer-row .primary-button {
+        width: 100%;
+    }
+
+    .dev-infer-input {
+        flex: 0 0 auto;
+        width: 100%;
+    }
+
+    .dev-banner {
+        font-size: 14px;
+    }
+
+    .dev-ref-list {
+        padding-left: 1.1em;
+    }
+
+    .dev-footnote,
+    .dev-infer-hint {
+        font-size: 13px;
+    }
+
+    #dev-dealers-table tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        /* the real roster holds tens of thousands of dealerships: rows off screen are not laid out (about 8x faster to
+           open on a phone). The size is the row's content height (measured at 375 and 430px: 380px rows less 16 + 16px
+           of padding and a 1px rule), so the scrollbar and the page height barely move as rows are drawn; the browser
+           remembers a row's true size once seen. */
+        content-visibility: auto;
+        contain-intrinsic-size: auto 347px;
+    }
+
+    #dev-dealers-table td:nth-child(1) { --l: "Name"; grid-column: 1 / -1; }
+    #dev-dealers-table td:nth-child(2) { --l: "URL"; grid-column: 1 / -1; }
+    #dev-dealers-table td:nth-child(3) { --l: "Provider"; }
+    #dev-dealers-table td:nth-child(4) { --l: "Dealer ID"; }
+    #dev-dealers-table td:nth-child(5) { --l: "Brand (optional)"; grid-column: 1 / -1; }
+
+    #dev-dealers-table td:nth-child(6) {
+        grid-column: 1 / -1;
+        width: auto;
+    }
+
+    #dev-dealers-table td input,
+    #dev-dealers-table td select {
+        width: 100%;
+    }
+
+    #dev-dealers-table .dev-row-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    #dev-dealers-table .dev-row-scan,
+    #dev-dealers-table .dev-row-remove {
+        min-height: 48px;
+        padding: 0 14px;
+        font-size: 15px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.3  Site admin: the hub (/admin, /admin/site)
+       --------------------------------------------------------------------------------------- */
+    .admin-main {
+        padding-bottom: 40px;
+    }
+
+    .admin-page--site .platform-hero {
+        padding: 0 0 20px;
+    }
+
+    .admin-page--site .platform-hero__title {
+        font-size: 28px;
+        line-height: 1.15;
+    }
+
+    .admin-page--site .platform-panel {
+        padding: 20px 0 26px;
+    }
+
+    .admin-page--site .platform-panel__title {
+        font-size: 20px;
+    }
+
+    .admin-page--site .platform-panel__sub {
+        font-size: 14px;
+    }
+
+    .admin-page--site .platform-health {
+        gap: 6px 20px;
+        font-size: 15px;
+    }
+
+    .admin-page--site .platform-health__meta {
+        font-size: 13px;
+    }
+
+    .admin-page--site .platform-metrics {
+        gap: 18px 20px;
+    }
+
+    .admin-page--site .platform-metric__value {
+        font-size: 24px;
+    }
+
+    .admin-page--site .platform-metric__label {
+        font-size: 13px;
+    }
+
+    .admin-page--site .platform-subgroup__label,
+    .admin-page--site .platform-insight__title {
+        font-size: 12px;
+    }
+
+    .admin-page--site .platform-toolbar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        align-items: end;
+        width: 100%;
+        margin-bottom: 20px;
+    }
+
+    .admin-page--site .platform-toolbar label {
+        min-width: 0;
+        font-size: 12px;
+    }
+
+    .admin-page--site .platform-toolbar select {
+        width: 100%;
+        min-width: 0;
+        padding: 10px 36px 10px 12px;
+        font-size: 16px;
+    }
+
+    .admin-page--site .platform-toolbar button {
+        grid-column: 1 / -1;
+        min-height: 48px;
+        padding: 12px 16px;
+        font-size: 15px;
+    }
+
+    .admin-page--site .platform-insights {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+        margin-top: 24px;
+    }
+
+    .admin-page--site .platform-rank li {
+        padding: 8px 0;
+        font-size: 14px;
+    }
+
+    .admin-page--site .platform-rank__count {
+        font-size: 14px;
+    }
+
+    .admin-page--site .platform-insight__empty {
+        font-size: 14px;
+    }
+
+    .admin-page--site .platform-action {
+        padding: 14px 0;
+    }
+
+    .admin-page--site .platform-action__title {
+        font-size: 16px;
+    }
+
+    .admin-page--site .platform-action__sub {
+        margin-top: 3px;
+        font-size: 14px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.4  Site admin: store dashboard, inventory, unit detail
+       --------------------------------------------------------------------------------------- */
+    .admin-lead {
+        font-size: 15px;
+    }
+
+    /* a link inside a sentence stays inline (it must not break the line); its hit area is grown without moving anything */
+    .admin-lead a,
+    .admin-muted a {
+        padding: 8px 2px;
+        margin: 0 -2px;
+    }
+
+    /* a link that stands alone in its paragraph is a full tap target */
+    .admin-detail-grid p > a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 2px;
+    }
+
+    .admin-page--unit .admin-lead {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 6px;
+    }
+
+    .admin-page--unit .admin-lead a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 2px;
+        margin: 0;
+    }
+
+    .admin-muted {
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    .admin-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px 20px;
+    }
+
+    .admin-kpi-label {
+        font-size: 12px;
+    }
+
+    .admin-kpi-value {
+        font-size: 1.6rem;
+    }
+
+    .admin-kpi-hint {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-inline-kpis {
+        gap: 6px 20px;
+        font-size: 14px;
+    }
+
+    .admin-flash {
+        font-size: 15px;
+    }
+
+    .admin-main > .db-section + .db-section {
+        margin-top: 36px;
+    }
+
+    .admin-back a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+    }
+
+    .admin-back {
+        margin: -8px 0 4px;
+    }
+
+    .admin-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+    }
+
+    .admin-subh {
+        margin: 24px 0 10px;
+        padding-top: 16px;
+        font-size: 18px;
+    }
+
+    .admin-detail-grid > div > .admin-subh:first-child {
+        margin-top: 20px;
+    }
+
+    .admin-issue-list,
+    .admin-checklist,
+    .admin-detail-grid ul:not([class]) {
+        padding-left: 1.3rem;
+        font-size: 15px;
+    }
+
+    .admin-checklist li {
+        padding: 2px 0;
+    }
+
+    /* price table: label and value side by side, the source underneath */
+    .admin-mini-table,
+    .admin-mini-table tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .admin-mini-table tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0 12px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-mini-table th,
+    .admin-mini-table td {
+        display: block;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .admin-mini-table td:nth-child(2) {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .admin-mini-table td.admin-muted {
+        grid-column: 1 / -1;
+        margin-top: 2px;
+        font-size: 13px;
+        font-weight: 400;
+        overflow-wrap: anywhere;
+    }
+
+    /* gallery: a tidy two-up grid of thumbnails */
+    .admin-gallery-strip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .admin-gallery-thumb img {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 3 / 2;
+    }
+
+    .admin-notes-form .primary-button {
+        width: 100%;
+    }
+
+    .admin-textarea {
+        max-width: none;
+        min-height: 150px;
+    }
+
+    .admin-inline-form {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .admin-inline-form label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        font-size: 15px;
+    }
+
+    .admin-inline-form .secondary-button {
+        width: 100%;
+    }
+
+    .admin-json {
+        max-height: 320px;
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    /* "All columns": the column name above its value, instead of a 180px name column squeezing the value */
+    .admin-table-tall,
+    .admin-table-tall tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .admin-table-tall tr {
+        display: block;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-table-tall th,
+    .admin-table-tall td {
+        display: block;
+        width: auto;
+        padding: 0;
+        border: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-table-tall th {
+        margin-bottom: 2px;
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        white-space: normal;
+    }
+
+    .admin-table-tall td {
+        font-size: 14px;
+    }
+
+    .admin-page--unit .admin-table-wrap {
+        overflow: visible;
+        background: none;
+    }
+
+    /* the store dashboard's tables: the old rule kept their columns in a scroller (the first column of "Top dealers" is
+       the Dealer ID, so only the ID showed). Both become entry rows below. */
+    .admin-page--store .admin-table td,
+    .admin-page--store .admin-table th {
+        padding-right: 16px;
+        white-space: nowrap;
+    }
+
+    .admin-page--store .admin-table-wrap:has(> .admin-table--top-dealers),
+    .admin-page--store .admin-table-wrap:has(> .admin-table--recent-scans) {
+        overflow: visible;
+        background: none;
+    }
+
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans),
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans) tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans) thead {
+        display: none;
+    }
+
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans) tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 16px;
+        padding: 14px 0 16px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans) td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--store .admin-table:is(.admin-table--top-dealers, .admin-table--recent-scans) td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    /* Top dealers by active units: the dealer's name as the heading, its id in mono beneath, then Active and Last scrape */
+    .admin-page--store .admin-table--top-dealers td:nth-child(2) {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .admin-page--store .admin-table--top-dealers td:nth-child(1) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-bottom: 6px;
+    }
+
+    .admin-page--store .admin-table--top-dealers td:nth-child(1)::before,
+    .admin-page--store .admin-table--top-dealers td:nth-child(2)::before,
+    .admin-page--store .admin-table--recent-scans td:nth-child(2)::before {
+        content: none;
+    }
+
+    .admin-page--store .admin-table--top-dealers td:nth-child(1) code,
+    .admin-page--store .admin-table--recent-scans td:nth-child(2) code {
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--text-muted);
+    }
+
+    .admin-page--store .admin-table--top-dealers td:nth-child(3) { --l: "Active units"; grid-column: 1; grid-row: 3; }
+    .admin-page--store .admin-table--top-dealers td:nth-child(4) { --l: "Last scrape"; grid-column: 2; grid-row: 3; }
+
+    /* Recent scans: the dealer as the heading, when it finished, the two counts, the error as a full-width line */
+    .admin-page--store .admin-table--recent-scans td:nth-child(2) {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .admin-page--store .admin-table--recent-scans td:nth-child(1) { --l: "Finished"; grid-column: 1 / -1; grid-row: 2; margin-bottom: 6px; }
+    .admin-page--store .admin-table--recent-scans td:nth-child(3) { --l: "Upserted"; grid-column: 1; grid-row: 3; }
+    .admin-page--store .admin-table--recent-scans td:nth-child(4) { --l: "VDP visits"; grid-column: 2; grid-row: 3; }
+    .admin-page--store .admin-table--recent-scans td:nth-child(5) { --l: "Error"; grid-column: 1 / -1; grid-row: 4; margin-top: 4px; }
+
+    /* the third figure ("Stale list price") has the note: it spans the row, so the config name in the note has room and
+       no short figure is left alone on a row. The name is one unit (it broke as STORE_ADMIN_STALE_PR / ICE_DAYS). */
+    .admin-page--store .admin-kpi-grid > .admin-kpi-card:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--store .admin-kpi-hint code {
+        display: inline-block;
+        max-width: 100%;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.5  Site admin: new / edit user
+       --------------------------------------------------------------------------------------- */
+    .admin-page--user-form .user-form__back {
+        min-height: 44px;
+        margin: -8px 0 4px;
+        font-size: 15px;
+    }
+
+    .admin-page--user-form .user-form__grid {
+        gap: 18px;
+    }
+
+    .admin-page--user-form .user-form__field label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+    }
+
+    .admin-page--user-form .user-form__field label svg {
+        flex: 0 0 auto;
+    }
+
+    .admin-page--user-form .user-form__field input,
+    .admin-page--user-form .user-form__field select {
+        padding: 12px 14px;
+    }
+
+    .admin-page--user-form .user-form__hint {
+        font-size: 13px;
+    }
+
+    .admin-page--user-form .user-form__section-title {
+        font-size: 17px;
+    }
+
+    .admin-page--user-form .user-form__actions {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .admin-page--user-form .user-form__actions > *,
+    .admin-page--user-form .user-form__actions .icon-button {
+        width: 100%;
+    }
+
+    .admin-page--user-form .icon-button {
+        min-height: 48px;
+        padding: 12px 16px;
+        font-size: 15px;
+    }
+
+    .admin-page--user-form .user-form__danger form {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        gap: 12px;
+    }
+
+    /* the users list: search on one line, the primary action full width under it */
+    .admin-page--users .users-hub__lead {
+        font-size: 15px;
+        margin-bottom: 16px;
+    }
+
+    .admin-page--users .users-hub__stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 16px;
+    }
+
+    .admin-page--users .users-hub__stat {
+        font-size: 13px;
+    }
+
+    .admin-page--users .users-hub__stat strong {
+        font-size: 22px;
+    }
+
+    .admin-page--users .users-hub__toolbar {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .admin-page--users .users-search {
+        max-width: none;
+        min-width: 0;
+        gap: 8px;
+    }
+
+    .admin-page--users .users-search input {
+        min-width: 0;
+    }
+
+    .admin-page--users .users-search .primary-button {
+        flex: 0 0 auto;
+    }
+
+    .admin-page--users .users-hub__toolbar > .icon-button--primary {
+        width: 100%;
+        min-height: 48px;
+        font-size: 15px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.6  Rooftop attribution / data quality / scanner ops (these use the dev-* classes)
+       --------------------------------------------------------------------------------------- */
+    .dq-banner__meta,
+    .dq-check-detects,
+    .dq-examples {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dq-tier-label {
+        font-size: 12px;
+    }
+
+    .dq-badge {
+        font-size: 13px;
+    }
+
+    .dq-banner {
+        gap: 10px;
+    }
+
+    .dq-banner__title {
+        font-size: 15px;
+    }
+
+    .dq-check-title {
+        overflow-wrap: anywhere;
+    }
+
+    .dev-table-wrap .dev-table td,
+    .dev-table-wrap .dev-table th {
+        padding-right: 16px;
+    }
+
+    .dev-table-wrap .dev-table td {
+        vertical-align: top;
+    }
+
+    .dev-table td a {
+        display: inline-flex;
+        align-items: center;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .dev-empty-row td {
+        padding: 20px 0;
+        text-align: left;
+    }
+
+    .dev-infer-label {
+        font-size: 12px;
+    }
+
+    /* ---- Data quality > invariants: one entry per check (status, the check, then the three figures) ---- */
+    .admin-page--dq .dev-table-wrap:has(> .dev-table .dq-check-row) {
+        overflow: visible;
+        background: none;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row),
+    .admin-page--dq .dev-table:has(.dq-check-row) tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) thead {
+        display: none;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px 16px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(1),
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(2) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(2) {
+        font-size: 15px;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(n+3)::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(3) { --l: "Count"; }
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(4) { --l: "Baseline"; }
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:nth-child(5) { --l: "Change"; }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row > td:empty {
+        display: none;
+    }
+
+    /* a check that needs attention: a thin red edge in the page gutter, so the eye finds it while scrolling and the
+       text still lines up with the other checks */
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row--attn {
+        position: relative;
+    }
+
+    .admin-page--dq .dev-table:has(.dq-check-row) tr.dq-check-row--attn::before {
+        content: "";
+        position: absolute;
+        top: 16px;
+        bottom: 16px;
+        left: -12px;
+        width: 3px;
+        background: #b91c1c;
+    }
+
+    /* the example cars: each one a 44px row (link, then the car's name) */
+    .admin-page--dq .dq-examples {
+        margin-top: 4px;
+        padding-left: 0;
+        list-style: none;
+    }
+
+    .admin-page--dq .dq-examples li {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+    }
+
+    /* ---- Bulk import queue (/dev and Scanner ops): URL, then status and result, then the action ---- */
+    /* a long import queue (hundreds of URLs) scrolls inside its own box instead of pushing the page down; the box
+       is as tall as most of the screen, so a short queue never scrolls */
+    .dev-queue-table-wrap {
+        max-height: 70vh;
+        max-height: 70dvh;
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        /* a shadow at the top or bottom edge says there is more to scroll to (it fades at the ends) */
+        background:
+            linear-gradient(var(--bg-page) 30%, rgba(244, 242, 236, 0)) 0 0 / 100% 28px no-repeat local,
+            linear-gradient(rgba(244, 242, 236, 0), var(--bg-page) 70%) 0 100% / 100% 28px no-repeat local,
+            linear-gradient(rgba(28, 53, 82, 0.2), rgba(28, 53, 82, 0)) 0 0 / 100% 12px no-repeat scroll,
+            linear-gradient(rgba(28, 53, 82, 0), rgba(28, 53, 82, 0.2)) 0 100% / 100% 12px no-repeat scroll;
+    }
+
+    .dev-table.dev-queue-table,
+    .dev-table.dev-queue-table tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    .dev-table.dev-queue-table thead {
+        display: none;
+    }
+
+    .dev-table.dev-queue-table tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 16px;
+        padding: 14px 0 8px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .dev-table.dev-queue-table td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-table.dev-queue-table td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .dev-table.dev-queue-table td:nth-child(1) { --l: "URL"; grid-column: 1 / -1; }
+    .dev-table.dev-queue-table td:nth-child(2) { --l: "Status"; }
+    .dev-table.dev-queue-table td:nth-child(3) { --l: "Result"; }
+    .dev-table.dev-queue-table td:nth-child(4) { grid-column: 1 / -1; }
+
+    .dev-table.dev-queue-table td:nth-child(4)::before {
+        content: none;
+    }
+
+    .dev-table.dev-queue-table td:last-child {
+        white-space: normal;
+    }
+
+    .dev-table.dev-queue-table td .dev-queue-skip-btn {
+        padding: 0 16px;
+        border: 1px solid var(--border-medium);
+        background: var(--bg-card);
+        font-family: inherit;
+        font-weight: 600;
+        color: var(--navy);
+    }
+
+    .dev-table.dev-queue-table td .dev-view-site-btn:not(.dev-queue-skip-btn) {
+        margin-left: -4px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.7  Dealer inventory portal (/inventory)
+       --------------------------------------------------------------------------------------- */
+    .dealer-inv-body .dealer-inv-subnav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0;
+        margin: 0 0 18px;
+        padding-bottom: 0;
+    }
+
+    .dealer-inv-body .dealer-inv-subnav__link {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        margin: 0 0 -1px;
+        padding: 0 8px;
+        font-size: 15px;
+        text-align: center;
+        line-height: 1.2;
+    }
+
+    .dealer-inv-layout,
+    .dealer-inv-layout.db-layout {
+        padding: 4px 0 32px;
+    }
+
+    .dealer-inv-section {
+        margin-bottom: 36px;
+    }
+
+    .dealer-inv-hint {
+        margin-bottom: 14px;
+        font-size: 15px;
+    }
+
+    .dealer-inv-flash {
+        font-size: 15px;
+    }
+
+    .dealer-inv-figure {
+        font-size: 15px;
+    }
+
+    .dealer-inv-figure strong {
+        font-size: 2.2rem;
+    }
+
+    .dealer-inv-actions li {
+        gap: 2px;
+        padding: 14px 0;
+        font-size: 15px;
+    }
+
+    .dealer-inv-actions a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .dealer-inv-actions span {
+        display: block;
+        margin-top: -4px;
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    /* "Recently updated": a compact row (small photo, then the vehicle), not a full-width photo each */
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-card {
+        display: grid;
+        grid-template-columns: 112px minmax(0, 1fr);
+        gap: 0 14px;
+        align-items: start;
+        padding: 14px 0;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-image {
+        width: 112px;
+        height: 84px;
+        aspect-ratio: auto;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-info {
+        min-width: 0;
+        padding: 0;
+        border-bottom: 0;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-title {
+        margin-bottom: 2px;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-trim,
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-meta {
+        margin-bottom: 4px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-layout .saved-grid.dealer-inv-recent .saved-price {
+        margin-bottom: 2px;
+        font-size: 16px;
+    }
+
+    .dealer-inv-layout .saved-empty .primary-button {
+        display: flex !important; /* the template sets inline-block in a style attribute; the primary action is full width here */
+        width: 100%;
+        margin-top: 16px !important;
+    }
+
+    .dealer-inv-vin-row {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .dealer-inv-label {
+        flex: 0 0 auto;
+        font-size: 12px;
+    }
+
+    .dealer-inv-vin-input {
+        flex: 0 0 auto;
+        width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        padding: 12px 14px;
+        font-size: 16px;
+        letter-spacing: 0.02em;
+    }
+
+    .dealer-inv-vin-row .primary-button {
+        width: 100%;
+    }
+
+    .dealer-inv-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .dealer-inv-card {
+        padding: 20px 0 28px;
+    }
+
+    .dealer-inv-card-img {
+        height: auto;
+        aspect-ratio: 16 / 10;
+    }
+
+    .dealer-inv-card-title {
+        font-size: 1.15rem;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-card-vin {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 12px;
+        margin-bottom: 16px;
+    }
+
+    .dealer-inv-edit-form label {
+        min-width: 0;
+        font-size: 12px;
+    }
+
+    .dealer-inv-edit-form input,
+    .dealer-inv-edit-form textarea {
+        width: 100%;
+        min-width: 0;
+        padding: 10px 12px;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields > label:first-child,
+    .dealer-inv-edit-form .dealer-inv-fields > label:nth-child(15) {
+        grid-column: 1 / -1;
+    }
+
+    /* the two full-width fields (Engine, Notes) close the form, so no short field is left alone on a row */
+    .dealer-inv-edit-form .dealer-inv-fields > label:nth-child(15) {
+        order: 5;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields > label.dealer-inv-notes {
+        order: 6;
+    }
+
+    .dealer-inv-edit-form textarea {
+        min-height: 96px;
+    }
+
+    .dealer-inv-edit-form .secondary-button,
+    .dealer-inv-upload-form .secondary-button {
+        width: 100%;
+    }
+
+    .dealer-inv-upload-label {
+        font-size: 13px;
+    }
+
+    .dealer-inv-file-input {
+        width: 100%;
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .dealer-inv-file-input::file-selector-button {
+        min-height: 44px;
+        margin-right: 12px;
+        padding: 0 16px;
+        border: 1px solid var(--border-medium);
+        border-radius: 4px;
+        background: var(--bg-card);
+        font-family: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--navy);
+    }
+
+    .dealer-inv-thumb-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .dealer-inv-thumb-wrap,
+    .dealer-inv-thumb {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1;
+    }
+
+    /* the delete cross: a 44px hit area at the photo's corner, a small round mark drawn inside it */
+    .dealer-inv-thumb-delete-form {
+        top: 0;
+        right: 0;
+    }
+
+    .dealer-inv-thumb-delete-btn {
+        position: relative;
+        display: block;
+        width: 44px;
+        height: 44px;
+        border: 0;
+        background: transparent;
+        font-size: 0;
+        line-height: 0;
+        color: transparent;
+    }
+
+    .dealer-inv-thumb-delete-btn::before {
+        content: "\00d7";
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 28px;
+        height: 28px;
+        border: 1px solid #fecaca;
+        border-radius: 50%;
+        background: var(--bg-card);
+        color: #b91c1c;
+        font-size: 20px;
+        line-height: 26px;
+        text-align: center;
+    }
+
+    .dealer-inv-delete-btn {
+        width: 100%;
+        min-height: 48px;
+        font-size: 15px;
+    }
+
+    .dealer-inv-empty {
+        font-size: 15px;
+    }
+
+    /* ---------------------------------------------------------------------------------------
+       2.8  Round 2: more tables as entry rows (attribution columns, dealerships with issues, scan lab)
+       --------------------------------------------------------------------------------------- */
+
+    /* a link that begins a line sits flush with the text above it (its 44px hit area has 2px of padding on each side) */
+    .admin-detail-grid p > a:first-child,
+    .admin-page--unit .admin-lead a:first-child {
+        margin-left: -2px;
+    }
+
+    /* Recent dealerships: the Delete button at the right edge of the first line (it sat in the middle of the second column) */
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(7) {
+        justify-self: end;
+    }
+
+    /* attribution: the six figures in a 3 x 2 label grid under the dealer */
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) tr {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px 12px;
+    }
+
+    /* "Dealerships with issues" (data quality, dev dashboard): the dealer's name, then its four figures in one aligned
+       row (the rows share four tracks, so the figures line up from dealer to dealer; the same device as the 14-day usage
+       table). Five columns hid "Avg quality" and "Missing price" in a scroller. */
+    .dev-table-wrap:has(> .dev-table--stats) {
+        overflow: visible;
+        background: none;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats,
+    .dev-table-wrap .dev-table.dev-table--stats tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats thead {
+        display: none;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats tbody {
+        display: grid;
+        grid-template-columns: repeat(4, auto);
+        justify-content: space-between;
+        column-gap: 8px;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats tr {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(4, auto);
+        grid-template-columns: subgrid;
+        justify-content: space-between;
+        gap: 6px 8px;
+        padding: 10px 0 14px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    /* (no min-width: 0 on the figures: it would let the shared tracks shrink below their labels) */
+    .dev-table-wrap .dev-table.dev-table--stats td {
+        display: block;
+        min-width: auto;
+        padding: 0;
+        border: 0;
+        font-family: var(--font-ui);
+        font-size: 15px;
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+        white-space: nowrap;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats td:first-child {
+        grid-column: 1 / -1;
+        min-width: 0;
+        font-size: 16px;
+        font-weight: 600;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats td:not(:first-child)::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 1px;
+        font-family: var(--font-ui);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .dev-table-wrap .dev-table.dev-table--stats td:nth-child(2) { --l: "Cars"; }
+    .dev-table-wrap .dev-table.dev-table--stats td:nth-child(3) { --l: "Incomplete"; }
+    .dev-table-wrap .dev-table.dev-table--stats td:nth-child(4) { --l: "Quality"; }
+    .dev-table-wrap .dev-table.dev-table--stats td:nth-child(5) { --l: "No price"; }
+
+    /* Scan lab > Inventory counts (once it has rows): the dealer with its Filter link at the right, the id under it,
+       then the two counts */
+    /* (with no rows yet the dealer table keeps its header row, 332px wide at minimum: its wrapper keeps the base
+       scroller then, instead of pushing the page sideways by 28px at 320px) */
+    .dev-table-wrap:has(> #scan-lab-dealer-table > tbody > tr),
+    .dev-table-wrap:has(> #scan-lab-runs-table) {
+        overflow: visible;
+        background: none;
+    }
+
+    #scan-lab-dealer-table:has(> tbody > tr),
+    #scan-lab-dealer-table:has(> tbody > tr) > tbody,
+    #scan-lab-runs-table,
+    #scan-lab-runs-table > tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    #scan-lab-dealer-table:has(> tbody > tr) > thead,
+    #scan-lab-runs-table > thead {
+        display: none;
+    }
+
+    #scan-lab-dealer-table > tbody > tr,
+    #scan-lab-runs-table > tbody > tr {
+        display: grid;
+        gap: 6px 12px;
+        padding: 14px 0 16px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    #scan-lab-dealer-table > tbody > tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    }
+
+    #scan-lab-runs-table > tbody > tr {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td,
+    #scan-lab-runs-table > tbody > tr > td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td::before,
+    #scan-lab-runs-table > tbody > tr > td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(1),
+    #scan-lab-runs-table > tbody > tr > td:nth-child(2) {
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(1)::before,
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(2)::before,
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(5)::before,
+    #scan-lab-runs-table > tbody > tr > td:nth-child(1)::before,
+    #scan-lab-runs-table > tbody > tr > td:nth-child(2)::before {
+        content: none;
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(1) { grid-column: 1 / span 2; grid-row: 1; align-self: center; }
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(5) { grid-column: 3; grid-row: 1; justify-self: end; }
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; margin-top: -6px; }
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(2) code { font-size: 13px; color: var(--text-muted); }
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(3) { --l: "Cars"; grid-column: 1; grid-row: 3; }
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(4) { --l: "Incomplete"; grid-column: 2; grid-row: 3; }
+
+    #scan-lab-dealer-table > tbody > tr > td:nth-child(5) a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        min-width: 44px;
+        min-height: 44px;
+        font-weight: 600;
+    }
+
+    /* Scan lab > Recent scan_runs: the dealer as the heading, when it finished, the three counts, then the error as a
+       full-width red line. (The "Loading..." and "No scan_runs yet." rows are one plain line.) */
+    #scan-lab-runs-table > tbody > tr > td:nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+
+    #scan-lab-runs-table > tbody > tr > td:nth-child(1) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin: -2px 0 6px;
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+
+    #scan-lab-runs-table > tbody > tr > td:nth-child(3) { --l: "Upserted"; grid-row: 3; }
+    #scan-lab-runs-table > tbody > tr > td:nth-child(4) { --l: "Rows"; grid-row: 3; }
+    #scan-lab-runs-table > tbody > tr > td:nth-child(5) { --l: "VDPs"; grid-row: 3; }
+
+    #scan-lab-runs-table > tbody > tr > td:nth-child(6) {
+        --l: "Error";
+        grid-column: 1 / -1;
+        grid-row: 4;
+        margin-top: 2px;
+        font-size: 13.5px;
+        color: #b91c1c;
+    }
+
+    #scan-lab-runs-table > tbody > tr > td:nth-child(6)::before {
+        color: var(--text-muted);
+    }
+
+    #scan-lab-dealer-table > tbody > tr > td:empty,
+    #scan-lab-runs-table > tbody > tr > td:empty {
+        display: none;
+    }
+
+    #scan-lab-runs-table > tbody > tr > td[colspan] {
+        grid-column: 1 / -1;
+        grid-row: auto;
+        margin: 0;
+        padding: 4px 0;
+        font-size: 15px;
+        font-weight: 400;
+        color: var(--text-muted);
+    }
+
+    #scan-lab-runs-table > tbody > tr > td[colspan]::before {
+        content: none;
+    }
+}
+
+/* ============================================================================================
+   3. Small tablets only (768px - 1023px)
+   ============================================================================================ */
+@media (min-width: 768px) and (max-width: 1023px) {
+
+    /* users: two entries per row */
+    .admin-page--users .users-hub .users-table-wrap tbody {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 32px;
+    }
+
+    .admin-page--users .users-hub .users-table-wrap tr:nth-last-child(2):nth-child(odd) {
+        border-bottom: 0;
+    }
+
+    .admin-page--users .users-hub__toolbar {
+        gap: 12px 16px;
+    }
+
+    /* the hub and the dev pages keep their desktop structure; only the tap targets and gutters change */
+    .admin-page--site .platform-toolbar select,
+    .admin-page--site .platform-toolbar button {
+        min-height: 44px;
+    }
+
+    .admin-back a,
+    .admin-page--user-form .user-form__back {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .admin-inline-form label,
+    .admin-filters label:has(input[type="checkbox"]) {
+        min-height: 44px;
+    }
+
+    .admin-page--reviews .admin-table .secondary-button,
+    .admin-page--scans .admin-table .secondary-button,
+    .dev-delete-btn,
+    .dev-row-scan,
+    .dev-row-remove,
+    .admin-page--dealers .dealers-job-detail-btn,
+    .admin-page--dealers .dealers-job-retry-btn,
+    .admin-page--dealers .dealers-job-smart-retry-btn {
+        min-height: 44px;
+    }
+
+    .dev-delete-btn {
+        padding: 0 16px;
+        font-size: 14px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar__close {
+        width: 44px;
+        height: 44px;
+    }
+
+    .admin-page--dealers .dealers-job-sidebar {
+        height: 100vh;
+        height: 100dvh;
+    }
+
+    .dev-view-site-btn,
+    .dev-table-link,
+    .admin-table a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .dealer-inv-body .dealer-inv-subnav__link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .dealer-inv-actions a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    /* the delete cross is drawn inside its photo (see "tablet: the dealer vehicle list" below): at the old -14px
+       offsets the 44px crosses of neighbouring 56px thumbs overlapped each other and the photos */
+
+    .dev-table.scan-lab-results-table td:last-child a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .admin-table a {
+        min-width: 44px;
+    }
+
+    /* tablet: the small captions keep to the 12px floor (the phone rules above stop at 767px) */
+    .admin-page--site .platform-subgroup__label,
+    .admin-page--site .platform-insight__title,
+    .admin-page--site .platform-toolbar label,
+    .dev-status-label,
+    .dev-discovery-title,
+    .dev-incomplete-badge {
+        font-size: 12px;
+    }
+
+    .dev-incomplete-card .result-trim,
+    .dev-incomplete-card .result-meta,
+    .dev-incomplete-card .result-dealer {
+        font-size: 13px;
+    }
+
+    /* tablet: buttons and links that were a little under 44px */
+    .admin-page--users .users-hub__toolbar > .icon-button--primary,
+    .admin-page--user-form .icon-button {
+        min-height: 44px;
+    }
+
+    .admin-detail-grid p > a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 2px;
+    }
+
+    .admin-inline-form label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+    }
+
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .nav-links a,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-logout-button,
+    body > .page > .topbar:not(.topbar--app):not(.topbar--marketing) .dev-link-button {
+        min-width: 44px;
+        justify-content: center;
+    }
+
+    /* ---- tablet: scanner runs and dealer onboarding (catalog, jobs). Their nine and ten columns scrolled sideways
+            and left the error, the result and the action buttons off screen, so each row is an entry here too: the
+            phone design on four columns. ---- */
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table:not([hidden]),
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) thead {
+        display: none;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) tbody {
+        display: block;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) tr {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px 20px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+        background: none;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) td {
+        display: block;
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: 0;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0;
+        text-transform: none;
+        text-align: left;
+        color: var(--text);
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) td:empty {
+        display: none;
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) td[colspan] {
+        grid-column: 1 / -1;
+        padding: 6px 0;
+        color: var(--text-muted);
+    }
+
+    :is(
+        .admin-page--scans .admin-table,
+        .admin-page--inventory .admin-table,
+        .admin-page--dealers .dealers-hub table,
+        .dev-table:has(> tbody[id="dev-dealers-tbody"])
+    ) td[colspan]::before {
+        content: none;
+    }
+
+    .admin-page--scans .admin-table-wrap,
+    .admin-page--inventory .admin-table-wrap,
+    .dev-table-wrap:has(> .dev-table > tbody[id="dev-dealers-tbody"]) {
+        overflow: visible;
+        background: none;
+    }
+
+    /* scanner runs: dealer (and its finish time at the right), the figures, then reconcile, error and the action */
+    .admin-page--scans .admin-table td:nth-child(2) {
+        order: -2;
+        grid-column: 1 / span 3;
+        font-size: 15px;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(2) code {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(1) {
+        --l: "Finished (UTC)";
+        order: -1;
+        grid-column: 4;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(3) { --l: "Seconds"; }
+    .admin-page--scans .admin-table td:nth-child(4) { --l: "Upserted"; }
+    .admin-page--scans .admin-table td:nth-child(5) { --l: "Inventory / deduped"; }
+    .admin-page--scans .admin-table td:nth-child(6) { --l: "VDPs visited"; }
+
+    .admin-page--scans .admin-table td:nth-child(7) {
+        --l: "Reconcile";
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(8) {
+        --l: "Error";
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(9) {
+        grid-column: 1 / -1;
+    }
+
+    .admin-page--scans .admin-table td:nth-child(9) .secondary-button {
+        min-width: 180px;
+    }
+
+    .admin-page--scans .admin-table .admin-inline-form {
+        margin: 0;
+    }
+
+    /* inventory (11 columns, the Open link used to sit past the right edge): the vehicle with Open at the right, the
+       VIN under it, then the figures in six columns and the issues */
+    .admin-page--inventory .admin-table > tbody > tr {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px 20px;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(3) {
+        grid-column: 1 / span 5;
+        grid-row: 1;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(11) {
+        grid-column: 6;
+        grid-row: 1;
+        justify-self: end;
+        align-self: start;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(11) a {
+        margin: -12px -6px 0 0;
+        padding: 0 6px 0 12px;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(1) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-top: -4px;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(1) code {
+        font-size: 13px;
+        color: var(--text-muted);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--inventory .admin-table td:nth-child(2) { --l: "Stock"; }
+    .admin-page--inventory .admin-table td:nth-child(4) { --l: "Condition"; }
+    .admin-page--inventory .admin-table td:nth-child(5) { --l: "Miles"; }
+    .admin-page--inventory .admin-table td:nth-child(6) { --l: "Price"; }
+    .admin-page--inventory .admin-table td:nth-child(7) { --l: "Photos"; }
+    .admin-page--inventory .admin-table td:nth-child(8) { --l: "Quality"; }
+    .admin-page--inventory .admin-table td:nth-child(9) { --l: "Days"; }
+
+    .admin-page--inventory .admin-table td:nth-child(10) {
+        --l: "Issues";
+        grid-column: span 5;
+        max-width: none;
+        font-size: 13.5px;
+    }
+
+    /* recent dealerships (dev dashboard, scanner ops): the name with Delete at the right, the URL, then four facts */
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(1) {
+        grid-column: 1 / span 3;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(7) {
+        grid-column: 4;
+        grid-row: 1;
+        justify-self: end;
+        align-self: start;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(2) {
+        grid-column: 1 / -1;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(3) { --l: "Location"; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(4) { --l: "Lat / Lon"; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(5) { --l: "Added"; }
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) td:nth-child(6) { --l: "Duplicate of"; }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) .dev-mono {
+        font-size: 13px;
+    }
+
+    .dev-table:has(> tbody[id="dev-dealers-tbody"]) tr.dev-empty-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* dealer catalog: the dealer, then four pairs */
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(1) {
+        grid-column: 1 / -1;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(2) { --l: "Provider"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(3) { --l: "Interval (h)"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(4) { --l: "Next scan"; }
+    .admin-page--dealers .dealers-hub table:not(:has(> tbody[id="dealers-jobs-tbody"])) td:nth-child(5) { --l: "Last scan"; }
+
+    /* recent jobs (redrawn by the page every 5 s): dealer with the status at the right, then the facts, the result and the buttons */
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(2) {
+        order: -3;
+        grid-column: 1 / span 3;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(4) {
+        order: -2;
+        grid-column: 4;
+        justify-self: end;
+        text-align: right;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(4) .status-pill {
+        font-size: 14px;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(1) { --l: "Job"; order: 1; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(3) { --l: "Type"; order: 2; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(6) { --l: "Created"; order: 3; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(7) { --l: "Finished"; order: 4; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(5) { --l: "Worker"; order: 5; }
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(8) { --l: "Cars"; order: 6; }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td:nth-child(9) {
+        --l: "Result";
+        order: 7;
+        grid-column: span 2;
+    }
+
+    .admin-page--dealers .dealers-hub table:has(> tbody[id="dealers-jobs-tbody"]) td.dealers-job-actions {
+        --l: none;
+        order: 8;
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .admin-page--dealers .dealers-job-detail-btn,
+    .admin-page--dealers .dealers-job-retry-btn,
+    .admin-page--dealers .dealers-job-smart-retry-btn {
+        flex: 0 0 auto;
+        min-width: 120px;
+        margin: 0;
+        padding: 0 16px;
+        border-color: var(--border-medium);
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .admin-page--dealers .dealers-job-retry-btn {
+        border-color: #fecaca;
+    }
+
+    .admin-page--dealers .dealers-job-smart-retry-btn {
+        border-color: #93c5fd;
+    }
+
+    .admin-page--dealers .dealers-jobs-flash {
+        font-size: 14px;
+    }
+
+    /* ---- tablet: Chat usage > Settings. Five columns left the value field 64px wide and broke the variable names
+            mid-word, so each setting is an entry: its name over its environment name, then value, source, unlimited ---- */
+    .admin-page--chat-usage .chat-usage form .chat-usage__table,
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tbody {
+        display: block;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table thead {
+        display: none;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tr {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 0.9fr) 88px;
+        gap: 6px 20px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table :is(th, td) {
+        display: block;
+        width: auto;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table tbody th {
+        grid-column: 1;
+        grid-row: 1;
+        align-self: end;
+        font-size: 15px;
+        color: var(--text);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(5) {
+        --l: "Environment name";
+        grid-column: 1;
+        grid-row: 2;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) {
+        --l: "Value";
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) input {
+        display: block;
+        margin-bottom: 4px;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(2) span {
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(3) {
+        --l: "Comes from";
+        grid-column: 3;
+        grid-row: 1 / span 2;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:nth-child(4) {
+        --l: "Unlimited";
+        grid-column: 4;
+        grid-row: 1 / span 2;
+    }
+
+    .admin-page--chat-usage .chat-usage form .chat-usage__table td:empty {
+        display: none;
+    }
+
+    /* tablet: more captions to the 12px floor, links in scrolling tables to a 44px target */
+    .admin-kpi-label,
+    .dev-infer-label,
+    .admin-page--dealers .dealers-job-sidebar__log {
+        font-size: 12px;
+    }
+
+    .dev-table td a {
+        display: inline-flex;
+        align-items: center;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    /* tablet: the dealer portal's content lines up with its sub-nav (the older .db-layout rule insets it another 16px) */
+    .dealer-inv-layout,
+    .dealer-inv-layout.db-layout {
+        padding: 8px 0 40px;
+    }
+
+    /* tablet: the dealer inventory form (the phone rules above stop at 767px) */
+    .dealer-inv-edit-form label {
+        font-size: 12px;
+    }
+
+    .dealer-inv-edit-form input,
+    .dealer-inv-edit-form textarea {
+        font-size: 16px;
+    }
+
+    .dealer-inv-file-input {
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .dealer-inv-file-input::file-selector-button {
+        min-height: 44px;
+        margin-right: 12px;
+        padding: 0 16px;
+        border: 1px solid var(--border-medium);
+        border-radius: 4px;
+        background: var(--bg-card);
+        font-family: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--navy);
+    }
+
+    .dealer-inv-delete-btn {
+        min-height: 44px;
+    }
+
+    /* tablet: the dealer vehicle list. The base grid is minmax(340px, 1fr) per card, but the 2-column edit form needs
+       about 520px (inputs keep their intrinsic width), so card 1's second field column spilled over card 2 and card 2
+       was cut at the viewport edge. One full-width card per vehicle, its fields free to shrink: the phone design. */
+    .dealer-inv-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .dealer-inv-card {
+        padding: 24px 0 32px;
+    }
+
+    .dealer-inv-card-img {
+        height: auto;
+        aspect-ratio: 16 / 6;
+    }
+
+    .dealer-inv-card-title {
+        font-size: 1.2rem;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-card-vin {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 16px;
+        margin-bottom: 18px;
+    }
+
+    .dealer-inv-edit-form label {
+        min-width: 0;
+    }
+
+    .dealer-inv-edit-form input,
+    .dealer-inv-edit-form textarea {
+        width: 100%;
+        min-width: 0;
+        padding: 10px 12px;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields > label:first-child,
+    .dealer-inv-edit-form .dealer-inv-fields > label:nth-child(15) {
+        grid-column: 1 / -1;
+    }
+
+    /* Engine and Notes (the two full-width fields) close the form, so no short field is left alone on a row */
+    .dealer-inv-edit-form .dealer-inv-fields > label:nth-child(15) {
+        order: 5;
+    }
+
+    .dealer-inv-edit-form .dealer-inv-fields > label.dealer-inv-notes {
+        order: 6;
+    }
+
+    .dealer-inv-edit-form textarea {
+        min-height: 96px;
+    }
+
+    /* the photos: a grid, the delete cross (a 44px hit area, a small round mark drawn inside it) inside its own photo's
+       corner so two crosses can never overlap each other or the next photo */
+    .dealer-inv-thumb-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+        gap: 10px;
+    }
+
+    .dealer-inv-thumb-wrap,
+    .dealer-inv-thumb {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1;
+    }
+
+    .dealer-inv-thumb-delete-form {
+        top: 0;
+        right: 0;
+    }
+
+    .dealer-inv-thumb-delete-btn {
+        position: relative;
+        display: block;
+        width: 44px;
+        height: 44px;
+        border: 0;
+        background: transparent;
+        font-size: 0;
+        line-height: 0;
+        color: transparent;
+    }
+
+    .dealer-inv-thumb-delete-btn::before {
+        content: "\00d7";
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 28px;
+        height: 28px;
+        border: 1px solid #fecaca;
+        border-radius: 50%;
+        background: var(--bg-card);
+        color: #b91c1c;
+        font-size: 20px;
+        line-height: 26px;
+        text-align: center;
+    }
+
+    /* tablet: the manifest editor's six columns leave the URL a few letters wide, so each dealership is an entry */
+    #dev-dealers-table,
+    #dev-dealers-table tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        border: 0;
+    }
+
+    #dev-dealers-table thead {
+        display: none;
+    }
+
+    #dev-dealers-table tr {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        align-items: end;
+        gap: 12px 16px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border-light);
+        content-visibility: auto;
+        contain-intrinsic-size: auto 194px;
+    }
+
+    #dev-dealers-table td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    #dev-dealers-table td::before {
+        content: var(--l);
+        display: block;
+        margin-bottom: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    #dev-dealers-table td:nth-child(1) { --l: "Name"; grid-column: span 3; }
+    #dev-dealers-table td:nth-child(2) { --l: "URL"; grid-column: span 3; }
+    #dev-dealers-table td:nth-child(3) { --l: "Provider"; grid-column: span 2; }
+    #dev-dealers-table td:nth-child(4) { --l: "Dealer ID"; grid-column: span 2; }
+    #dev-dealers-table td:nth-child(5) { --l: "Brand (optional)"; grid-column: span 2; }
+
+    #dev-dealers-table td:nth-child(6) {
+        grid-column: 1 / -1;
+        width: auto;
+    }
+
+    #dev-dealers-table td:nth-child(6)::before {
+        content: none;
+    }
+
+    #dev-dealers-table td input,
+    #dev-dealers-table td select {
+        width: 100%;
+    }
+
+    #dev-dealers-table .dev-row-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+    }
+
+    #dev-dealers-table .dev-row-scan,
+    #dev-dealers-table .dev-row-remove {
+        min-width: 120px;
+        min-height: 44px;
+        padding: 0 16px;
+        font-size: 15px;
+    }
+
+    .dev-table-wrap:has(> #dev-dealers-table) {
+        overflow: visible;
+        background: none;
+    }
+
+    /* ---- tablet, round 2 ---- */
+
+    /* rooftop attribution: the six figures in one six-column row under the dealer */
+    .admin-page--attribution .dev-table-wrap .dev-table :is(tbody, tfoot) tr {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 14px 16px;
+    }
+
+    /* scan lab results: the table fits the column at this width, so it drops its scroller, and an incomplete car's orange
+       edge is drawn in the page gutter instead of as 8px of padding that pushed that row's photo to the right */
+    .dev-table-wrap:has(> .scan-lab-results-table) {
+        overflow: visible;
+        background: none;
+    }
+
+    .dev-table.scan-lab-results-table .scan-lab-incomplete td:first-child {
+        position: relative;
+        box-shadow: none;
+        padding-left: 0;
+    }
+
+    .dev-table.scan-lab-results-table .scan-lab-incomplete td:first-child::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: -12px;
+        width: 3px;
+        background: #d97706;
+    }
+
+    /* the attribution "Sort by" row: tighter, so all seven sort links fit the 736px column without scrolling */
+    .admin-page--attribution .dev-table-wrap .dev-table thead th {
+        padding-right: 8px;
+    }
+
+    .admin-page--attribution .dev-table-wrap .dev-table thead tr::before {
+        padding-right: 10px;
+    }
+
+    /* the store dashboard's last-scrape and finished times stay on one line */
+    .admin-page--store .admin-table--top-dealers td:nth-child(4),
+    .admin-page--store .admin-table--recent-scans td:nth-child(1) {
+        white-space: nowrap;
+    }
+
+    /* the system-status notes: the phone rule that lets a long path wrap at a sensible place, at tablet too
+       ("project roo / t." came from word-break: break-all) */
+    .dev-status-meta {
+        word-break: normal;
+        overflow-wrap: anywhere;
+    }
+
+    /* the new / edit user form: the label's icon sits beside its words, as on a phone (it had its own line) */
+    .admin-page--user-form .user-form__field label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .admin-page--user-form .user-form__field label svg {
+        flex: 0 0 auto;
+    }
+
+    /* the admin and developer sign-in / register card: a 480px column in the middle of the page, not 736px of field */
+    .auth-section--admin .auth-card--admin {
+        max-width: 480px;
+    }
+
+    /* filter rows (inventory, scan lab results and database): the fields in one flowing row, the checkboxes beside each
+       other and the button at its natural width at the right, not a stretched column with a 720px button */
+    .admin-filters {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 14px 16px;
+        margin: 20px 0;
+    }
+
+    .admin-filters label:has(select) {
+        flex: 1 1 150px;
+    }
+
+    .admin-filters label:first-child {
+        flex: 2 1 280px;
+    }
+
+    .admin-filters label:has(input[type="checkbox"]) {
+        flex: 0 0 auto;
+        margin-right: 8px;
+    }
+
+    .admin-filters > button,
+    .admin-filters > .secondary-button {
+        flex: 0 0 auto;
+        min-width: 140px;
+        margin-left: auto;
+    }
+}

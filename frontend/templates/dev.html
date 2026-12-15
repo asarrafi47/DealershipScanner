@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <meta name="application-path-prefix" content="{{ request.script_root or '' }}">
     <title>Developer Dashboard</title>
     {% include "_head_css.html" %}
     {% include "_head_meta.html" %}
+    <link rel="stylesheet" media="(max-width: 1023px)" href="{{ url_for('static', filename='css/23-mobile-admin.css') }}?v={{ static_cache_ver }}">
 </head>
 <body>
 
@@ -199,7 +201,7 @@
             <p class="dev-hint">Shows dealerships ranked by number of incomplete listings (missing required fields for public display). Use this to identify problematic scanner sources or dealers needing follow-up.</p>
             {% if dealership_stats %}
             <div class="dev-table-wrap">
-                <table class="dev-table">
+                <table class="dev-table dev-table--stats">
                     <thead>
                         <tr>
                             <th>Dealership</th>

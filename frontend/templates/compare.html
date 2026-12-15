@@ -30,35 +30,35 @@
 
         {% if cars %}
         <div class="compare-table-wrap" role="region" aria-label="Vehicle comparison">
-            <table class="compare-table">
-                <thead>
-                    <tr>
-                        <th scope="col" class="compare-table__label-col">Spec</th>
+            <table class="compare-table" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" class="compare-table__label-col" role="columnheader">Spec</th>
                         {% for car in cars %}
-                        <th scope="col" class="compare-table__car-col" data-car-id="{{ car.id }}">
+                        <th scope="col" class="compare-table__car-col" data-car-id="{{ car.id }}" role="columnheader">
                             <button type="button" class="compare-table__remove" data-compare-remove="{{ car.id }}" aria-label="Remove from compare">×</button>
                             <a href="/car/{{ car.id }}" class="compare-table__photo-link">
                                 <span class="compare-table__photo" style="background-image:url('{{ (car.compare_image_url or car.image_url) | css_url }}')"></span>
                             </a>
-                            <a href="/car/{{ car.id }}" class="compare-table__title">{{ car.title }}</a>
+                            <a href="/car/{{ car.id }}" class="compare-table__title"><span class="compare-table__title-text">{{ car.title }}</span></a>
                             <p class="compare-table__trim">{{ car.trim | fmt_spec }}</p>
                         </th>
                         {% endfor %}
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for row in compare_rows %}
-                    <tr class="compare-table__row{% if row.differs %} compare-table__row--diff{% endif %}">
-                        <th scope="row">{{ row.label }}{% if row.differs %} <span class="compare-diff-tag">differs</span>{% endif %}</th>
+                    <tr class="compare-table__row{% if row.differs %} compare-table__row--diff{% endif %}" role="row">
+                        <th scope="row" role="rowheader">{{ row.label }}{% if row.differs %} <span class="compare-diff-tag">differs</span>{% endif %}</th>
                         {% for val in row.cells %}
-                        <td>{{ val }}</td>
+                        <td role="cell">{{ val }}</td>
                         {% endfor %}
                     </tr>
                     {% endfor %}
-                    <tr class="compare-table__actions-row">
-                        <th scope="row"></th>
+                    <tr class="compare-table__actions-row" role="row">
+                        <th scope="row" role="rowheader"></th>
                         {% for car in cars %}
-                        <td><a href="/car/{{ car.id }}" class="primary-button compare-table__view-btn">View listing</a></td>
+                        <td role="cell"><a href="/car/{{ car.id }}" class="primary-button compare-table__view-btn" aria-label="View listing: {{ car.title }}">View listing</a></td>
                         {% endfor %}
                     </tr>
                 </tbody>

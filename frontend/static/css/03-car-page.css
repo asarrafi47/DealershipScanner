@@ -1186,7 +1186,10 @@ body.car-detail-page .car-detail {
            one column when a 2-up layout would crush the values into a letter
            stack. */
         grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-        gap: 0;
+        /* A right-aligned value must not touch the next column's label ("2018MAKE"):
+           rows stay flush top to bottom, the two columns get a real gutter. */
+        row-gap: 0;
+        column-gap: 40px;
         padding: 4px 0;
     }
 
@@ -1922,6 +1925,8 @@ body.car-lightbox-open {
     margin-top: 10px;
     font-size: 1.05rem;
     font-weight: 600;
+    /* the big price above is set at -0.035em; small text must not inherit that tracking */
+    letter-spacing: normal;
     color: var(--text-muted);
 }
 
@@ -1936,6 +1941,8 @@ body.car-lightbox-open {
     margin-top: 8px;
     font-size: 0.95rem;
     font-weight: 500;
+    /* the big price above is set at -0.035em; small text must not inherit that tracking */
+    letter-spacing: normal;
     color: var(--text-muted);
 }
 

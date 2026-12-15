@@ -1,0 +1,1573 @@
+/* Mobile browser stylesheet — Listings: search results, cards, filters sheet, saved searches.
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * HOW THE PAGE IS BUILT (read before editing)
+ *  - /listings (listings.html) and the inventory block of the dealership page (dealership.html) share the
+ *    toolbar, the chip row, the result cards, the pagination and the filter sidebar, all under
+ *    `body.listings-page`. Every rule here is scoped to that body class, so both pages get it; the dealership
+ *    partial (22-mobile-dealership.css) loads later and can override. Nothing here depends on a class only
+ *    /listings has, except where a comment says so (saved searches, ZIP banner, start prompt).
+ *  - The sidebar becomes a sheet at <= 960px (09-components.css: `.listings-filters-mobile-btn` appears,
+ *    `body.listings-filters-open .listings-sidebar` shows). The sheet block below therefore uses 960px, not 767px:
+ *    a 768-960px tablet gets a left drawer, a phone gets a bottom sheet. From 961px the sidebar is a column again.
+ *  - The sheet is closed by the backdrop (main.js), so its visible close control is the backdrop's ::after,
+ *    drawn above the sheet. A button inside the sheet would be swallowed by the ZIP gate in main.js
+ *    (maybeBlockFilterWithoutZip) when no ZIP is set.
+ *  - Tap targets: a 44px hit area with a smaller drawn shape (chips, close) uses a ::before for the shape.
+ *  - The result cards are drawn twice: server side (_listings_ssr_card.html) and by listings/card.js. Same classes.
+ */
+
+/* ============================================================================================
+   1. Filters sheet (<= 960px): bottom sheet on phones, left drawer on tablets
+   ============================================================================================ */
+@media (max-width: 960px) {
+    /* From 901px the permanent nav column turns .page into a grid, so the filter shell is a grid item and its
+       z-index:1 (02-listings.css) makes a stacking context. That traps the fixed sheet (z 90) under the backdrop
+       (z 80, outside the shell): the sheet looked washed out and every tap closed it. `auto` lets the sheet join
+       the root stacking context again (the shell is `position: static`, so nothing else depends on its z-index). */
+    body.listings-page .listings-filter-shell.filter-bar {
+        z-index: auto;
+    }
+
+    /* the sheet: below a 56px strip of dimmed page where the close button lives, down to the real bottom edge */
+    body.listings-page .listings-sidebar {
+        top: calc(56px + env(safe-area-inset-top, 0px));
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: auto;
+        max-height: none;
+        align-self: stretch; /* 02-listings.css says `start`, which makes a fixed box shrink-to-fit and slip to the top */
+        padding: 0 var(--shell-gutter, 16px);
+        border: 0;
+        border-radius: 16px 16px 0 0;
+        background: var(--bg-elevated);
+        box-shadow: 0 -10px 40px rgba(20, 36, 54, 0.22);
+        overscroll-behavior: contain;
+        scroll-padding-bottom: 96px;
+    }
+
+    /* the dimmed page above the sheet, and a thumb-sized close control drawn on it (taps hit the backdrop, which closes) */
+    body.listings-page .listings-filter-backdrop {
+        background: rgba(20, 36, 54, 0.55);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    /* A solid white "Close" pill (not a see-through circle): on a phone the strip above the sheet is the dimmed site header, and
+       a translucent button let "Sign in" show through it. The pill is wide enough to hide that link completely. */
+    body.listings-page .listings-filter-backdrop::after {
+        content: "Close";
+        position: absolute;
+        top: calc(env(safe-area-inset-top, 0px) + 6px);
+        right: max(12px, env(safe-area-inset-right, 0px));
+        display: flex;
+        align-items: center;
+        box-sizing: border-box;
+        height: 44px;
+        padding: 0 42px 0 18px;
+        border-radius: 22px;
+        background:
+            linear-gradient(45deg, transparent calc(50% - 1px), var(--navy) calc(50% - 1px), var(--navy) calc(50% + 1px), transparent calc(50% + 1px)) right 16px center / 14px 14px no-repeat,
+            linear-gradient(-45deg, transparent calc(50% - 1px), var(--navy) calc(50% - 1px), var(--navy) calc(50% + 1px), transparent calc(50% + 1px)) right 16px center / 14px 14px no-repeat,
+            #fff;
+        box-shadow: 0 2px 12px rgba(20, 36, 54, 0.28);
+        color: var(--navy);
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1;
+    }
+
+    /* the AI button must not sit on the sheet's apply bar */
+    body.listings-filters-open .ai-chat-toggle {
+        visibility: hidden;
+    }
+
+    body.listings-page .listings-filter-inner {
+        padding: 18px 0 0;
+        border-top: 0;
+    }
+
+    /* title block (main.js folds it away with .listings-filters-compact once the page is scrolled; in the sheet it stays) */
+    body.listings-page .listings-intro--carmax,
+    body.listings-page .filter-top-row.listings-filters-compact .listings-intro--carmax {
+        display: block;
+        max-height: none;
+        padding: 0 0 14px;
+        margin-bottom: 0;
+        overflow: visible;
+        opacity: 1;
+        transform: none;
+        pointer-events: auto;
+    }
+
+    body.listings-page .listings-intro--carmax .listings-intro-heading {
+        margin: 0 0 2px;
+        font-size: 22px;
+        line-height: 1.2;
+    }
+
+    body.listings-page .listings-intro--carmax .listings-intro-sub {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.listings-page .listings-search-card--carmax {
+        padding: 16px 0 0;
+    }
+
+    /* labels over the geo and basics controls */
+    body.listings-page .listings-geo-bar--carmax .pill-select-label,
+    body.listings-page .filter-basics-row--carmax .pill-select-label,
+    body.listings-page .listings-dealer-picker .pill-select-label {
+        margin-bottom: 6px;
+        padding-left: 0;
+        font-size: 13px;
+        line-height: 1.3;
+    }
+
+    /* "Shop near" heads a group of fields (ZIP, Radius, Dealerships), so it is dressed like the other group headings of the
+       sheet (.listings-filter-group-label: 13px, bold, capitals, tracked, muted) and no longer looks like one more field label */
+    body.listings-page .listings-geo-bar--carmax .listings-geo-bar-label {
+        margin: 0 0 10px;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.3;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+
+    body.listings-page .listings-geo-bar--carmax {
+        margin-top: 18px;
+    }
+
+    body.listings-page .listings-geo-bar--carmax .listings-geo-bar-controls {
+        gap: 12px 10px;
+    }
+
+    body.listings-page .filter-basics-row--carmax {
+        gap: 12px 10px;
+        margin-top: 18px;
+        padding-top: 18px;
+    }
+
+    /* 48px fields (the shell holds the font at 16px so iOS does not zoom) */
+    body.listings-page .listings-filter-inner input.smart-search-input--carmax,
+    body.listings-page .listings-filter-inner .pill-zip,
+    body.listings-page .listings-filter-inner .pill-select,
+    body.listings-page .listings-filter-inner .listings-dealer-picker-btn {
+        min-height: 48px;
+        height: 48px;
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-filter-inner input.smart-search-input--carmax {
+        padding: 0 16px;
+    }
+
+    body.listings-page .listings-filter-inner .pill-zip {
+        padding: 0 14px;
+    }
+
+    body.listings-page .listings-filter-inner .listings-dealer-picker-btn {
+        padding: 0 14px;
+        font-size: 16px;
+    }
+
+    /* the Dealerships button's chevron was an 8px, muted one next to the 10x6 navy chevrons of the selects around it:
+       same size, colour and stroke, and the same 12px from the edge (the button's padding is 14px) */
+    body.listings-page .listings-dealer-picker-btn .pill-chevron {
+        flex: none;
+        width: 10px;
+        height: 6px;
+        margin-right: -2px;
+        color: var(--text);
+    }
+
+    body.listings-page .listings-dealer-picker-panel {
+        border-radius: 10px;
+    }
+
+    /* The panel (z 120) opens over the sheet, and the sticky apply bar (z 2) sat under it: on a short screen the panel ran
+       to the bottom edge and covered "Clear all" and "Show results". The bar goes above the panel, so the panel scrolls
+       under it, and on a short screen (a phone on its side, 375px tall) the list is capped so a whole panel still fits between
+       the sheet's top strip and the bar; from 42vh up to 280px (09-components.css) it is unchanged. */
+    body.listings-page .listings-dealer-picker-list {
+        max-height: max(150px, min(280px, 42vh, calc(100vh - 300px)));
+        max-height: max(150px, min(280px, 42dvh, calc(100dvh - 300px)));
+    }
+
+    body.listings-page .listings-dealer-picker-toolbar {
+        padding: 4px 8px;
+    }
+
+    body.listings-page .listings-dealer-picker-tool {
+        min-height: 44px;
+        padding: 0 12px;
+        font-size: 14px;
+    }
+
+    body.listings-page .dealer-filter-premium-hint,
+    body.listings-page .dealer-filter-empty,
+    body.listings-page .dealer-filter-loading,
+    body.listings-page .listings-dealer-picker-meta,
+    body.listings-page .dealer-filter-option small {
+        font-size: 13px;
+    }
+
+    body.listings-page .listings-geo-hint,
+    body.listings-page .listings-zip-callout {
+        font-size: 14px;
+        line-height: 1.45;
+    }
+
+    body.listings-page .smart-parse-chip {
+        font-size: 13px;
+    }
+
+    /* the screen-reader-only search hint hides by clipping, not by overflow:hidden, so it is not mistaken for cut-off text.
+       Its sentence is nowrap in a 1px box: left to overflow it was a 318px-wide scrollable area, and the sheet could be
+       dragged sideways by 13px on a 320px phone. `overflow: clip` keeps the overflow out of every ancestor's scroll area
+       (the first declaration is the fallback for a browser without `clip`; there the text wraps instead of running sideways). */
+    body.listings-page .smart-search-hint--sr {
+        overflow: visible;
+        overflow: clip;
+        clip: auto;
+        clip-path: inset(50%);
+        white-space: normal;
+    }
+
+    /* the accordion: 52px headers, a labelled group between runs of them */
+    /* The accordion wrapper dissolves: the apply bar below is `position: sticky; bottom: 0`, and a sticky box can only
+       stick inside its parent. With the wrapper in the way the bar sat off-screen until the sheet was scrolled down to
+       the first group (on a short screen that is most of the sheet); as a child of .listings-filter-inner it
+       sticks to the sheet's bottom edge from the first frame. */
+    body.listings-page .listings-filter-acc {
+        display: contents;
+    }
+
+    body.listings-page .listings-filter-group-label {
+        margin: 22px 0 2px;
+        font-size: 13px;
+        line-height: 1.3;
+    }
+
+    body.listings-page .listings-filter-group-label:first-of-type {
+        margin-top: 18px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border-light);
+    }
+
+    body.listings-page .listings-filter-inner .listings-acc-trigger {
+        min-height: 52px;
+        padding: 0;
+        gap: 12px;
+    }
+
+    body.listings-page .listings-acc-trigger .acc-label {
+        font-size: 16px;
+    }
+
+    body.listings-page .listings-acc-trigger .acc-right {
+        gap: 12px;
+    }
+
+    body.listings-page .listings-acc-trigger .acc-count {
+        min-width: 22px;
+        padding: 1px 7px;
+        border-radius: 11px;
+        background: var(--navy);
+        color: #fff;
+        font-size: 13px;
+        line-height: 20px;
+    }
+
+    body.listings-page .listings-acc-trigger .acc-chevron {
+        width: 12px;
+        height: 8px;
+    }
+
+    /* an open group is a white list box that scrolls on its own; it hands the swipe back to the sheet at its ends */
+    body.listings-page .listings-acc-body {
+        max-height: min(46vh, 340px);
+        max-height: min(46dvh, 340px);
+        margin: 0 0 14px;
+        padding: 4px 6px;
+        overscroll-behavior: auto;
+        background: var(--bg-card);
+        border: 1px solid var(--border-light);
+        border-radius: 12px;
+    }
+
+    body.listings-page .listings-acc-body .filter-option {
+        flex-shrink: 0; /* an explicit min-height lets a flex row shrink below its text, so rows would overlap */
+        gap: 14px;
+        min-height: 48px;
+        padding: 0 8px;
+        font-size: 16px;
+        line-height: 1.3;
+        border-radius: 8px;
+    }
+
+    body.listings-page .listings-acc-body .filter-option:active {
+        background: var(--navy-soft);
+    }
+
+    body.listings-page .filter-option input[type="checkbox"] {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+    }
+
+    body.listings-page .filter-option input[type="checkbox"]:checked::after {
+        width: 6px;
+        height: 11px;
+    }
+
+    /* a dealer row: the name on its own line (it may wrap), then city, distance and stock together in smaller type. The
+       empty ::after is a full-width flex item that forces the break after the name's text; the <small> parts follow it. */
+    body.listings-page .listings-dealer-picker-list .filter-option {
+        flex-shrink: 0;
+        min-height: 48px;
+        padding: 8px;
+        font-size: 15px;
+    }
+
+    body.listings-page .listings-dealer-picker-list .dealer-filter-option > span {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 6px;
+        row-gap: 0;
+        min-width: 0;
+        font-weight: 500;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    body.listings-page .listings-dealer-picker-list .dealer-filter-option > span::after {
+        content: "";
+        flex: 0 0 100%;
+        height: 0;
+    }
+
+    body.listings-page .listings-dealer-picker-list .dealer-filter-option > span > small {
+        order: 1;
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 1.45;
+    }
+
+    /* the apply bar: pinned to the true bottom edge of the sheet, with the home-bar inset inside it */
+    body.listings-page .listings-filter-actions {
+        z-index: 130; /* above the open Dealerships panel (z 120, 09-components.css) so the panel scrolls under the bar */
+        flex-wrap: nowrap;
+        gap: 10px;
+        margin: 8px calc(-1 * var(--shell-gutter, 16px)) 0;
+        padding: 12px var(--shell-gutter, 16px) calc(12px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid var(--border-light);
+        background: var(--bg-elevated);
+        box-shadow: 0 -8px 20px rgba(20, 36, 54, 0.07);
+    }
+
+    body.listings-page .listings-filter-actions .pill-clear-btn {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 96px;
+        min-height: 52px;
+        margin: 0;
+        padding: 0 18px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        background: var(--bg-card);
+        color: var(--navy);
+        font-size: 15px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    body.listings-page .listings-filter-actions .listings-filters-sheet-done {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 52px;
+        border-radius: 10px;
+        font-size: 16px;
+    }
+}
+
+/* a phone on its side: the sheet starts higher and the apply bar is slimmer, so the fields get the room */
+@media (max-width: 960px) and (max-height: 500px) {
+    body.listings-page .listings-sidebar {
+        top: calc(52px + env(safe-area-inset-top, 0px));
+    }
+
+    body.listings-page .listings-filter-backdrop::after {
+        top: calc(env(safe-area-inset-top, 0px) + 4px);
+    }
+
+    body.listings-page .listings-filter-actions {
+        padding-top: 8px;
+        padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    body.listings-page .listings-filter-actions .pill-clear-btn,
+    body.listings-page .listings-filter-actions .listings-filters-sheet-done {
+        min-height: 48px;
+    }
+}
+
+/* tablet: a left drawer instead of a bottom sheet; its close control sits just right of the drawer */
+@media (min-width: 768px) and (max-width: 960px) {
+    body.listings-page .listings-sidebar {
+        top: 0;
+        right: auto;
+        width: min(440px, 90vw);
+        padding: 0 24px;
+        border-radius: 0 16px 16px 0;
+        box-shadow: 12px 0 40px rgba(20, 36, 54, 0.22);
+    }
+
+    /* beside the drawer there is room for a plain round button */
+    body.listings-page .listings-filter-backdrop::after {
+        content: "";
+        top: 12px;
+        right: auto;
+        left: calc(min(440px, 90vw) + 12px);
+        width: 44px;
+        padding: 0;
+        border-radius: 50%;
+        background:
+            linear-gradient(45deg, transparent calc(50% - 1px), var(--navy) calc(50% - 1px), var(--navy) calc(50% + 1px), transparent calc(50% + 1px)) center / 18px 18px no-repeat,
+            linear-gradient(-45deg, transparent calc(50% - 1px), var(--navy) calc(50% - 1px), var(--navy) calc(50% + 1px), transparent calc(50% + 1px)) center / 18px 18px no-repeat,
+            #fff;
+    }
+
+    body.listings-page .listings-filter-inner {
+        padding-top: 24px;
+    }
+
+    body.listings-page .listings-filter-actions {
+        margin-left: -24px;
+        margin-right: -24px;
+        padding-left: 24px;
+        padding-right: 24px;
+    }
+}
+
+/* ============================================================================================
+   2. Phones and small tablets together (<= 1023px): the result card, chips, notices, pagination
+   ============================================================================================ */
+@media (max-width: 1023px) {
+    /* ---- the result card (listings, and the inventory block of the dealership page) ---- */
+    body.listings-page .result-card {
+        min-width: 0;
+    }
+
+    body.listings-page .result-image-wrap {
+        overflow: hidden;
+        background: var(--bg-subtle);
+    }
+
+    /* a fixed ratio (16:10) instead of a 180px strip: the whole car shows, and nothing jumps when the photo loads */
+    body.listings-page .result-image,
+    body.listings-page .result-image--skeleton {
+        height: auto;
+        aspect-ratio: 16 / 10;
+    }
+
+    /* "Photo Coming Soon" is a near-black SVG (static/placeholder.svg); among photographs it read as a hole in the page.
+       Inverted and softened it becomes a light panel in the palette's neutral tone. */
+    body.listings-page img.result-image[src$="placeholder.svg"] {
+        filter: invert(1) sepia(0.15) brightness(0.92);
+    }
+
+    body.listings-page .result-content {
+        padding: 12px 0 0;
+    }
+
+    body.listings-page .result-title-row {
+        flex-wrap: wrap;
+        gap: 2px 10px;
+        margin-bottom: 2px;
+    }
+
+    body.listings-page .result-title-row h2 {
+        flex: 1 1 0;
+        min-width: 0;
+        font-size: 18px;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        /* the shell balances every <h2>; balancing a model name like "F-150" or "C-Class" breaks it at the hyphen ("F-" / "150"),
+           so card titles fill line by line instead */
+        text-wrap: wrap;
+    }
+
+    /* Certified Pre-Owned reads as an eyebrow above the title instead of squeezing it */
+    body.listings-page .result-cpo-badge {
+        flex: 0 0 100%;
+        order: -1;
+        font-size: 13px;
+        line-height: 1.3;
+        letter-spacing: 0.05em;
+    }
+
+    body.listings-page .result-incomplete-note {
+        font-size: 13px;
+    }
+
+    body.listings-page .result-trim {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        margin-bottom: 6px;
+        font-size: 13px;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+    }
+
+    body.listings-page .result-price {
+        margin-bottom: 4px;
+        font-size: 24px;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+    }
+
+    body.listings-page .result-price--payment {
+        font-size: 18px;
+    }
+
+    body.listings-page .result-price-payment-note,
+    body.listings-page .result-deal-line,
+    body.listings-page .result-deal-badge,
+    body.listings-page .result-market-sub,
+    body.listings-page .result-price-drop-badge {
+        font-size: 13px;
+    }
+
+    body.listings-page .result-meta {
+        margin-bottom: 2px;
+        font-size: 14px;
+        line-height: 1.45;
+    }
+
+    body.listings-page .result-meta--specs {
+        margin-top: 0;
+        margin-bottom: 0;
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+
+    /* dealer line: distance, then the dealer name as a 44px-tall link (a very long name wraps; it is never cut) */
+    body.listings-page .result-dealer-row {
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 12px;
+        margin-top: 2px;
+        font-size: 14px;
+    }
+
+    body.listings-page .result-distance {
+        flex: none;
+        font-size: 14px;
+    }
+
+    body.listings-page .result-dealer {
+        flex: 1 1 0;
+        min-width: 0;
+        font-size: 14px;
+        line-height: 20px;
+    }
+
+    body.listings-page .result-dealer-link {
+        display: block;
+        min-height: 44px;
+        padding: 12px 0;
+        border-bottom: 0;
+        text-decoration: underline;
+        text-decoration-color: var(--border-medium);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+        overflow-wrap: anywhere;
+    }
+
+    body.listings-page span.result-dealer {
+        display: block;
+        padding: 12px 0;
+    }
+
+    body.listings-page .result-dealer-unconfirmed {
+        flex: 1 0 100%;
+        margin: -6px 0 6px;
+        font-size: 13px;
+        white-space: normal;
+    }
+
+    /* Compare, photo count and the heart: all 44px high, the heart's icon lines up with the gutter.
+       The card is a flex column (02-listings.css) and a grid row stretches its cards to one height, so `margin-top: auto`
+       pins this row to the card's bottom: where two cards sit side by side (tablet, wide phones; the dealership page's
+       inventory too) a title or a "Location unconfirmed" note that wraps in one card no longer drops its Compare row
+       below its neighbour's. In a single column the card is as tall as its content and the margin is 0. */
+    body.listings-page .result-card-actions {
+        gap: 12px;
+        margin-top: auto;
+        padding-top: 0;
+    }
+
+    body.listings-page .result-compare-label {
+        min-height: 44px;
+        padding: 0 12px 0 0;
+        gap: 10px;
+        font-size: 15px;
+        color: var(--text);
+    }
+
+    body.listings-page .result-photo-count {
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+
+    body.listings-page .result-save-btn {
+        flex: none;
+        width: 44px;
+        height: 44px;
+        margin-right: -12px;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body.listings-page .result-save-btn svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    /* ---- filter chips: a pill drawn inside a 44px hit area ---- */
+    body.listings-page .listings-filter-chip {
+        position: relative;
+        flex: 0 0 auto;
+        min-height: 44px;
+        padding: 0 14px;
+        gap: 8px;
+        font-size: 14px;
+        white-space: nowrap;
+        text-decoration: none;
+    }
+
+    body.listings-page .listings-filter-chip::before {
+        content: "";
+        position: absolute;
+        inset: 4px 0;
+        border: 1px solid var(--border-medium);
+        border-radius: 18px;
+        background: var(--bg-card);
+    }
+
+    body.listings-page .listings-filter-chip > * {
+        position: relative;
+    }
+
+    body.listings-page .listings-filter-chip:active::before {
+        background: var(--navy-soft);
+    }
+
+    body.listings-page .listings-filter-chip:hover,
+    body.listings-page .listings-filter-chip:focus-visible {
+        text-decoration: none;
+    }
+
+    body.listings-page .listings-filter-chip-x {
+        font-size: 18px;
+    }
+
+    body.listings-page .listings-chips-clear {
+        flex: 0 0 auto;
+        align-self: stretch;
+        min-width: 64px;
+        min-height: 44px;
+        padding: 0 0 0 12px;
+        font-size: 14px;
+    }
+
+    /* ---- notices above the results ---- */
+    body.listings-page .listings-zero-hint {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        margin: 0 0 12px;
+        padding: 12px 0 4px;
+        font-size: 15px;
+        line-height: 1.45;
+    }
+
+    body.listings-page .listings-zero-hint[hidden] {
+        display: none;
+    }
+
+    body.listings-page .listings-undo-filter {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin: 0;
+        font-size: 15px;
+    }
+
+    body.listings-page .listings-view-dealers-hint {
+        margin: 0 0 8px;
+    }
+
+    body.listings-page .listings-view-dealers-hint a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+    }
+
+    body.listings-page .listings-main .no-results {
+        font-size: 20px;
+        line-height: 1.3;
+    }
+
+    body.listings-page .listings-main .no-results-sub {
+        font-size: 15px;
+        padding: 0 4px;
+    }
+
+    /* ---- pagination: numbers on top, Previous and Next as two 48px halves ---- */
+    body.listings-page .listings-pagination {
+        margin-top: 24px;
+        padding-top: 16px;
+        gap: 6px;
+    }
+
+    body.listings-page .listings-pagination__summary {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    body.listings-page .listings-pagination__controls {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        flex-direction: row;
+        gap: 10px;
+        width: 100%;
+        max-width: 560px;
+    }
+
+    body.listings-page .listings-pagination__pages {
+        grid-column: 1 / -1;
+        order: -1;
+        gap: 2px;
+    }
+
+    body.listings-page .listings-page-btn,
+    body.listings-page .listings-page-btn--prev,
+    body.listings-page .listings-page-btn--next {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: auto;
+        max-width: none;
+        min-height: 48px;
+        padding: 0 12px;
+        border: 1px solid var(--border-medium);
+        border-radius: 10px;
+        background: var(--bg-card);
+        color: var(--navy);
+        font-size: 16px;
+        text-decoration: none;
+    }
+
+    body.listings-page .listings-pagination__controls > .listings-page-btn:only-of-type {
+        grid-column: 1 / -1;
+    }
+
+    body.listings-page .listings-page-btn:active:not(:disabled) {
+        background: var(--navy-soft);
+    }
+
+    body.listings-page .listings-page-btn:disabled {
+        opacity: 0.4;
+    }
+
+    body.listings-page .listings-page-num {
+        min-width: 44px;
+        height: 44px;
+        padding: 0 4px;
+        font-size: 16px;
+    }
+
+    body.listings-page .listings-page-ellipsis {
+        min-width: 24px;
+        text-align: center;
+    }
+
+    /* ---- the ZIP prompt controls, on tablets too (phones refine them below) ---- */
+    /* the dismiss is a real 44px button tucked into the banner's corner, never a 24px glyph floating loose */
+    body.listings-page .listings-zip-banner {
+        padding-right: 44px;
+    }
+
+    body.listings-page .listings-zip-banner__dismiss {
+        top: 4px;
+        right: -8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        font-size: 16px;
+    }
+
+    body.listings-page .listings-zip-banner__input,
+    body.listings-page .listings-start-prompt__zip .listings-zip-banner__input {
+        min-height: 48px;
+        border-color: var(--border-medium);
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-zip-banner__submit,
+    body.listings-page .listings-start-prompt__zip .primary-button {
+        min-height: 48px;
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-start-prompt__geo {
+        min-height: 44px;
+        padding: 0 12px;
+        font-size: 15px;
+    }
+
+    /* ---- first visit, location not known yet ----
+       The start card below already asks for a ZIP. The banner (a second ZIP form) and a toolbar whose controls cannot do
+       anything yet (Sort, Per page, Save this search, an empty count) would compete with it, so the card stands alone
+       under the header until a ZIP is in. Once a search has started the prompt hides and all of it returns. */
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-zip-banner,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-filters-mobile-btn,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-toolbar .results-count,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-saved-search,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-per-page-label,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-per-page-select,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-sort-label,
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-sort-select {
+        display: none;
+    }
+
+    body.listings-page:has(.listings-start-prompt:not([hidden]) .listings-start-prompt__zip:not([hidden])) .listings-toolbar {
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+}
+
+/* ---- Per page means nothing without a count ----
+   A returning visitor with a ZIP who has not started a search, and a "ZIP code not found" result, have an empty count
+   (.results-count is :empty, and 02-listings.css hides it): the toolbar's third row was then a lone right-aligned
+   "PER PAGE [24]" under Save and Saved. With nothing to page through the control goes too. From 961px the toolbar is
+   the desktop one and is left alone. */
+@media (max-width: 960px) {
+    body.listings-page:has(.listings-toolbar .results-count:empty) .listings-per-page-label,
+    body.listings-page:has(.listings-toolbar .results-count:empty) .listings-per-page-select {
+        display: none;
+    }
+}
+
+/* ============================================================================================
+   3. Phones (<= 767px): page frame, toolbar, chip scroller, ZIP prompt, one column of cards
+   ============================================================================================ */
+@media (max-width: 767px) {
+    body.listings-page .listings-layout {
+        padding: 12px var(--shell-gutter, 16px) calc(32px + env(safe-area-inset-bottom, 0px));
+        gap: 0;
+    }
+
+    /* 07-dealer-admin.css gives a page with the nav column `padding-left: clamp(12px, 2vw, 24px)` (12px on a phone) from a
+       stronger selector, so the left gutter was 12px against a 16px right one. Same selectors, loaded later, one gutter. */
+    body.listings-page:has(.app-sidebar) .listings-layout,
+    body.listings-page .page:has(.app-sidebar) .listings-layout {
+        padding-left: var(--shell-gutter, 16px);
+    }
+}
+
+/* the toolbar grid is shared by phones and by 901-960px windows (a permanent nav column leaves the results column phone-narrow) */
+@media (max-width: 767px), (min-width: 901px) and (max-width: 960px) {
+    /* ---- the toolbar: one tidy block above the results ----
+       row 1  [Filters 2] [Best match v]
+       row 2  [Save this search] [Saved searches]      (listings page only)
+       row 3  1-24 of 40                  Per page [24 v]
+       The two wrapper divs dissolve so their children can sit in one grid. Rows 2 and 4 may be empty (the dealership
+       page has no saved searches), so the gaps between rows are margins on the items, never a grid gap. */
+    body.listings-page .listings-toolbar {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 8px;
+        row-gap: 0;
+        align-items: center;
+        margin: 0 0 8px;
+        padding: 0;
+        border-bottom: 0;
+    }
+
+    body.listings-page .listings-toolbar__start,
+    body.listings-page .listings-toolbar__end {
+        display: contents;
+    }
+
+    body.listings-page .listings-filters-mobile-btn {
+        grid-column: 1;
+        grid-row: 1;
+        justify-content: center;
+        gap: 8px;
+        min-height: 48px;
+        padding: 0 16px;
+        border-radius: 10px;
+        font-size: 16px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .listings-filters-mobile-btn:active {
+        background: var(--navy-soft);
+    }
+
+    body.listings-page .listings-filters-mobile-btn svg {
+        width: 20px;
+        height: 20px;
+        flex: none;
+    }
+
+    body.listings-page .listings-filters-mobile-count {
+        justify-content: center;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 6px;
+        border-radius: 11px;
+        background: var(--navy);
+        color: #fff;
+        font-size: 13px;
+        line-height: 22px;
+    }
+
+    /* the count is a pill only while it holds a number (09-components.css makes it inline-flex even when [hidden]) */
+    body.listings-page .listings-filters-mobile-count:empty,
+    body.listings-page .listings-filters-mobile-count[hidden] {
+        display: none;
+    }
+
+    /* Sort: the label stays for screen readers; the select says what it is ("Best match") */
+    body.listings-page .listings-sort-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    body.listings-page .listings-sort-select {
+        grid-column: 2 / 4;
+        grid-row: 1;
+        width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        height: 48px;
+        padding: 0 36px 0 14px;
+        border-radius: 10px;
+        text-overflow: ellipsis;
+    }
+
+    body.listings-page .listings-saved-search {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 6px;
+    }
+
+    body.listings-page .listings-saved-search__save-btn,
+    body.listings-page .listings-saved-search__list-btn {
+        justify-content: center;
+        min-width: 0;
+        height: auto;
+        min-height: 44px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 10px;
+        background: rgba(28, 53, 82, 0.07);
+        color: var(--navy);
+        font-size: 14px;
+        line-height: 1.2;
+        text-align: center;
+    }
+
+    body.listings-page .listings-saved-search__save-btn:active,
+    body.listings-page .listings-saved-search__list-btn:active {
+        background: rgba(28, 53, 82, 0.14);
+    }
+
+    body.listings-page .listings-saved-search__panel {
+        left: 0;
+        right: 0;
+        min-width: 0;
+        max-width: none;
+        max-height: min(60vh, 420px);
+        max-height: min(60dvh, 420px);
+        padding: 6px;
+        border-radius: 12px;
+        box-shadow: 0 12px 32px rgba(20, 36, 54, 0.18);
+    }
+
+    body.listings-page .listings-saved-search__empty {
+        margin: 0;
+        padding: 14px 10px;
+        font-size: 15px;
+    }
+
+    body.listings-page .listings-saved-search__item {
+        min-height: 48px;
+        padding: 0 0 0 10px;
+    }
+
+    body.listings-page .listings-saved-search__item-link {
+        font-size: 15px;
+        line-height: 48px;
+    }
+
+    body.listings-page .listings-saved-search__item-remove {
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 10px;
+        font-size: 14px;
+    }
+
+    body.listings-page .listings-saved-search__status {
+        grid-column: 1 / -1;
+        font-size: 13px;
+    }
+
+    /* The count spans the 1fr track too: a count in the `auto` column alone sets that column's width, so "0 vehicles near 92618"
+       stretched the Filters button to 170px and squeezed Sort to "Best ...". Spanning keeps both fields the same size
+       whatever the count says. It never reaches the "Per page" label on a 350px+ phone; below that it takes a row of its own. */
+    body.listings-page .listings-toolbar .results-count {
+        grid-column: 1 / 3;
+        grid-row: 3;
+        justify-self: start;
+        min-width: 0;
+        max-width: 100%;
+        margin-top: 6px;
+        font-size: 16px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .results-hidden-note {
+        grid-column: 1 / -1;
+        grid-row: 4;
+        margin: 6px 0 0;
+        font-size: 14px;
+    }
+
+    body.listings-page .results-hidden-note a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    body.listings-page .listings-per-page-label {
+        grid-column: 2;
+        grid-row: 3;
+        justify-self: end;
+        margin-top: 6px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .listings-per-page-select {
+        grid-column: 3;
+        grid-row: 3;
+        width: 84px;
+        min-width: 84px;
+        min-height: 44px;
+        height: 44px;
+        margin-top: 6px;
+        padding: 0 30px 0 14px;
+        border-radius: 10px;
+    }
+}
+
+@media (max-width: 767px) {
+    /* ---- active filter chips: one scrolling line that bleeds to the screen edge; Clear all stays put ---- */
+    body.listings-page .listings-active-chips-wrap {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        border: 0;
+    }
+
+    body.listings-page .listings-active-chips {
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        gap: 6px;
+        margin: 0 0 0 calc(-1 * var(--shell-gutter, 16px));
+        padding: 0 20px 0 var(--shell-gutter, 16px);
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+        mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    }
+
+    body.listings-page .listings-active-chips::-webkit-scrollbar {
+        display: none;
+    }
+
+    /* ---- ZIP prompt: the controls share a row, the dismiss is a real 44px button in the corner ---- */
+    body.listings-page .listings-zip-banner {
+        gap: 10px;
+        margin: 0 0 16px;
+        padding: 14px 44px 14px 0;
+    }
+
+    body.listings-page .listings-zip-banner__body {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    body.listings-page .listings-zip-banner__title {
+        font-size: 17px;
+        line-height: 1.3;
+    }
+
+    body.listings-page .listings-zip-banner__text {
+        font-size: 14px;
+        line-height: 1.45;
+    }
+
+    body.listings-page .listings-zip-banner__controls {
+        flex: 1 1 100%;
+        min-width: 0;
+        margin-right: -44px;
+    }
+
+    body.listings-page .listings-zip-banner__input {
+        flex: 1 1 0;
+        width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        padding: 0 14px;
+        border-color: var(--border-medium);
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-zip-banner__submit {
+        flex: 0 0 auto;
+        min-height: 48px;
+        padding: 0 18px;
+        border-radius: 10px;
+        font-size: 15px;
+    }
+
+    body.listings-page .listings-zip-banner__dismiss {
+        top: 4px;
+        right: -8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        font-size: 16px;
+    }
+
+    /* ---- the results: one column ---- */
+    body.listings-page .results-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 28px;
+    }
+
+    /* ---- start-a-search and empty states ---- */
+    body.listings-page .listings-start-prompt {
+        padding: 8px 0 24px;
+    }
+
+    body.listings-page .listings-start-prompt[hidden] {
+        display: none;
+    }
+
+    body.listings-page .listings-empty-card {
+        max-width: none;
+        padding: 28px 0;
+    }
+
+    body.listings-page .listings-empty-icon {
+        margin-bottom: 14px;
+    }
+
+    body.listings-page .listings-main .empty-state {
+        min-height: 0;
+        padding: 8px 0 32px;
+    }
+
+    body.listings-page .listings-start-prompt__zip {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        margin-top: 20px;
+        text-align: center;
+    }
+
+    body.listings-page .listings-start-prompt__zip[hidden] {
+        display: none;
+    }
+
+    body.listings-page .listings-start-prompt__zip .listings-zip-banner__input {
+        flex: none;
+        width: 100%;
+        min-height: 48px;
+        text-align: center;
+    }
+
+    body.listings-page .listings-start-prompt__zip .primary-button,
+    body.listings-page .listings-start-prompt__go {
+        width: 100%;
+        min-height: 52px;
+        font-size: 16px;
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-start-prompt__go {
+        margin-top: 20px;
+    }
+
+    body.listings-page .listings-start-prompt__go[hidden] {
+        display: none;
+    }
+
+    body.listings-page .listings-start-prompt__geo {
+        min-height: 44px;
+        padding: 0 8px;
+        font-size: 15px;
+    }
+}
+
+/* the smallest phones (320-359px): the two saved-search buttons and the toolbar get tighter */
+@media (max-width: 359px) {
+    body.listings-page .listings-filters-mobile-btn {
+        padding: 0 12px;
+    }
+
+    body.listings-page .listings-saved-search__save-btn,
+    body.listings-page .listings-saved-search__list-btn {
+        padding: 0 6px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .listings-saved-search__heart {
+        margin-right: 4px;
+    }
+}
+
+/* 360-374px: the long counts ("0 vehicles near 92618", "1,001-1,024 of 12,345", ~168px) crowd "PER PAGE" (a 1px gap at 360px).
+   A 72px Per-page select (the "24" and its chevron need 64) buys the label 8px of air. */
+@media (max-width: 374px) {
+    body.listings-page .listings-per-page-select {
+        width: 72px;
+        min-width: 72px;
+        padding-left: 12px;
+    }
+}
+
+/* 320-359px: the long counts leave no room for "PER PAGE" on one line (the two overlapped on 320 and 340px phones). The label
+   stacks over two lines ("PER" over "PAGE", a 38px column) beside a 64px select, which keeps the count and the control on
+   the same row instead of costing a row of their own. */
+@media (max-width: 359px) {
+    body.listings-page .listings-per-page-select {
+        width: 64px;
+        min-width: 64px;
+        padding-right: 26px;
+    }
+
+    body.listings-page .listings-per-page-label {
+        width: min-content;
+        justify-self: end;
+        line-height: 1.15;
+        text-align: right;
+        white-space: normal;
+    }
+}
+
+/* ============================================================================================
+   4. Wherever the cards sit two or more across (wide phones, tablets): titles line up across a row
+   ============================================================================================ */
+@media (min-width: 600px) and (max-width: 767px) {
+    body.listings-page .results-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 28px 16px;
+    }
+}
+
+@media (min-width: 600px) and (max-width: 1023px) {
+    /* a card with no Certified Pre-Owned eyebrow keeps its place, so neighbours' titles and prices share a line */
+    body.listings-page .result-title-row:not(:has(.result-cpo-badge))::before {
+        content: "";
+        flex: 0 0 100%;
+        order: -1;
+        height: 16.9px;
+    }
+}
+
+/* ============================================================================================
+   5. Small tablets with the Filters button (768-960px): two columns; 768-900px gets one toolbar band
+   ============================================================================================ */
+@media (min-width: 768px) and (max-width: 960px) {
+    body.listings-page .listings-layout {
+        padding: 20px 24px calc(40px + env(safe-area-inset-bottom, 0px));
+        gap: 0;
+    }
+
+    /* the nav column's `clamp(12px, 2vw, 24px)` left padding (07-dealer-admin.css) left 15px on the left against 24px on the right */
+    body.listings-page:has(.app-sidebar) .listings-layout,
+    body.listings-page .page:has(.app-sidebar) .listings-layout {
+        padding-left: 24px;
+    }
+
+    body.listings-page .results-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 32px 20px;
+    }
+
+    body.listings-page .listings-active-chips-wrap {
+        flex-direction: row;
+        align-items: center;
+    }
+}
+
+/* (901-960px uses the phone toolbar grid above: the permanent nav column leaves the results column too narrow for one band) */
+@media (min-width: 768px) and (max-width: 900px) {
+    /* [Filters] 1-24 of 40 ............ Per page [24] Sort [Best match]
+       [Save this search] [Saved searches]                                   */
+    body.listings-page .listings-toolbar {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 12px;
+        margin-bottom: 12px;
+        padding-bottom: 14px;
+    }
+
+    body.listings-page .listings-toolbar__start,
+    body.listings-page .listings-toolbar__end {
+        display: contents;
+    }
+
+    body.listings-page .listings-filters-mobile-btn {
+        order: 1;
+        min-height: 48px;
+        padding: 0 18px;
+        border-radius: 10px;
+        font-size: 16px;
+    }
+
+    body.listings-page .listings-filters-mobile-count {
+        justify-content: center;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 6px;
+        border-radius: 11px;
+        background: var(--navy);
+        color: #fff;
+        font-size: 13px;
+        line-height: 22px;
+    }
+
+    body.listings-page .listings-filters-mobile-count:empty,
+    body.listings-page .listings-filters-mobile-count[hidden] {
+        display: none;
+    }
+
+    body.listings-page .listings-toolbar .results-count {
+        order: 2;
+        flex: 0 1 auto;
+        min-width: 0; /* a long count never sets a floor under the row: the Sort select keeps its place beside Per page */
+        font-size: 16px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .results-hidden-note {
+        order: 9;
+        flex: 1 0 100%;
+        margin: 0;
+        font-size: 14px;
+    }
+
+    body.listings-page .listings-per-page-label {
+        order: 3;
+        margin-left: auto;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    body.listings-page .listings-per-page-select {
+        order: 4;
+    }
+
+    /* Sort: the label stays for screen readers, as on phones; the select says what it is ("Best match"). A visible "SORT" was
+       stranded at the end of row 1 while its select dropped to a row of its own whenever the count was long
+       ("0 vehicles near 92618", "1,001-1,024 of 12,345" at 768-850px). The select now takes the room that is left (160px up
+       to 240px) instead of demanding 210px, so label-less it always fits beside Per page. */
+    body.listings-page .listings-sort-label {
+        order: 5;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    body.listings-page .listings-sort-select {
+        order: 6;
+        flex: 1 1 160px;
+        min-width: 0;
+        max-width: 240px;
+        text-overflow: ellipsis;
+    }
+
+    body.listings-page .listings-per-page-select,
+    body.listings-page .listings-sort-select {
+        min-height: 44px;
+        height: 44px;
+        border-radius: 10px;
+    }
+
+    body.listings-page .listings-saved-search {
+        order: 8;
+        flex: 1 0 100%;
+        gap: 8px;
+    }
+
+    body.listings-page .listings-saved-search__save-btn,
+    body.listings-page .listings-saved-search__list-btn {
+        height: auto;
+        min-height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 10px;
+        background: rgba(28, 53, 82, 0.07);
+        color: var(--navy);
+        font-size: 14px;
+    }
+
+    /* The panel used to open at the group's left edge, under "Save this search", whichever button was tapped (the group is a
+       full-width row here). Fallback: full width under the row, as on phones. Where the browser supports CSS anchor
+       positioning it hangs from the "Saved searches" button instead, at its left edge. */
+    body.listings-page .listings-saved-search__panel {
+        left: 0;
+        right: 0;
+        min-width: 0;
+        max-width: none;
+        padding: 6px;
+        border-radius: 12px;
+        box-shadow: 0 12px 32px rgba(20, 36, 54, 0.18);
+    }
+
+    body.listings-page .listings-saved-search__empty {
+        margin: 0;
+        padding: 14px 10px;
+        font-size: 15px;
+    }
+
+    @supports (anchor-name: --listings-saved-btn) {
+        body.listings-page .listings-saved-search__list-btn {
+            anchor-name: --listings-saved-btn;
+        }
+
+        body.listings-page .listings-saved-search__panel {
+            position-anchor: --listings-saved-btn;
+            top: calc(anchor(bottom) + 6px);
+            left: anchor(left);
+            right: auto;
+            width: min(360px, calc(100vw - 48px));
+        }
+    }
+
+    body.listings-page .listings-saved-search__item {
+        min-height: 48px;
+        padding: 0 0 0 10px;
+    }
+
+    /* the search name is the row's tap target: as tall as the row, not just a 20px line of text */
+    body.listings-page .listings-saved-search__item-link {
+        display: block;
+        flex: 1;
+        min-height: 48px;
+        font-size: 15px;
+        line-height: 48px;
+    }
+
+    body.listings-page .listings-saved-search__item-remove {
+        min-width: 44px;
+        min-height: 44px;
+        font-size: 14px;
+    }
+}
+
+/* ============================================================================================
+   6. Narrow desktop windows (961-1023px): the sidebar is a column again, so only the results column is tidied
+   ============================================================================================ */
+@media (min-width: 961px) and (max-width: 1023px) {
+    body.listings-page .listings-toolbar__end {
+        width: 100%;
+    }
+
+    body.listings-page .listings-sort-select {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    /* the label stays on one line ("PER / PAGE" wrapped in the narrow results column) */
+    body.listings-page .listings-per-page-label {
+        white-space: nowrap;
+    }
+}
+
+/* The count sits in the toolbar's first two tracks and "Per page" sits at the right. Below 390px the label starts about
+   170px after the left gutter, and the transient "Loading cars near you..." (187px) ran into it by 6-9px at 320, 360
+   and 375. A ceiling and an ellipsis keep every count text clear of the label ("0 vehicles near 92618" is 169px). */
+@media (max-width: 389px) {
+    body.listings-page .listings-toolbar .results-count {
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+/* a two-digit saved-search count ("Saved searches 12") sat flush against the button's right edge at 320px */
+@media (max-width: 359px) {
+    body.listings-page .listings-saved-search__list-btn {
+        padding-inline: 8px;
+        gap: 4px;
+    }
+}

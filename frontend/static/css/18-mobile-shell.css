@@ -1,0 +1,1085 @@
+/* Mobile browser stylesheet — Shell: the navigation, banners, footer, global type, forms, buttons and tap targets every page shares.
+ *
+ * RULES (docs/MOBILE_BROWSER.md, enforced by backend/tests/test_mobile_css_guard.py):
+ *  - Everything in this file sits inside @media (max-width: 767px) (phones) or
+ *    @media (min-width: 768px) and (max-width: 1023px) (small tablets). A browser 1024px or wider
+ *    applies none of it, so the macOS / PC look cannot change.
+ *  - No bare rules, no print/hover/other media queries at the top level.
+ *
+ * HOW THE SHELL WORKS (read this before changing a page's top padding)
+ *  - The off-canvas sidebar is a drawer at <= 900px (07-dealer-admin.css, sidebar.js), so the navigation
+ *    blocks below use that exact breakpoint; the rest of the file uses the phone / tablet split.
+ *  - Every sidebar page gets a fixed top bar (.app-topbar, 56px + the iOS notch, navy, wordmark, one action) with the
+ *    menu button on its left. The page is pushed down by `body { padding-top: var(--shell-bar-h) }`, so no page
+ *    needs its own clearance. The old per-page "padding-top: 56px" allowlist in 07-dealer-admin.css is reset
+ *    below to a normal gap (--shell-gap). A page that has its own sticky bar sets `top: var(--shell-bar-h)`.
+ *  - Tokens (set on :root at <= 900px): --shell-bar-h (bar height incl. safe area), --shell-gap (space under
+ *    the bar), --shell-gutter (16px side gutter), --shell-tap (44px).
+ *  - z-index ladder for the chrome: top bar 60 < listing sheets 80-100 < compare tray 85 < AI chat 1200-1250
+ *    < drawer scrim 1300 < drawer 1310 < lightboxes 2000+.
+ *  - Form fields are held to 16px with an id-strength selector (:not(#shell-f)), so a page cannot drop below the iOS
+ *    zoom threshold by accident; to go above 16px use !important.
+ */
+
+/* ============================================================================================
+   1. Everything every page shares, phones and small tablets (<= 1023px)
+   ============================================================================================ */
+@media (max-width: 1023px) {
+    :root {
+        --shell-bar-h: 0px; /* the top bar only exists at <= 900px; there it is redefined above */
+        --shell-gap: 20px;
+        --shell-gutter: 16px;
+        --shell-tap: 44px;
+        --shell-foot-h: calc(60px + env(safe-area-inset-bottom, 0px)); /* the footer line's own height: 8 + 44 + 8, plus the home bar */
+    }
+
+    /* ---- base type and touch behaviour ---- */
+    html {
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        -webkit-tap-highlight-color: rgba(28, 53, 82, 0.12);
+    }
+
+    body {
+        font-size: 16px;
+        min-height: 100vh;
+        min-height: 100dvh; /* Safari's toolbar makes a bare 100vh taller than the screen */
+        overflow-wrap: break-word;
+        -webkit-font-smoothing: antialiased;
+    }
+
+    /* the browser-default blue on a bare link (visual review SA-08); any class rule still wins */
+    a {
+        color: var(--navy);
+        text-underline-offset: 3px;
+    }
+
+    h1 {
+        font-size: clamp(28px, 6.4vw, 44px);
+        line-height: 1.15;
+        letter-spacing: -0.01em;
+        margin-bottom: 14px;
+        text-wrap: balance;
+    }
+
+    h2 {
+        font-size: 22px;
+        line-height: 1.25;
+        text-wrap: balance;
+    }
+
+    h3 {
+        font-size: 18px;
+        line-height: 1.3;
+    }
+
+    p,
+    li {
+        line-height: 1.55;
+    }
+
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    label,
+    summary,
+    [role="button"] {
+        touch-action: manipulation;
+    }
+
+    /* an unstyled control would otherwise fall back to the system font on iOS */
+    button,
+    input,
+    select,
+    textarea {
+        font-family: inherit;
+    }
+
+    pre {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
+    /* ---- focus: a visible ring for keyboard and switch users (inputs keep their own border/underline cue) ---- */
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [role="button"]:focus-visible {
+        outline: 2px solid var(--navy);
+        outline-offset: 2px;
+    }
+
+    .topbar a:focus-visible,
+    .topbar button:focus-visible {
+        outline-color: rgba(255, 252, 248, 0.85);
+    }
+
+    /* ---- form fields ---- */
+    /* 16px or iOS Safari zooms the page on focus. `:not(#shell-f)` gives id-strength so no page class can undo it. */
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"]):not([type="color"]):not(#shell-f),
+    select:not(#shell-f),
+    textarea:not(#shell-f) {
+        font-size: 16px;
+    }
+
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="tel"],
+    input[type="url"],
+    input[type="number"],
+    input[type="date"],
+    input:not([type]),
+    select {
+        min-height: var(--shell-tap);
+    }
+
+    input[type="checkbox"],
+    input[type="radio"] {
+        flex: 0 0 auto;
+        width: 22px;
+        height: 22px;
+        accent-color: var(--navy);
+    }
+
+    input[type="search"] {
+        -webkit-appearance: none;
+        appearance: none;
+        border-radius: 0;
+    }
+
+    /* ---- the Leaflet map's zoom buttons (car page, dealership, find dealers): 30px -> a thumb-sized 44px.
+       vendor/leaflet/leaflet.css is linked after the bundle, hence the extra class for specificity. ---- */
+    .leaflet-touch .leaflet-bar.leaflet-control-zoom a {
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        line-height: var(--shell-tap);
+    }
+
+    /* ---- generic buttons ---- */
+    .primary-button,
+    .secondary-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 12px 20px;
+        font-size: 15px;
+        line-height: 1.2;
+        text-align: center;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .primary-button:active {
+        background: var(--navy-deep);
+    }
+
+    .secondary-button:active {
+        border-color: var(--navy);
+        background: var(--navy-soft);
+    }
+
+    /* ---- the "create a free account" strip and its dismiss button ---- */
+    .guest-banner {
+        padding: 0 0 0 var(--shell-gutter);
+    }
+
+    .guest-banner-content {
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .guest-banner-text {
+        padding: 8px 0;
+        font-size: 14px;
+        line-height: 1.4;
+    }
+
+    /* The links inside the sentence ("create a free account", "Go Premium") get a 44px-high tap area without moving
+       a pixel of text: the vertical padding and the equal negative margin cancel out in the line box. */
+    .guest-banner-text a {
+        display: inline-block;
+        padding: 13px 4px;
+        margin: -13px -4px;
+    }
+
+    /* With the Premium sentence there are two links, and on a phone they sit on two lines 20px apart: a full-height area
+       would cover the other link's text. So each reaches out into the strip's free padding on its outer side only
+       (about 28px high instead of 44; the tablet block below restores 44 where both fit on one line). */
+    .guest-banner-text:has(a ~ a) a:first-of-type {
+        padding: 8px 6px 0;
+        margin: -8px -6px 0;
+    }
+
+    .guest-banner-text:has(a ~ a) a ~ a {
+        padding: 0 6px 8px;
+        margin: 0 -6px -8px;
+    }
+
+    .guest-banner-dismiss {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        padding: 0;
+        font-size: 16px;
+        color: var(--text-muted);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ---- version line / legal links at the foot of every page ---- */
+    .app-version-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        column-gap: 4px;
+        min-height: var(--shell-foot-h);
+        padding: 8px var(--shell-gutter) calc(8px + env(safe-area-inset-bottom, 0px));
+        font-size: 13px;
+        line-height: 1.4;
+        letter-spacing: 0.02em;
+        opacity: 1;
+    }
+
+    .app-version-footer a {
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--shell-tap);
+        padding: 0 8px;
+        color: var(--navy);
+        text-decoration-color: var(--border-medium);
+    }
+}
+
+@media (max-width: 359px) {
+    /* the smallest phones: keep "v1.5.65 · Terms · Privacy · Text messages" on one line */
+    .app-version-footer {
+        column-gap: 0;
+        letter-spacing: 0;
+    }
+
+    .app-version-footer a {
+        padding: 0 5px;
+    }
+}
+
+/* ============================================================================================
+   2. Navigation shell, phones and small tablets (<= 900px: the width at which the sidebar is a drawer)
+   ============================================================================================ */
+@media (max-width: 900px) {
+    :root {
+        --shell-bar-h: calc(56px + env(safe-area-inset-top, 0px));
+        --shell-cta-h: 66px; /* the car page's pinned "View listing" bar (.car-mobile-cta), without the safe area */
+        --shell-tray-h: 65px; /* the compare tray below */
+    }
+
+    html {
+        scroll-padding-top: calc(var(--shell-bar-h) + 12px);
+    }
+
+    /* ---- the top bar: brand + one action, the menu button floats over its left end ---- */
+    .app-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 60;
+        height: var(--shell-bar-h);
+        padding: env(safe-area-inset-top, 0px) max(4px, env(safe-area-inset-right, 0px)) 0 calc(56px + env(safe-area-inset-left, 0px));
+        background: var(--navy);
+        color: var(--bg-page);
+    }
+
+    .app-topbar::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 3px;
+        background: var(--wood-trim);
+        opacity: 0.92;
+        pointer-events: none;
+    }
+
+    .app-topbar__brand {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        min-height: var(--shell-tap);
+        padding-right: 8px;
+        color: var(--bg-page);
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .app-topbar__action {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: var(--shell-tap);
+        min-height: var(--shell-tap);
+        padding: 0 14px;
+        color: #f3e6cc;
+        font-size: 15px;
+        font-weight: 600;
+        text-decoration: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .app-topbar__action--icon {
+        padding: 0;
+        color: var(--bg-page);
+    }
+
+    .app-topbar__action:active,
+    .app-topbar__brand:active {
+        opacity: 0.7;
+    }
+
+    .app-topbar a:focus-visible {
+        outline: 2px solid rgba(255, 252, 248, 0.85);
+        outline-offset: -4px;
+    }
+
+    /* the menu button: 44px hit area centred in the bar, no box of its own */
+    .app-sidebar-toggle {
+        top: calc(env(safe-area-inset-top, 0px) + 6px);
+        left: calc(env(safe-area-inset-left, 0px) + 4px);
+        z-index: 61;
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        gap: 5px;
+        background: transparent;
+        color: var(--bg-page);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .app-sidebar-toggle__bar {
+        width: 22px;
+    }
+
+    .app-sidebar-toggle:active {
+        background: rgba(255, 252, 248, 0.14);
+    }
+
+    .app-sidebar-toggle:focus-visible {
+        outline: 2px solid rgba(255, 252, 248, 0.85);
+        outline-offset: -3px;
+    }
+
+    /* ---- room for the bar: every sidebar page, no page-class allowlist ---- */
+    body:has(.app-sidebar-toggle) {
+        padding-top: var(--shell-bar-h);
+    }
+
+    /* .page is min-height 100vh; with the bar's padding that would always scroll by one bar. */
+    body:has(.app-sidebar-toggle) .page,
+    body:has(.app-sidebar-toggle) .page:has(.app-sidebar),
+    body:has(.app-sidebar-toggle) .page.page--app-layout {
+        min-height: calc(100vh - var(--shell-bar-h) - var(--shell-foot-h));
+        min-height: calc(100dvh - var(--shell-bar-h) - var(--shell-foot-h));
+    }
+
+    /* 07-dealer-admin.css cleared the old floating button with padding-top:56px on an allowlist of page
+       containers. The bar is cleared by the body now, so those go back to a normal gap under the bar. */
+    body:has(.app-sidebar) .db-shell,
+    body:has(.app-sidebar) .hub-shell {
+        padding-top: 0;
+    }
+
+    body:has(.app-sidebar) .find-dealers-section,
+    body:has(.app-sidebar) .car-detail,
+    body:has(.app-sidebar) .compare-page-section,
+    body:has(.app-sidebar) .nhtsa-recalls-section,
+    body:has(.app-sidebar) .auth-section,
+    body:has(.app-sidebar) .dealer-research,
+    body.admin-shell-body .admin-main,
+    body:has(.app-sidebar) .listings-filter-shell,
+    body.app-layout-body .listings-filter-shell {
+        padding-top: var(--shell-gap);
+    }
+
+    /* ---- the drawer ---- */
+    .app-sidebar {
+        width: min(86vw, 340px);
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        max-height: 100vh;
+        max-height: 100dvh;
+        gap: 0;
+        padding: env(safe-area-inset-top, 0px) 0 calc(12px + env(safe-area-inset-bottom, 0px)) 0;
+        z-index: 1310;
+        border-right: 0;
+        transform: translateX(-102%);
+        visibility: hidden;
+        transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0.24s;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+    }
+
+    body.app-sidebar-open .app-sidebar {
+        transform: translateX(0);
+        visibility: visible;
+        transition-delay: 0s;
+        box-shadow: 14px 0 44px rgba(8, 18, 30, 0.4);
+    }
+
+    .app-sidebar-backdrop {
+        z-index: 1300;
+        background: rgba(10, 22, 36, 0.6);
+        touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+        animation: shell-scrim-in 0.2s ease;
+    }
+
+    @keyframes shell-scrim-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .app-sidebar {
+            transition: none;
+        }
+
+        .app-sidebar-backdrop {
+            animation: none;
+        }
+    }
+
+    /* the page behind an open drawer does not scroll */
+    html:has(body.app-sidebar-open),
+    body.app-sidebar-open {
+        overflow: hidden;
+        overscroll-behavior: none;
+    }
+
+    /* the floating AI button must not poke through the scrim */
+    body.app-sidebar-open .ai-chat-toggle {
+        visibility: hidden;
+    }
+
+    .app-sidebar__head {
+        flex: 0 0 auto;
+        gap: 8px;
+        min-height: 56px;
+        padding: 0 4px 0 20px;
+        border-bottom: 1px solid rgba(255, 252, 248, 0.12);
+    }
+
+    .app-sidebar__logo {
+        display: flex;
+        align-items: center;
+        min-height: var(--shell-tap);
+        font-family: var(--font-ui);
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+
+    .app-sidebar__close,
+    .app-sidebar__close:not([hidden]) {
+        align-items: center;
+        justify-content: center;
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        padding: 0;
+        font-size: 30px;
+        font-weight: 300;
+        line-height: 1;
+        color: var(--bg-page);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .app-sidebar__close:active {
+        background: rgba(255, 252, 248, 0.14);
+    }
+
+    .app-sidebar__nav {
+        flex: 1 0 auto;
+        gap: 0;
+        padding: 4px 8px 12px;
+    }
+
+    .app-sidebar__group-label {
+        margin: 20px 12px 6px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        color: rgba(255, 252, 248, 0.62);
+    }
+
+    .app-sidebar__group-label:first-child {
+        margin-top: 12px;
+    }
+
+    .app-sidebar__link {
+        min-height: 48px;
+        gap: 14px;
+        padding: 11px 12px 11px 11px;
+        border-left-width: 3px;
+        font-size: 16px;
+        line-height: 1.25;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .app-sidebar__link:active {
+        background: rgba(255, 252, 248, 0.1);
+    }
+
+    .app-sidebar__link--active,
+    .app-sidebar__link[aria-current="page"] {
+        background: rgba(255, 252, 248, 0.08);
+    }
+
+    .app-sidebar__icon {
+        width: 20px;
+        height: 20px;
+    }
+
+    /* a long username wraps inside the row instead of widening the drawer */
+    .app-sidebar__link > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    /* sidebar.js sets [hidden] on the Compare link until something is in the tray; `display:flex` above beat it */
+    .app-sidebar__link[hidden] {
+        display: none;
+    }
+
+    .app-sidebar__link:focus-visible,
+    .app-sidebar__close:focus-visible,
+    .app-sidebar__foot .dev-logout-button:focus-visible {
+        outline: 2px solid rgba(255, 252, 248, 0.85);
+        outline-offset: -3px;
+    }
+
+    .app-sidebar__foot {
+        flex: 0 0 auto;
+        margin-top: 0;
+        padding: 8px 8px 0;
+    }
+
+    .app-sidebar__foot .dev-logout-form {
+        margin: 0;
+    }
+
+    .app-sidebar__foot .dev-logout-button {
+        display: flex;
+        align-items: center;
+        min-height: 48px;
+        padding: 11px 12px 11px 14px;
+        font-size: 16px;
+        color: rgba(255, 252, 248, 0.8);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .app-sidebar__foot .dev-logout-button:active {
+        background: rgba(255, 252, 248, 0.1);
+    }
+
+    /* the drawer's search: a boxed field a thumb can hit, 16px so iOS does not zoom */
+    .app-sidebar__search {
+        flex: 0 0 auto;
+        margin-top: 0;
+        padding: 16px 16px 18px;
+    }
+
+    .sidebar-search,
+    .sidebar-search--compact {
+        gap: 8px;
+    }
+
+    .sidebar-search__heading {
+        padding: 0;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        color: rgba(255, 252, 248, 0.62);
+    }
+
+    /* row 1: the query, full width; row 2: ZIP and a labelled Search button */
+    .sidebar-search__row {
+        grid-template-columns: 96px minmax(0, 1fr);
+        grid-template-areas: "q q" "zip go";
+        gap: 8px;
+    }
+
+    .sidebar-search__field--grow {
+        grid-area: q;
+    }
+
+    .sidebar-search__field--zip {
+        grid-area: zip;
+    }
+
+    .sidebar-search__submit {
+        grid-area: go;
+        gap: 6px;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    /* the button has an aria-label; the visible word is decoration */
+    .sidebar-search__submit::before {
+        content: "Search";
+    }
+
+    .sidebar-search__input,
+    .sidebar-search__input--zip {
+        min-height: var(--shell-tap);
+        padding: 10px 12px 10px 38px;
+        border: 1px solid rgba(255, 252, 248, 0.3);
+        border-radius: 0;
+        background: rgba(255, 252, 248, 0.08);
+        font-size: 16px;
+    }
+
+    .sidebar-search__input--zip {
+        padding: 10px 4px;
+    }
+
+    .sidebar-search__input::placeholder {
+        color: rgba(252, 250, 246, 0.62);
+    }
+
+    .sidebar-search__input:focus {
+        border-color: rgba(255, 252, 248, 0.9);
+        background: rgba(255, 252, 248, 0.12);
+    }
+
+    .sidebar-search__icon {
+        left: 12px;
+    }
+
+    .sidebar-search__submit {
+        min-height: var(--shell-tap);
+        border: 1px solid var(--bg-page);
+        background: var(--bg-page);
+        color: var(--navy);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .sidebar-search__submit:active {
+        background: #fff;
+    }
+
+    .sidebar-search__submit:hover,
+    .sidebar-search__submit:focus-visible {
+        border-color: #fff;
+        background: #fff;
+        color: var(--navy);
+    }
+
+    /* ---- the AI assistant (paid users): a thumb-reachable pill and a bottom sheet.
+       ai_chatbot.css is linked after the bundle, so these use `body .x` to win on specificity. ---- */
+    body .ai-chat-toggle {
+        left: auto;
+        right: max(16px, env(safe-area-inset-right, 0px));
+        /* !important: ai_chatbot.js writes an inline `bottom` between 861px and 900px */
+        bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+        z-index: 1200;
+        min-height: 48px;
+        padding: 0 18px;
+        font-size: 15px;
+        border-radius: 24px;
+        background: var(--navy);
+        border-color: rgba(255, 252, 248, 0.35);
+        box-shadow: 0 6px 20px rgba(10, 22, 36, 0.28);
+    }
+
+    /* keep the pill off the bars other pages pin to the bottom edge, and clear the footer line beneath it */
+    body:has(.car-mobile-cta) .ai-chat-toggle {
+        bottom: calc(var(--shell-cta-h) + 16px + env(safe-area-inset-bottom, 0px)) !important; /* !important: same inline-bottom reason as above */
+    }
+
+    body:has(.compare-tray:not([hidden])) .ai-chat-toggle {
+        bottom: calc(var(--shell-tray-h) + 16px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    body:has(.car-mobile-cta):has(.compare-tray:not([hidden])) .ai-chat-toggle {
+        bottom: calc(var(--shell-cta-h) + var(--shell-tray-h) + 16px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    /* ---- footer clearance: the last line of a page (v1.5.x · Terms · Privacy · Text messages, a legally required
+       link) always ends above whatever is pinned to the bottom edge.
+       --shell-foot-pad is the room under the footer line: 8px normally; 72px with the AI pill (16px edge gap +
+       48px pill + 8px air); the car page's "View listing" bar and the compare tray add their own heights. The
+       footer's own height (--shell-foot-h, which .page's min-height subtracts) follows it, so a short page still
+       fills exactly one screen instead of scrolling by the difference and parking the pill over the link. ---- */
+    body {
+        --shell-foot-pad: 8px;
+        --shell-foot-h: calc(52px + var(--shell-foot-pad) + env(safe-area-inset-bottom, 0px));
+    }
+
+    body:has(.ai-chat-toggle) {
+        --shell-foot-pad: 72px;
+    }
+
+    body:has(.car-mobile-cta) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + 10px);
+    }
+
+    body:has(.car-mobile-cta):has(.ai-chat-toggle) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + 72px);
+    }
+
+    /* the tray sits on top of the "View listing" bar on the car page (listings and dealership pages pad their own
+       bodies for it) */
+    body:has(.car-mobile-cta):has(.compare-tray:not([hidden])) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + var(--shell-tray-h) + 10px);
+    }
+
+    body:has(.car-mobile-cta):has(.compare-tray:not([hidden])):has(.ai-chat-toggle) {
+        --shell-foot-pad: calc(var(--shell-cta-h) + var(--shell-tray-h) + 72px);
+    }
+
+    .app-version-footer {
+        padding-bottom: calc(var(--shell-foot-pad) + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* ---- the compare tray (shared by listings, dealership and car pages): one 64px row, a thumb-sized Compare
+       button and a Clear control. The per-car chips (white text on a cream bar, 13px remove buttons) are hidden on
+       phones; the count is in the button label and a car is removed with its Compare checkbox. ---- */
+    .compare-tray {
+        padding: 8px var(--shell-gutter) calc(8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .compare-tray__inner {
+        flex-wrap: nowrap;
+        gap: 8px;
+    }
+
+    .compare-tray__slots {
+        display: none;
+    }
+
+    .compare-tray__actions {
+        flex: 1 1 auto;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .compare-tray__go {
+        flex: 1 1 auto;
+        min-height: 48px;
+    }
+
+    .compare-tray__clear {
+        flex: 0 0 auto;
+        min-width: 72px;
+        min-height: 48px;
+        padding: 0 8px;
+        font-size: 15px;
+    }
+
+    /* on the car page the tray sits on top of the "View listing" bar instead of hiding it */
+    body:has(.car-mobile-cta) .compare-tray {
+        bottom: calc(var(--shell-cta-h) + env(safe-area-inset-bottom, 0px));
+    }
+
+    body .ai-chat-panel {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: auto;
+        height: min(78vh, 640px);
+        height: min(78dvh, 640px);
+        z-index: 1250;
+        border-radius: 14px 14px 0 0;
+        border-width: 1px 0 0;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    body .ai-chat-panel__head {
+        align-items: center;
+        min-height: 52px;
+        padding: 6px 4px 6px 16px;
+    }
+
+    body .ai-chat-panel__title {
+        font-size: 16px;
+    }
+
+    body .ai-chat-panel__context {
+        font-size: 13px;
+    }
+
+    body .ai-chat-panel__hide {
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        margin-left: 4px;
+        font-size: 28px;
+    }
+
+    body .ai-chat-log {
+        padding: 16px;
+    }
+
+    body .ai-chat-msg,
+    body .ai-chat-cta {
+        font-size: 15px;
+    }
+
+    body .ai-chat-msg--cards {
+        max-width: 100%;
+    }
+
+    body .ai-chat-card__title,
+    body .ai-chat-card__price {
+        font-size: 14px;
+    }
+
+    body .ai-chat-disclaimer {
+        padding: 8px 16px;
+        font-size: 12px;
+    }
+
+    body .ai-chat-form {
+        gap: 10px;
+        padding: 8px 12px 12px 16px;
+    }
+
+    body .ai-chat-input {
+        min-height: var(--shell-tap);
+        font-size: 16px;
+    }
+
+    body .ai-chat-send {
+        width: var(--shell-tap);
+        height: var(--shell-tap);
+        font-size: 20px;
+    }
+}
+
+/* A phone on its side: 375px of height cannot spare a 56px bar. */
+@media (max-width: 900px) and (max-height: 500px) {
+    :root {
+        --shell-bar-h: calc(48px + env(safe-area-inset-top, 0px));
+    }
+
+    .app-sidebar-toggle {
+        top: calc(env(safe-area-inset-top, 0px) + 2px);
+    }
+
+    .app-topbar {
+        padding-left: calc(52px + env(safe-area-inset-left, 0px));
+    }
+
+    .app-sidebar__head {
+        min-height: 48px;
+    }
+}
+
+/* ============================================================================================
+   3. Guest marketing navigation (landing, register): phones
+   ============================================================================================ */
+@media (max-width: 767px) {
+    /* Not sticky: two rows pinned to the top would eat a sixth of a 667px screen. Row 1: wordmark and the
+       account links; row 2: the two site links as equal 48px halves. The search box is left to the hero / Browse. */
+    .topbar--marketing {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "brand account" "site site";
+        align-items: center;
+        gap: 0;
+        padding: 0 var(--shell-gutter);
+    }
+
+    .topbar--marketing .logo {
+        grid-area: brand;
+        display: flex;
+        align-items: center;
+        min-height: 56px;
+        margin: 0;
+        font-size: 15px;
+        letter-spacing: 0.1em;
+        white-space: nowrap;
+    }
+
+    .topbar--marketing .nav-search {
+        display: none;
+    }
+
+    .topbar--marketing .nav-mkt-link,
+    .topbar--marketing .nav-links a.nav-link-cta {
+        white-space: nowrap;
+    }
+
+    .topbar--marketing .nav-links--account {
+        grid-area: account;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+        width: auto;
+        gap: 4px;
+        margin-right: -10px;
+    }
+
+    .topbar--marketing .nav-links--account .nav-mkt-link {
+        min-height: var(--shell-tap);
+        padding: 0 10px;
+        border-bottom: 0;
+        font-size: 15px;
+    }
+
+    .topbar--marketing .nav-links a.nav-link-cta {
+        min-height: var(--shell-tap);
+        margin-left: 2px;
+        padding: 0 14px;
+        border: 1px solid rgba(217, 195, 154, 0.85);
+        font-size: 15px;
+    }
+
+    .topbar--marketing .nav-links--site {
+        grid-area: site;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0;
+        width: auto;
+        max-width: none;
+        margin: 0 calc(-1 * var(--shell-gutter));
+        padding: 0;
+        border-top: 1px solid rgba(255, 252, 248, 0.14);
+        overflow: visible;
+        mask-image: none;
+        -webkit-mask-image: none;
+    }
+
+    .topbar--marketing .nav-links--site .nav-mkt-link {
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 8px;
+        border-bottom: 0;
+        font-size: 15px;
+    }
+
+    .topbar--marketing .nav-links--site .nav-mkt-link + .nav-mkt-link {
+        border-left: 1px solid rgba(255, 252, 248, 0.14);
+    }
+
+    .topbar--marketing .nav-mkt-link--active,
+    .topbar--marketing .nav-mkt-link[aria-current="page"] {
+        text-decoration: underline;
+        text-decoration-color: rgba(255, 252, 248, 0.85);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 6px;
+    }
+}
+
+/* The compare tray on the car page: 09-components.css pads .car-detail by 140px so the page can scroll clear of the tray.
+   The footer line (which follows .car-detail) now carries that clearance (--shell-foot-pad above), so the padding goes
+   back to the car page's own value instead of leaving a 140px hole above the footer. */
+@media (max-width: 767px) {
+    body.compare-tray-open.car-detail-page .car-detail {
+        padding-bottom: 32px;
+    }
+}
+
+@media (max-width: 359px) {
+    .topbar--marketing .logo {
+        font-size: 13px;
+        letter-spacing: 0.06em;
+    }
+
+    .topbar--marketing .nav-links a.nav-link-cta {
+        padding: 0 10px;
+    }
+}
+
+/* ============================================================================================
+   4. Guest marketing navigation: small tablets, one row
+   ============================================================================================ */
+@media (min-width: 768px) and (max-width: 1023px) {
+    .topbar--marketing {
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 16px;
+        padding: 0 24px;
+    }
+
+    .topbar--marketing .logo {
+        margin: 0;
+        min-height: 64px;
+        display: flex;
+        align-items: center;
+    }
+
+    .topbar--marketing .nav-search {
+        display: none;
+    }
+
+    .topbar--marketing .nav-links--site {
+        order: 0;
+        flex: 1 1 auto;
+        width: auto;
+        min-width: 0;
+        justify-content: center;
+        gap: 8px;
+        padding: 0;
+        overflow: visible;
+        mask-image: none;
+        -webkit-mask-image: none;
+    }
+
+    .topbar--marketing .nav-links--account {
+        flex: 0 0 auto;
+        gap: 8px;
+    }
+
+    .topbar--marketing .nav-mkt-link {
+        min-height: var(--shell-tap);
+        padding: 0 10px;
+        border-bottom: 0;
+        font-size: 15px;
+    }
+
+    .topbar--marketing .nav-links a.nav-link-cta {
+        min-height: var(--shell-tap);
+        padding: 0 16px;
+        border: 1px solid rgba(217, 195, 154, 0.85);
+        font-size: 15px;
+    }
+
+    .topbar--marketing .nav-mkt-link--active,
+    .topbar--marketing .nav-mkt-link[aria-current="page"] {
+        text-decoration: underline;
+        text-decoration-color: rgba(255, 252, 248, 0.85);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 6px;
+    }
+
+    /* the whole sentence fits on one line here, so both links can have the full 44px */
+    .guest-banner-text:has(a ~ a) a:first-of-type,
+    .guest-banner-text:has(a ~ a) a ~ a {
+        padding: 13px 4px;
+        margin: -13px -4px;
+    }
+
+    /* the same, at the tablet's own car page padding */
+    body.compare-tray-open.car-detail-page .car-detail {
+        padding-bottom: 40px;
+    }
+}
