@@ -110,7 +110,7 @@ def test_geo_coords_failed_read_is_not_cached(monkeypatch, tmp_path):
     from backend.db import inventory_db
     from backend.db.repositories import listings_repo
 
-    monkeypatch.setattr(inventory_db, "DB_PATH", str(tmp_path / "geo_retry.db"))
+    monkeypatch.setattr(inventory_db, "DB_PATH", str(tmp_path / "geo_retry_store"))
     inventory_db.clear_inventory_listings_cache()
     inventory_db.init_inventory_db()
 
@@ -249,20 +249,21 @@ def test_a_batch_that_can_never_be_written_is_dropped_not_requeued(monkeypatch):
 
 
 def test_a_transient_failure_is_kept_and_the_buffer_is_bounded(monkeypatch):
-    sqlite3 = pytest.importorskip("sqlite3")
     service, e = _enricher_for_writes()
+    # a driver's transient error is recognised by class name and module, as a psycopg OperationalError
+    transient = type("OperationalError", (Exception,), {"__module__": "psycopg.errors"})
 
     def locked(batch):
-        raise sqlite3.OperationalError("database is locked")
+        raise transient("connection dropped")
 
     monkeypatch.setattr(e, "_do_batch_write", locked)
     batch = [(i, {"cylinders": 4}) for i in range(1, 11)]
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(transient):
         e._write_batch_or_requeue(batch)
     assert e._write_buffer == batch
     # a long outage cannot grow the buffer without bound
     big = [(i, {"cylinders": 4}) for i in range(service._WRITE_BUFFER_MAX + 25)]
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(transient):
         e._write_batch_or_requeue(big)
     assert len(e._write_buffer) == service._WRITE_BUFFER_MAX
 
