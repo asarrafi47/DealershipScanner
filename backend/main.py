@@ -33,6 +33,8 @@ from backend.dealer.routes import bp as dealer_portal_bp
 from backend.dev.console import register_dev_console
 from backend.routes.ai_narrate_bp import ai_narrate_bp
 from backend.routes.loop_api import bp as loop_api_bp
+from backend.routes.mcp_api import bp as mcp_api_bp
+from backend.routes.mcp_api import hide_while_disabled as mcp_hide_while_disabled
 from backend.routes.ai_chat_bp import ai_chat_bp
 from backend.routes.health import bp as health_api_bp
 from backend.dev.routes import dev_bp
@@ -194,6 +196,7 @@ app.register_blueprint(google_oauth_bp)
 app.register_blueprint(apple_oauth_bp)
 app.register_blueprint(ai_narrate_bp)
 app.register_blueprint(loop_api_bp)  # /api/loop: 404 until LOOP_READ_TOKEN or LOOP_SUBMIT_TOKEN is set
+app.register_blueprint(mcp_api_bp)  # /mcp (docs/connector/DESIGN.md): the app's own 404 until CONNECTOR_TOKENS is set
 app.register_blueprint(ai_chat_bp)
 app.register_blueprint(health_api_bp)
 register_dev_console(app)
@@ -230,6 +233,7 @@ _admin_dealer_api_routes.register(app)
 from backend.auth.session import register_session_policy  # noqa: E402
 
 register_session_policy(app)  # card S10: first before_request hook (before CSP nonce, CSRF, device cookie)
+app.before_request(mcp_hide_while_disabled)  # /mcp looks like an unknown path while the connector is off
 register_templating(app)
 register_security(app)
 

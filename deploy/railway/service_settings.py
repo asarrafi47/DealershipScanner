@@ -86,6 +86,8 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _DEPRECATION = re.compile(r"deprecat|config as code|config-as-code", re.IGNORECASE)
 _MISSING = object()
 RAILWAY_TIMEOUT_S = 90
+# Keys Railway returns beside cpu and memoryBytes that the expected settings do not pin.
+IGNORED_LIMIT_KEYS = frozenset({"pidLimit"})
 
 
 class SettingsError(Exception):
@@ -239,6 +241,9 @@ def normalize_limits(raw) -> dict | None:
       {"containers": {"cpu": N, "memoryBytes": M}}   (the old limitOverride shape)
       {"cpu": N, "memoryBytes": M}
       {"vCPUs": N, "memoryGB": G} (also under "containers"), memory = G * 2**30
+    A ``pidLimit`` key beside cpu and memoryBytes is ignored: Railway began returning it
+    ({"containers": {"cpu": 16, "memoryBytes": 16000000000, "pidLimit": 1000}}, seen on
+    scanner-nightly 2026-12-14) and service_settings.json pins no process limit.
     """
     if isinstance(raw, str):
         try:
@@ -249,6 +254,7 @@ def normalize_limits(raw) -> dict | None:
         return None
     if set(raw) == {"containers"} and isinstance(raw["containers"], dict):
         raw = raw["containers"]
+    raw = {k: v for k, v in raw.items() if k not in IGNORED_LIMIT_KEYS}
 
     def number(value):
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
@@ -265,6 +271,33 @@ def normalize_limits(raw) -> dict | None:
     return {"cpu": cpu, "memoryBytes": mem}
 
 
+def limits_equal(want: dict, got) -> bool:
+    """Are the live limits the expected ones?
+
+    cpu must match exactly. memoryBytes matches exactly, or, when the expected memory is a
+    whole number of GiB (16 GiB = 17179869184), as that many decimal gigabytes
+    (16 GB = 16000000000): the old limitOverride file wrote the binary figure, and Railway
+    reports a 16 GB limit as the decimal one (scanner-nightly, 2026-12-14). A figure that
+    is neither, such as 15000000000, is still a mismatch.
+    """
+    if not isinstance(got, dict) or got.get("cpu") != want["cpu"]:
+        return False
+    if got.get("memoryBytes") == want["memoryBytes"]:
+        return True
+    gib, rest = divmod(want["memoryBytes"], 2**30)
+    return rest == 0 and got.get("memoryBytes") == gib * 10**9
+
+
+def field_equal(field: str, want, got) -> bool:
+    if got is _MISSING:
+        return False
+    if field == "numReplicas" and want == 1 and got is None:
+        # Never set on the instance: Railway runs one replica (docs/SCANNING_OPS_LOG.md,
+        # scanner-nightly: instance numReplicas null, deployed manifest 1). An explicit 2 or 0 still differs.
+        return True
+    return type(got) is type(want) and got == want
+
+
 def compare(service: str, entry: dict, data: dict) -> list[tuple[str, object, object, bool]]:
     """Rows of (field, expected, actual, equal). Missing fields never compare equal."""
     live = data["serviceInstance"]
@@ -272,14 +305,13 @@ def compare(service: str, entry: dict, data: dict) -> list[tuple[str, object, ob
     for field in sorted(entry["serviceInstance"]):
         want = entry["serviceInstance"][field]
         got = live.get(field, _MISSING)
-        equal = got is not _MISSING and type(got) is type(want) and got == want
-        rows.append((field, want, got, equal))
+        rows.append((field, want, got, field_equal(field, want, got)))
     if entry.get("limits") is not None:
         raw = data.get("serviceInstanceLimits", _MISSING)
         got = _MISSING if raw is _MISSING else normalize_limits(raw)
         if raw is not _MISSING and got is None:
             got = f"unrecognised serviceInstanceLimits shape: {json.dumps(raw)[:200]}"
-        rows.append(("limits", entry["limits"], got, isinstance(got, dict) and got == entry["limits"]))
+        rows.append(("limits", entry["limits"], got, limits_equal(entry["limits"], got)))
     return rows
 
 

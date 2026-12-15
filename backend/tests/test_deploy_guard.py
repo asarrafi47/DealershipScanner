@@ -750,7 +750,7 @@ def test_no_config_as_code_file_is_left_in_the_repo() -> None:
         (WEB, "restartPolicyMaxRetries", 10),  # web's instance value in the P0A.1 audit
         (WEB, "healthcheckPath", None),
         (WEB, "dockerfilePath", None),
-        (WEB, "numReplicas", None),
+        (WEB, "numReplicas", 0),
         (WEB, "railwayConfigFile", "/railway.toml"),
         (WEB, "cronSchedule", "0 9 * * *"),
         (WEB, "healthcheckTimeout", "300"),  # right digits, wrong type
@@ -759,6 +759,8 @@ def test_no_config_as_code_file_is_left_in_the_repo() -> None:
         (NIGHTLY, "dockerfilePath", "Dockerfile.web"),
         (NIGHTLY, "cronSchedule", "0 9 * * *"),
         (NIGHTLY, "limits", {"containers": {"cpu": 8, "memoryBytes": 17179869184}}),
+        (NIGHTLY, "limits", {"containers": {"cpu": 16, "memoryBytes": 15000000000, "pidLimit": 1000}}),
+        (NIGHTLY, "numReplicas", 2),
     ],
 )
 def test_settings_mismatch_refuses_dry_run(repo: Repo, tmp_path: Path, script: str, field: str, live) -> None:
@@ -803,6 +805,8 @@ def test_settings_wrong_service_name_is_refused(repo: Repo) -> None:
         {"vCPUs": 16, "memoryGB": 16},
         {"containers": {"vCPUs": 16.0, "memoryGB": 16}},
         json.dumps({"vCPUs": 16, "memoryGB": 16}),  # a JSON scalar delivered as a string
+        # What Railway answered for scanner-nightly on 2026-12-14 (16 GB as decimal bytes, plus a pidLimit).
+        {"containers": {"cpu": 16, "memoryBytes": 16000000000, "pidLimit": 1000}},
     ],
 )
 def test_nightly_limits_shapes_that_match(repo: Repo, limits) -> None:
@@ -820,6 +824,16 @@ def test_nightly_limits_unknown_or_unset_shapes_are_refused(repo: Repo, limits) 
     set_answer(repo.env, "scanner-nightly", live_answer("scanner-nightly", limits=limits))
     proc = repo.deploy(NIGHTLY, "--dry-run")
     assert_settings_refused(proc, Path(repo.env["FAKE_RAILWAY_LOG"]), None, "scanner-nightly", "limits")
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_unset_num_replicas_passes_the_guard(repo: Repo, script: str) -> None:
+    """Railway answers numReplicas null for a service whose replica count was never set (it runs one)."""
+    service = SERVICE[script]
+    set_answer(repo.env, service, live_answer(service, numReplicas=None))
+    proc = repo.deploy(script, "--dry-run")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "MISMATCH" not in proc.stdout + proc.stderr
 
 
 def test_web_does_not_query_limits(repo: Repo) -> None:
