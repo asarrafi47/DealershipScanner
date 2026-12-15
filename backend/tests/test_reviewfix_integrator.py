@@ -336,3 +336,26 @@ def test_same_year_cohort_still_gives_a_verdict(monkeypatch):
         {"make": "Honda", "model": "Civic", "trim": "LX", "year": 2022, "mileage": 40000, "price": 24000}
     )
     assert out["vs_market"] == "above_market" and out["delta_pct"] == 20.0
+
+
+# --- TESTS-isolation: a refused production boot must not leave backend.main half built ----
+
+
+def test_app_factory_rebuilds_the_app_after_a_refused_boot(request, monkeypatch, tmp_path):
+    """Found by shuffling: the reload of ``backend.main`` raises part way when a production guard
+    refuses the boot, which left ``backend.main.app`` without a secret key or routes for whichever
+    test imported it next. The fixture's teardown now rebuilds it."""
+    import backend.main as main
+
+    # drive the fixture's own generator by hand, so its teardown can be observed inside the test
+    fixture_def = request._fixturemanager.getfixturedefs("app_factory", request.node)[-1]
+    gen = fixture_def.func(monkeypatch, tmp_path)
+    make = next(gen)
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        make(production=True, SECRET_KEY="changeme", FLASK_SECRET_KEY=None)
+    assert not main.app.secret_key  # the premise: the refused boot left the module half built
+    with pytest.raises(StopIteration):
+        next(gen)  # the teardown runs the rebuild
+    assert main.app.secret_key
+    rules = {r.rule for r in main.app.url_map.iter_rules()}
+    assert "/login" in rules and "/api/listings/cars" in rules

@@ -1284,7 +1284,7 @@ def app_env_defaults(tmp_path: Path) -> dict[str, str]:
 
 
 @pytest.fixture
-def app_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., Any]:
+def app_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[..., Any]]:
     """``app_factory(**env) -> backend.main``, reloaded under a complete test env.
 
     Starts from :func:`app_env_defaults`, then applies the caller's overrides: a
@@ -1312,6 +1312,20 @@ def app_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[...
             apply_production_credential_encryption_env(monkeypatch)
         import backend.main as main
 
+        try:
+            _reload_main(main)
+        except BaseException:
+            # A refused production boot raises part way through the module (before the secret key
+            # is set and the blueprints are registered), leaving ``backend.main.app`` half built for
+            # every later test that imports it. Rebuild it under the plain test env when this test
+            # is over, whatever the test expected.
+            heal_after_failed_boot.append(True)
+            raise
+        return main
+
+    heal_after_failed_boot: list[bool] = []
+
+    def _reload_main(main: Any) -> None:
         importlib.reload(main)
         # Process caches that used to live on backend.main (and so were reset by
         # the reload) now live in their owning route modules; reset them too.
@@ -1323,9 +1337,19 @@ def app_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[...
         home_dashboard._reco_build_locks.clear()
         fuel_api._live_gas_prices_cache = None
         fuel_api._live_gas_prices_cache_mtime = None
-        return main
 
-    return _make
+    yield _make
+
+    if heal_after_failed_boot:
+        import backend.main as main
+
+        heal_dir = tmp_path / "rebuild_after_refused_boot"  # fresh databases: the test's may be encrypted
+        heal_dir.mkdir(exist_ok=True)
+        with pytest.MonkeyPatch.context() as mp:
+            for key, value in app_env_defaults(heal_dir).items():
+                mp.setenv(key, value)
+            mp.setenv("ADMIN_PASSWORD", "pytest-rebuild-admin-password")
+            _reload_main(main)
 
 
 def seed_dev_operator_session(
