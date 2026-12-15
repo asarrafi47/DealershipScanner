@@ -11,6 +11,8 @@ import pytest
 
 from backend.config import Config
 from backend.connector import tools
+from backend.db import geo as geo_mod
+from backend.db.repositories import grid_cards_repo, listings_repo, search_repo
 from backend.utils import ip_rate_limit
 from backend.tests.test_connector_fields import make_card, make_row, sentinel_card_and_row
 
@@ -28,7 +30,7 @@ class FakeScope:
 def clean_state(monkeypatch):
     tools.SCOPE_CACHE.clear()
     ip_rate_limit.clear_rate_limit_state()
-    monkeypatch.setattr("backend.db.geo.zip_to_coords", lambda z: (35.2, -80.8) if z != "00000" else None)
+    monkeypatch.setattr(geo_mod, "zip_to_coords", lambda z: (35.2, -80.8) if z != "00000" else None)
     monkeypatch.setattr(tools, "_slots", threading.BoundedSemaphore(tools.MAX_INFLIGHT))  # a leaked slot must not cross tests
     yield
     tools.SCOPE_CACHE.clear()
@@ -45,7 +47,7 @@ def area(monkeypatch):
         state.calls.append((lat, lon, radius, kw))
         return FakeScope(list(state.cards), state.partial)
 
-    monkeypatch.setattr("backend.db.repositories.grid_cards_repo.cards_near", fake_cards_near)
+    monkeypatch.setattr(grid_cards_repo, "cards_near", fake_cards_near)
     return state
 
 
@@ -310,7 +312,7 @@ def test_bad_card_json_is_skipped(monkeypatch):
         def cards_json(self):
             return ["{not json", json.dumps(make_card(1, distance_miles=1)), json.dumps([1, 2])]
 
-    monkeypatch.setattr("backend.db.repositories.grid_cards_repo.cards_near", lambda *a, **k: Scope([]))
+    monkeypatch.setattr(grid_cards_repo, "cards_near", lambda *a, **k: Scope([]))
     assert [v["id"] for v in search()["vehicles"]] == [1]
 
 
@@ -400,8 +402,8 @@ def one_car(monkeypatch):
         state.calls.append(kw)
         return list(state.rows)
 
-    monkeypatch.setattr("backend.db.repositories.search_repo.search_cars", fake_search_cars)
-    monkeypatch.setattr("backend.db.repositories.listings_repo.serialize_cars_for_listings_grid",
+    monkeypatch.setattr(search_repo, "search_cars", fake_search_cars)
+    monkeypatch.setattr(listings_repo, "serialize_cars_for_listings_grid",
                         lambda rows: [make_card(int(r["id"]), dealer_id=r.get("dealer_id", "acmetoyota-com")) for r in rows])
     return state
 
@@ -504,7 +506,7 @@ def test_no_tool_returns_a_value_it_may_not_copy(area, one_car, facets, monkeypa
     card, row, banned = sentinel_card_and_row()
     area.cards = [dict(card, distance_miles=1.0)]
     one_car.rows = [row]
-    monkeypatch.setattr("backend.db.repositories.listings_repo.serialize_cars_for_listings_grid", lambda rows: [dict(card) for _ in rows])
+    monkeypatch.setattr(listings_repo, "serialize_cars_for_listings_grid", lambda rows: [dict(card) for _ in rows])
     blob = "\n".join(json.dumps(out) for out in (
         search(),
         tools.run_tool("get_vehicle", {"id": 1}),
@@ -526,7 +528,7 @@ def facets(monkeypatch):
         "model_rows": [("Toyota", "RAV4"), ("Toyota", "Camry"), ("Honda", "CR-V")],
         "car_rows": [("Toyota", "RAV4", "XLE", "VIN-SHOULD-NOT-APPEAR")],
     }
-    monkeypatch.setattr("backend.db.repositories.listings_repo.get_filter_options", lambda: dict(data))
+    monkeypatch.setattr(listings_repo, "get_filter_options", lambda: dict(data))
     return data
 
 

@@ -13,6 +13,8 @@ import pytest
 
 from backend.config import Config
 from backend.connector import auth, protocol, tools
+from backend.db import geo as geo_mod
+from backend.db.repositories import grid_cards_repo, listings_repo, search_repo
 from backend.tests.test_connector_fields import make_card, make_row
 from backend.utils import ip_rate_limit
 
@@ -37,9 +39,9 @@ class FakeScope:
 def clean_state(monkeypatch):
     tools.SCOPE_CACHE.clear()
     ip_rate_limit.clear_rate_limit_state()
-    monkeypatch.setattr("backend.db.geo.zip_to_coords", lambda z: (35.2, -80.8))
+    monkeypatch.setattr(geo_mod, "zip_to_coords", lambda z: (35.2, -80.8))
     monkeypatch.setattr(
-        "backend.db.repositories.grid_cards_repo.cards_near",
+        grid_cards_repo, "cards_near",
         lambda *a, **k: FakeScope([make_card(i, distance_miles=float(i)) for i in range(1, 8)]),
     )
     yield
@@ -367,9 +369,9 @@ def test_search_through_the_wire(client):
 
 
 def test_get_vehicle_through_the_wire_and_its_own_limit(client, monkeypatch):
-    monkeypatch.setattr("backend.db.repositories.search_repo.search_cars", lambda **kw: [make_row()])
+    monkeypatch.setattr(search_repo, "search_cars", lambda **kw: [make_row()])
     monkeypatch.setattr(
-        "backend.db.repositories.listings_repo.serialize_cars_for_listings_grid",
+        listings_repo, "serialize_cars_for_listings_grid",
         lambda rows: [make_card(int(r["id"])) for r in rows],
     )
     monkeypatch.setattr(Config, "RATE_LIMIT_CONNECTOR_DETAIL_PER_MIN", 2)
@@ -384,7 +386,7 @@ def test_get_vehicle_through_the_wire_and_its_own_limit(client, monkeypatch):
 
 def test_list_makes_models_through_the_wire_and_its_own_limit(client, monkeypatch):
     monkeypatch.setattr(
-        "backend.db.repositories.listings_repo.get_filter_options",
+        listings_repo, "get_filter_options",
         lambda: {"makes": ["Honda", "Toyota"], "fuel_types": ["Gasoline"], "body_styles": ["SUV"], "drivetrains": ["AWD"],
                  "model_rows": [("Toyota", "RAV4")]},
     )
@@ -470,8 +472,8 @@ def test_logs_never_contain_the_token_or_the_query(client, caplog):
 # --- structure ------------------------------------------------------------------------------------------------
 
 _FORBIDDEN_PREFIXES = (
-    "backend.scanner", "backend.auth", "backend.db.users_db", "backend.db.users_sqlite", "backend.db.admin_users_db",
-    "backend.db.dealer_portal_db", "backend.db.comments_db", "backend.db.user_history_db", "backend.dealer",
+    "backend.scanner", "backend.auth", "backend/db/users_db", "backend/db/users_sqlite", "backend/db/admin_users_db",
+    "backend/db/dealer_portal_db", "backend/db/comments_db", "backend/db/user_history_db", "backend.dealer",
     "backend.billing", "backend.enrichment", "backend.llm", "backend.vision", "backend.dev",
     "requests", "httpx", "urllib.request", "urllib3", "aiohttp", "socket", "smtplib", "subprocess",
 )
@@ -492,7 +494,7 @@ def test_connector_imports_nothing_personal_or_networked():
     assert len(files) >= 7
     for f in files:
         for mod in _imports(f):
-            assert not mod.startswith(_FORBIDDEN_PREFIXES), f"{f.name} imports {mod}"
+            assert not mod.startswith(tuple(x.replace("/", ".") for x in _FORBIDDEN_PREFIXES)), f"{f.name} imports {mod}"
 
 
 def test_connector_code_has_no_write_or_egress_calls():
@@ -515,6 +517,6 @@ def test_the_area_read_uses_the_sites_default_store_call(client, monkeypatch):
         calls.append((a, k))
         return FakeScope([make_card(1, distance_miles=1.0)])
 
-    monkeypatch.setattr("backend.db.repositories.grid_cards_repo.cards_near", spy)
+    monkeypatch.setattr(grid_cards_repo, "cards_near", spy)
     assert call(client, "search_vehicles", {"zip": "28173"}).status_code == 200
     assert len(calls) == 1 and len(calls[0][0]) == 3 and calls[0][1] == {}
