@@ -49,7 +49,8 @@ SOURCE_EXCLUDED_OUTCOMES = ("unavailable", "blocked_cap")
 GROUP_EXCLUDED_OUTCOMES = SOURCE_EXCLUDED_OUTCOMES + ("blocked_turnstile",)
 # Lookups that ended in a refused line (VoIP, landline). Their cost is kept on the row, but it is
 # budgeted apart from the day's text spend (``Limits.refused_lookup_cents_per_day``), so refused lookups
-# can neither use up the spend cap nor grow without bound.
+# can neither use up the spend cap nor grow without bound. The budget closes only the new-number pool: the
+# reserved seller pool and numbers that already have an account are never held by it.
 REFUSED_LOOKUP_OUTCOMES = ("blocked_voip",)
 
 BLOCKED_LIMIT = "blocked_limit"
@@ -93,7 +94,7 @@ class Limits:
     prefix_per_day: int = 6
     no_cookie_prefix_per_day: int = 2
     new_pool_prefix_per_day: int = 2
-    refused_lookup_cents_per_day: int = 30
+    refused_lookup_cents_per_day: int = 100
     new_number_share_pct: int = 50
     resend_share_pct: int = 20
     dealer_share_pct: int = 10
@@ -183,14 +184,6 @@ class SendAsk:
     recognized: bool = False
 
 
-def _meets_new_number_limits(ask: SendAsk) -> bool:
-    """True when the new-number limits (the day's pool, the address group's share of it and the refused-lookup
-    budget) apply to this ask: a new number, and a number with an account asked for from a browser that is
-    not recognised for it (``known_device``). Both get the same answer whenever one of these limits is reached,
-    so a refusal never tells the two apart; a recognised browser keeps the shopper share the limits leave."""
-    return ask.pool == POOL_NEW or (ask.pool == POOL_KNOWN and not ask.recognized)
-
-
 def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str | None:
     """None to send, or ``blocked_limit``, ``pool_busy`` or ``blocked_cap`` (record it with
     :func:`outcome_for`). Pure: counts through ``window`` only."""
@@ -250,8 +243,6 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
     if ask.pool == POOL_SELLER:
         if real(pool=POOL_SELLER) >= limits.reserved_sends:
             return BLOCKED_CAP
-        if refused_lookups_used_up():
-            return BLOCKED_CAP
         # one send of the reserved pool per phone and per device (resends count inside the pool)
         if real(pool=POOL_SELLER, phone_hash=ask.phone_hash) >= 1:
             return BLOCKED_CAP
@@ -264,7 +255,7 @@ def decide(window: Window, ask: SendAsk, limits: Limits, now: datetime) -> str |
         shopper = sum(real(pool=p) for p in SHOPPER_POOLS)
         if shopper >= limits.shopper_sends:
             return BLOCKED_CAP
-        if _meets_new_number_limits(ask):
+        if ask.pool == POOL_NEW:
             if real(pool=POOL_NEW) >= limits.new_pool_sends:
                 return POOL_BUSY
             if real(pool=POOL_NEW, ip_prefix_hash=ask.ip_prefix_hash) >= limits.new_pool_prefix_per_day:
