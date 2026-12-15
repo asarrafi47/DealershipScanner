@@ -33,6 +33,19 @@ enum SessionCookieBridge {
         for cookie in await allWebViewCookies() where cookieMatches(cookie, hosts: hosts) {
             await deleteWebViewCookie(cookie, from: store)
         }
+        await clearWebsiteData()
+    }
+
+    /// Removes everything the embedded pages stored on the device (localStorage, caches, IndexedDB),
+    /// so the next person to open the app does not inherit the signed-out account's page state.
+    /// Done here rather than via a `Clear-Site-Data` response header, which WKWebView does not reliably honor.
+    private static func clearWebsiteData() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            WKWebsiteDataStore.default().removeData(
+                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                modifiedSince: Date.distantPast
+            ) { continuation.resume() }
+        }
     }
 
     /// `withCheckedContinuation` is nonisolated; WebKit cookie store is `@MainActor`.

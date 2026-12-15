@@ -68,6 +68,7 @@ def _premium_grant_event(uid: int) -> bytes:
             "id": "cs_unit",
             "customer": "cus_unit",
             "subscription": "sub_unit",
+            "payment_status": "paid",
             "metadata": {"user_id": str(uid), "premium": "1"},
         },
     )

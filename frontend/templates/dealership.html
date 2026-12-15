@@ -443,7 +443,7 @@
                                     <p>{{ o.fine_print }}</p>
                                 </details>
                                 {% endif %}
-                                {% if o.source_url %}<div class="dr-offer__src"><a href="{{ o.source_url }}" target="_blank" rel="noopener noreferrer">View on dealer site</a></div>{% endif %}
+                                {% if o.source_url | http_url %}<div class="dr-offer__src"><a href="{{ o.source_url | http_url }}" target="_blank" rel="noopener noreferrer">View on dealer site</a></div>{% endif %}
                                 {% if o.type == 'lease' and o.lease_summary %}
                                 <div class="dr-qual">
                                     <p class="dr-qual__summary"><span class="dr-qual__ai">In&#8209;stock</span><span>{{ o.lease_summary }}</span></p>
