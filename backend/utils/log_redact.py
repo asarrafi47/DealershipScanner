@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import re
 
+# A parameter whose name ENDS in a secret word is masked, with any prefix ("client_secret",
+# "api_token", "private_key", "x-api-key"); "monkey=" and "token_type=" are not.
 _SECRET_QUERY_PARAM = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])((?:api[_-]?key|key|token|access[_-]?token|secret)=)[^&\s)'\"]+"
+    r"(?i)(?<![A-Za-z0-9_-])((?:[A-Za-z0-9]+[_-])*"
+    r"(?:api[_-]?key|key|token|secret|password|passwd|signature|sig)=)[^&\s)'\"]+"
 )
 
 

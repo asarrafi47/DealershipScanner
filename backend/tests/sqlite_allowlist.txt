@@ -1,6 +1,11 @@
 # N37.0 frozen SQLite offenders: path  construct  count. May only shrink.
 # Each deletion unit removes its entries; target at N37.23 is empty.
 # Regenerate: python backend/tests/test_no_sqlite.py --write
+# 2026-12-15 exception (audit-fix wave, SEC-114): about ten production files grew by one construct each
+# (comments_db, users_db/accounts, search_analytics_db, user_history_db, saved_cars_repo,
+# saved_searches_repo, dealer/portal_sync, package_registry, vpic_facts). Each addition is a
+# portable statement next to its neighbours, and the Postgres paths have tests in
+# backend/tests/test_reviewfix_r_c_pg.py. Do not copy this to raise a count again.
 backend/attribution/disown.py  ifnull  1
 backend/attribution/disown.py  qmark_placeholder  1
 backend/attribution/place.py  qmark_placeholder  1

@@ -768,7 +768,11 @@ def test_a_refresh_miss_keeps_the_stored_rating(rated_dealer, monkeypatch):
                                    session=object(), api_key="x")
     row = comments_db.get_dealer_rating(7)
     assert row["google_rating"] == 4.6 and row["google_review_count"] == 812
-    assert row["google_place_id"] == "ChIJabc" and row["fetched_at"] == stale
+    assert row["google_place_id"] == "ChIJabc"
+    # the kept rating is re-stamped, so the dealer leaves the head of the refresh queue
+    assert row["fetched_at"] > stale
+    queue = comments_db.list_dealerships_needing_rating(limit=10, refresh_after_days=30)
+    assert all(d["id"] != 7 for d in queue)
     assert stats.no_result >= 1
     # the never-rated dealer still gets its miss row, so it is not re-asked every run
     miss = comments_db.get_dealer_rating(8)

@@ -754,14 +754,23 @@ def sync_dealer_ratings(
                 # inputs changes on its own; --refresh-days reopens these.
                 # A dealer that already HAS a rating keeps it: a refresh that finds
                 # no confirmed match proves nothing against the earlier answer, and
-                # the miss row would replace the stored rating with NULLs (and push
-                # the dealer out of the next refresh window).
+                # the miss row would replace the stored rating with NULLs. The row is
+                # re-stamped with the same values and a fresh fetched_at, so the dealer
+                # waits a full refresh window instead of heading every run's queue
+                # (the queue is oldest-id first and paid for by the call).
                 if not dry_run:
                     previous = comments_db.get_dealer_rating(int(dealer["id"]))
                     if previous and previous.get("google_rating") is not None:
                         logger.info(
                             "keeping previous rating for %s (%s): refresh found no confirmed match",
                             dealer.get("name"), code,
+                        )
+                        comments_db.upsert_dealer_rating(
+                            int(dealer["id"]),
+                            place_id=previous.get("google_place_id"),
+                            rating=previous["google_rating"],
+                            review_count=previous.get("google_review_count"),
+                            source=previous.get("source") or "google_places",
                         )
                     else:
                         comments_db.upsert_dealer_rating(

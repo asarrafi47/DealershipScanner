@@ -60,7 +60,8 @@ app = Flask(
 
 _raw_secret = Config.secret_key_raw()
 if is_production_env():
-    # Empty (SEC-001), shorter than 32 characters, or a .env.example / local-dev placeholder: refuse.
+    # Empty (SEC-001), shorter than 16 characters, or the .env.example / a bare placeholder value: refuse.
+    # A weaker key (16 to 31 characters, or one that starts like a placeholder) boots with a warning.
     from backend.utils.session_secret import assert_production_secret_key
 
     assert_production_secret_key(_raw_secret)

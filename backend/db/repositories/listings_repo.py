@@ -685,19 +685,36 @@ def listings_geo_coords_maps() -> dict[str, Any]:
     zip_coords: dict[str, list[float]] = {}
     registry_id_by_host: dict[str, int] = {}
     registry_coords: dict[str, list[float]] = {}
-    with db_conn() as conn:
-        dealer_coords = dealer_coords_client_map(load_dealer_geo_index(conn))
-        registry_coords = load_registry_coords_map(conn)
-        raw_host_map = registry_id_by_dealer_host(conn)
-        registry_id_by_host = {h: rid for h, rid in raw_host_map.items()}
+    complete = True
+    try:
+        # Strict reads: a failed read raises instead of returning a partial map, because this
+        # result is cached until the listings token changes and a half-empty map would then
+        # hide those dealers from every radius search for as long as the token holds.
+        with db_conn() as conn:
+            dealer_coords = dealer_coords_client_map(load_dealer_geo_index(conn, strict=True))
+            registry_coords = load_registry_coords_map(conn, strict=True)
+            raw_host_map = registry_id_by_dealer_host(conn)
+            registry_id_by_host = {h: rid for h, rid in raw_host_map.items()}
+    except Exception:
+        _log.warning("listings geo-coords read failed; serving a partial map without caching it", exc_info=True)
+        complete = False
+        with db_conn() as conn:
+            dealer_coords = dealer_coords_client_map(load_dealer_geo_index(conn))
+            registry_coords = load_registry_coords_map(conn)
+            try:
+                raw_host_map = registry_id_by_dealer_host(conn)
+            except Exception:
+                raw_host_map = {}
+            registry_id_by_host = {h: rid for h, rid in raw_host_map.items()}
     out = {
         "zip_coords": zip_coords,
         "dealer_coords": dealer_coords,
         "registry_coords": registry_coords,
         "registry_id_by_host": registry_id_by_host,
     }
-    _geo_coords_cache_token = token
-    _geo_coords_cache_value = out
+    if complete:
+        _geo_coords_cache_token = token
+        _geo_coords_cache_value = out
     return out
 
 

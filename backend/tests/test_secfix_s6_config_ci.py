@@ -208,8 +208,8 @@ def test_session_secret_policy_refuses_weak_keys_and_accepts_random_ones():
         secret_key_problem,
     )
 
-    for weak in ("", "   ", ENV_EXAMPLE_SECRET_KEY, "changeme", "CHANGE_ME", "test-secret", "x" * (MIN_SECRET_KEY_LEN - 1),
-                 "local-dev-" + "y" * 40, "dev-secret-" + "z" * 40):
+    for weak in ("", "   ", ENV_EXAMPLE_SECRET_KEY, ENV_EXAMPLE_SECRET_KEY + "-2", "changeme", "CHANGE_ME", "test-secret",
+                 "x" * (MIN_SECRET_KEY_LEN - 1)):
         assert secret_key_problem(weak), weak
         with pytest.raises(RuntimeError) as exc:
             assert_production_secret_key(weak)
@@ -218,6 +218,21 @@ def test_session_secret_policy_refuses_weak_keys_and_accepts_random_ones():
     for ok in (secrets.token_hex(32), secrets.token_urlsafe(48), "k" * MIN_SECRET_KEY_LEN):
         assert secret_key_problem(ok) is None
         assert_production_secret_key(ok)
+
+
+def test_long_key_that_starts_like_a_placeholder_boots_with_a_warning(caplog):
+    """Weak, not known: a refused boot is a failed deploy, so only a warning is logged (review round)."""
+    import logging
+
+    from backend.utils.session_secret import assert_production_secret_key, secret_key_problem
+
+    for key in ("local-dev-" + "y" * 40, "dev-secret-" + "z" * 40, "change-me-" + "q" * 30):
+        assert secret_key_problem(key) is None
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="backend.utils.session_secret"):
+            assert_production_secret_key(key)
+        assert any("placeholder" in r.getMessage() for r in caplog.records), key
+        assert key not in caplog.text, "the warning must not echo the key"
 
 
 def test_session_secret_between_the_floor_and_the_recommendation_boots_with_a_warning(caplog):

@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_WORKERS = int(os.environ.get("ENRICHMENT_MAX_WORKERS", "4"))
 BATCH_COMMIT_SIZE = 50       # flush SQLite every N vehicles
+_WRITE_BUFFER_MAX = BATCH_COMMIT_SIZE * 20  # most updates held back while writes keep failing transiently
 PREFETCH_AHEAD = 20          # images to pre-download ahead of GPU
 VISION_MAX_DIM = 1600        # longest-edge cap for vision images
 
@@ -1153,9 +1154,22 @@ class InventoryEnricher:
         ``BATCH_COMMIT_SIZE`` cars' updates that had been counted as healed."""
         try:
             self._do_batch_write(batch)
-        except BaseException:
-            with self._db_write_lock:
-                self._write_buffer[:0] = batch
+        except BaseException as exc:
+            # Only a transient failure (locked, dropped connection, deadlock) is worth keeping:
+            # a batch that fails the same way every time would be re-run by every later save
+            # and block all writes after it, so it is dropped (and logged) as it always was.
+            if not isinstance(exc, Exception) or _is_retryable_db_error(exc):
+                with self._db_write_lock:
+                    self._write_buffer[:0] = batch
+                    overflow = len(self._write_buffer) - _WRITE_BUFFER_MAX
+                    if overflow > 0:  # a long outage must not grow the buffer without bound
+                        del self._write_buffer[:overflow]
+                        logger.error("enrichment write buffer is full; dropped the %d oldest updates", overflow)
+            else:
+                logger.error(
+                    "enrichment batch of %d updates failed with %s and was dropped",
+                    len(batch), type(exc).__name__,
+                )
             raise
 
     def _do_batch_write(self, batch: list[tuple[int, dict[str, Any]]]) -> None:

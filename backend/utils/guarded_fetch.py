@@ -320,10 +320,23 @@ def _make_pinned_adapter():
     return _PinnedAdapter
 
 
+def _drop_redirect_body(resp: Any, *_a: Any, **_kw: Any) -> Any:
+    """Response hook: a redirect's body is never wanted. ``Session.send`` reads the whole body
+    of a redirect (to free the socket) before this module can apply a cap, so a hostile hop
+    could stream an endless body there. Closing the connection first and marking the content
+    consumed makes that read return at once."""
+    if resp.status_code in _REDIRECT_STATUSES and resp.headers.get("location"):
+        _close(resp)
+        resp._content = b""
+        resp._content_consumed = True
+    return resp
+
+
 def _new_session(cache_ttl_s: float = 0.0):
     import requests
 
     session = requests.Session()
+    session.hooks["response"].append(_drop_redirect_body)
     adapter = _make_pinned_adapter()(cache_ttl_s=cache_ttl_s)
     session.mount("http://", adapter)
     session.mount("https://", adapter)

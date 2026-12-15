@@ -390,6 +390,10 @@ class CohortIndex:
                 "max_price": round(max(prices), 2),
                 "count": len(prices),
             }
+            if any_year:
+                # An average over other model years is shown for context but is not a price
+                # verdict: a new car measured against older, higher-mileage ones always "looks" high.
+                stats["cross_year"] = True
             desc = _cohort_description(make, model, trim, year, mileage, label, self.geo_label)
             return stats, desc
 
@@ -590,6 +594,15 @@ def market_price_for_car(
             "delta_pct": None,
             "vs_market": "payment_listed",
             "vs_market_label": "Advertised payment or deposit — not the vehicle's price",
+        }
+
+    if stats.get("cross_year"):
+        return {
+            **common,
+            "delta_dollars": None,
+            "delta_pct": None,
+            "vs_market": "insufficient_comparables",
+            "vs_market_label": "Too few listings of this model year to say whether the price is high or low",
         }
 
     delta = price - avg

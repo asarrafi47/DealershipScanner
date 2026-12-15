@@ -612,9 +612,22 @@ _PRICE_RANGE_RE = re.compile(
 )
 
 
+# Units that mark a bare number pair as something other than money ("between 30 and 40 mpg").
+_NON_PRICE_PAIR_UNIT_RE = re.compile(
+    r"\s*(?:mpg|mpge|seats?|seaters?|passengers?|cyl(?:inders?)?|doors?|years?|yrs?|hp|horsepower)\b"
+)
+
+
 def _extract_max_price(text: str) -> tuple[float | None, str]:
     low = text.lower()
     max_price: float | None = None
+    # A mileage cap goes whole, cap word included: cutting only "50k miles" would leave a
+    # dangling "under" that then grabs the next number ("camry under 50k miles 2019" -> $2019).
+    low = re.sub(
+        rf"\b{_MILEAGE_CAP_WORD}\s*\$?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|thousand)?\s*(?:miles?|mi|mileage|km|kms)\b",
+        " ",
+        low,
+    )
 
     def consider(val: float) -> None:
         nonlocal max_price
@@ -628,8 +641,11 @@ def _extract_max_price(text: str) -> tuple[float | None, str]:
         lo = float(lo_raw.replace(",", "")) * (1000 if lo_k else 1)
         hi = float(hi_raw.replace(",", "")) * (1000 if hi_k else 1)
         if not (lo_cur or lo_k or hi_cur or hi_k):
-            # A bare "A to B" is a price range only after "between", and not a pair of years.
+            # A bare "A to B" is a price range only after "between", not a pair of years, and
+            # only when both ends are price-sized ("between 30 and 40 mpg" is not money).
             if not between or (1900 <= lo <= 2100 and 1900 <= hi <= 2100):
+                return m.group(0)
+            if min(lo, hi) < 1000 or _NON_PRICE_PAIR_UNIT_RE.match(m.string, m.end()):
                 return m.group(0)
         if not _NON_PRICE_TAIL_RE.match(m.string, m.end()):
             consider(max(lo, hi))

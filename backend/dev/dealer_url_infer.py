@@ -110,6 +110,15 @@ def _host_blocked(hostname: str, *, resolve: bool = False) -> bool | str:
     h = hostname.strip().lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
         return "localhost targets are not allowed"
+    if resolve and not destination_host_blocked(hostname):
+        # The name passed the literal rule and was still refused: it either has no address
+        # (usually a typo) or resolves privately. Only the second is a private address.
+        import socket
+
+        try:
+            socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError):
+            return "That host does not resolve to an address — check the spelling of the web address"
     return "That host resolves to a private or loopback address"
 
 
@@ -429,12 +438,16 @@ def infer_dealer_from_url(
         }
     )
     try:
-        from backend.utils.guarded_fetch import FetchBlocked, guarded_get
+        from backend.utils.guarded_fetch import FetchBlocked, FetchUnresolved, guarded_get
 
         try:
             r = guarded_get(
                 root, headers=fetch_headers, timeout=timeout, max_bytes=_MAX_FETCHED_HTML, truncate=True,
             )
+        except FetchUnresolved as e:
+            # A typo in the address is not a private address: say what is wrong.
+            logger.info("infer_dealer_from_url host did not resolve: %s", e)
+            return {"ok": False, "error": "That host does not resolve to an address — check the spelling of the web address"}
         except FetchBlocked as e:
             logger.info("infer_dealer_from_url fetch refused: %s", e)
             return {"ok": False, "error": "That host resolves to a private or loopback address"}

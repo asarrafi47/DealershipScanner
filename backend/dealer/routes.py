@@ -74,7 +74,9 @@ _MAX_GALLERY_IMAGES = int(os.environ.get("DEALER_GALLERY_MAX_IMAGES", "24"))
 # Per dealer account: total bytes kept under UPLOAD_ROOT/<user id>, and upload requests a minute.
 _DEALER_UPLOAD_QUOTA_BYTES = int(os.environ.get("DEALER_UPLOAD_QUOTA_BYTES", str(500 * 1024 * 1024)))
 _DEALER_UPLOAD_RPM = int(os.environ.get("RATE_LIMIT_DEALER_UPLOAD_PER_MIN", "30"))
-_MT_PIL_FORMAT = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+# Pillow names a JPEG "MPO" when it carries a multi-picture index (many phone cameras write one),
+# so a real photo from a phone must pass as JPEG too.
+_MT_PIL_FORMAT = {"image/jpeg": ("JPEG", "MPO"), "image/png": ("PNG",), "image/webp": ("WEBP",)}
 _DEALER_VIN_RPM = int(os.environ.get("RATE_LIMIT_DEALER_VIN_PER_MIN", "20"))
 _DEALER_AUTH_RPM = int(os.environ.get("RATE_LIMIT_DEALER_AUTH_PER_MIN", "20"))
 _MIN_DEALER_PASSWORD = Config.MIN_PASSWORD_LENGTH
@@ -348,7 +350,7 @@ def _image_upload_problem(data: bytes, mime: str) -> str | None:
         return None
     if im is None:
         return "Skipped an unreadable or oversized image."
-    if im.format != _MT_PIL_FORMAT.get(mime):
+    if im.format not in _MT_PIL_FORMAT.get(mime, ()):
         return "Skipped a file whose content is not the image type it claims."
     try:
         im.verify()
