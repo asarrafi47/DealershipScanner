@@ -151,11 +151,23 @@ def staff_login_page():
     return _password_login_page({"login_action": "/staff/login", "phone_login_url": "/login"})
 
 
+def _register_context() -> dict:
+    """Extra context for ``register.html``. With phone sign-in open to everyone the page leads with
+    "Sign up with your phone number"; otherwise (flag off, or an allow-list limiting the first test days)
+    it is the page it always was."""
+    from backend.auth.phone import config as phone_config
+
+    if phone_config.open_to_everyone():
+        return {"phone_signup_url": url_for("login_phone_page")}
+    return {}
+
+
 def register_page():
+    ctx = _register_context()
     if request.method == "POST":
         ip = _client_ip()
         if not allow_request(f"register:{ip}", max_events=Config.RATE_LIMIT_REGISTER_PER_MIN, window_seconds=60.0):
-            return render_template("register.html", error="Too many registration attempts. Try again later."), 429
+            return render_template("register.html", error="Too many registration attempts. Try again later.", **ctx), 429
         from backend.auth.app_registration import register_general_app_user
 
         plan = request.form.get("plan", "free").strip().lower()
@@ -169,12 +181,12 @@ def register_page():
             min_password_len=Config.MIN_PASSWORD_LENGTH,
         )
         if err_code:
-            return render_template("register.html", error=err_msg or "Registration failed.")
+            return render_template("register.html", error=err_msg or "Registration failed.", **ctx)
         session.clear()
         if wants_premium:
             session["post_auth_intent"] = "premium"
         if not _finalize_app_session(int(uid)):
-            return render_template("register.html", error="Registration failed. Try again.")
+            return render_template("register.html", error="Registration failed. Try again.", **ctx)
         from backend.auth.email_verification import user_needs_email_verification
 
         if user_needs_email_verification(int(uid)):
@@ -182,7 +194,7 @@ def register_page():
         if wants_premium:
             return _post_login_redirect()
         return redirect(url_for("listings"))
-    return render_template("register.html")
+    return render_template("register.html", **ctx)
 
 
 def verify_email_page():

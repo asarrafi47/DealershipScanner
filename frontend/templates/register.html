@@ -30,6 +30,13 @@
                 </div>
                 {% endif %}
 
+                {% if phone_signup_url %}
+                <div class="rgs-phone rgs-fade rgs-fade-3">
+                    <a href="{{ phone_signup_url }}" class="rgs-submit rgs-submit--link">Sign up with your phone number</a>
+                    <p class="rgs-or">or use email</p>
+                </div>
+                {% endif %}
+
                 <form method="POST" action="/register" class="rgs-form rgs-fade rgs-fade-3">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 

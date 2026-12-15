@@ -29,12 +29,29 @@
         if (box) box.addEventListener("change", syncConsent);
         syncConsent();
 
+        // The server turns a send away when the person check has no token yet, and counts that refusal
+        // against this address and device, which only get a few tries a day. A tap before the widget has
+        // finished (a slow phone, autofill plus a tick) must not spend one, so it waits here. A page
+        // without the widget leaves the decision to the server.
+        var checkNotDone = function () {
+            if (!document.querySelector(".cf-turnstile")) return false;
+            var field = document.querySelector('input[name="cf-turnstile-response"]');
+            return !field || !field.value;
+        };
+        var status = byId("ph-status");
+
         startForm.addEventListener("submit", function (event) {
             if (send && send.getAttribute("aria-disabled") === "true") {
                 event.preventDefault();
                 if (box && !box.checked) box.focus();
                 return;
             }
+            if (checkNotDone()) {
+                event.preventDefault();
+                if (status) status.textContent = "The check that you are a person has not finished. Wait a few seconds, then press the button again.";
+                return;
+            }
+            if (status && status.textContent && box && box.checked) status.textContent = "";
             if (send) {
                 send.setAttribute("aria-disabled", "true");
                 send.textContent = "Sending…";

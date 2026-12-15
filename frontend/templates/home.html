@@ -21,8 +21,10 @@
             <div class="db-hero__head">
                 <p class="db-hero-eyebrow">For you</p>
                 <h1 class="db-hero-title">
-                    {% if logged_in_user %}
-                    Welcome back, {{ logged_in_user }}
+                    {% if logged_in_user_label %}
+                    Welcome back, {{ logged_in_user_label }}
+                    {% elif logged_in_user %}
+                    Welcome
                     {% else %}
                     Welcome back
                     {% endif %}

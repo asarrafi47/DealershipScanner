@@ -31,9 +31,10 @@ FULL = {
     "TWILIO_API_KEY_SID": "SKtest",
     "TWILIO_API_KEY_SECRET": "keysecret-test",
     "TWILIO_VERIFY_SERVICE_SID": "VAtest",
+    "TRUST_PROXY_HEADERS": "1",  # production is always behind Cloudflare and Railway (soft problem otherwise)
 }
 OTHER = (
-    "AUTH_PHONE_ALLOWED_NUMBERS", "TWILIO_AUTH_TOKEN", "TRUST_PROXY_HEADERS", "TRUSTED_PROXY_HOPS",
+    "AUTH_PHONE_ALLOWED_NUMBERS", "TWILIO_AUTH_TOKEN", "TRUSTED_PROXY_HOPS",
     "TRUSTED_PROXY_CIDRS", "DEV_CONSOLE", "DEV_CONSOLE_SECRET", "ENV", "RAILWAY_ENVIRONMENT_NAME",
     "RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "SMS_ALLOWED_COUNTRIES",
 )
@@ -143,6 +144,9 @@ def test_a_hard_refusal_names_only_the_hard_problems(boot):
         ({"LEGAL_PAGES_APPROVED_VERSION": "999"}, "LEGAL_PAGES_APPROVED_VERSION"),
         ({"AUTH_PHONE_ALLOWED_NUMBERS": "+12025550142, notanumber"}, "AUTH_PHONE_ALLOWED_NUMBERS"),
         ({"TRUST_PROXY_HEADERS": "1", "TRUSTED_PROXY_HOPS": "2"}, "TRUSTED_PROXY_CIDRS"),
+        ({"TRUST_PROXY_HEADERS": None}, "TRUST_PROXY_HEADERS"),
+        ({"TURNSTILE_SITE_KEY": "1x00000000000000000000AA"}, "TURNSTILE_SITE_KEY"),
+        ({"TURNSTILE_SITE_KEY": "3x00000000000000000000FF"}, "TURNSTILE_SITE_KEY"),
     ],
 )
 def test_a_configuration_problem_turns_phone_off_and_the_site_still_starts(boot, caplog, values, name):
@@ -272,3 +276,11 @@ def test_outside_production_nothing_is_checked(boot, caplog):
         restore_guard.assert_identity_ids_within_users()
     assert config.boot_disabled_reason() is None and config.enabled() is True
     assert (boot.calls.legal, boot.calls.guard) == (0, 0)
+
+
+def test_owner_text_left_in_the_legal_pages_keeps_phone_off_even_with_the_version_set(boot, caplog):
+    """LEGAL_PAGES_APPROVED_VERSION only removes the DRAFT banner; bracketed owner notes would go public as written."""
+    boot.setattr(legal, "missing_legal_pages", lambda *a, **k: ["owner text left at privacy.html:51"])
+    reason = _soft(caplog)
+    assert "owner text left at privacy.html:51" in reason
+    assert "confirms" not in reason  # file and line, never the sentence

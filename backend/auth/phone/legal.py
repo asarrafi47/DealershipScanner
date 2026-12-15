@@ -95,10 +95,32 @@ def page_context() -> dict[str, Any]:
     }
 
 
+# A bracketed sentence addressed to the owner, as the draft pages carry them ("[The owner confirms this period.]").
+OWNER_NOTE = re.compile(r"\[[^\]\n]*\bowner\b[^\]\n]*\]", re.IGNORECASE)
+
+
+def owner_notes(templates_dir: Path | None = None) -> list[tuple[str, int, str]]:
+    """Every bracketed owner note still in the three legal templates, as (file, line, text).
+
+    Setting ``LEGAL_PAGES_APPROVED_VERSION`` only removes the DRAFT banner; these sentences are not behind it, so
+    they would be published to every visitor word for word. Empty once the owner's answers are in the text."""
+    root = templates_dir or _TEMPLATES_DIR
+    found: list[tuple[str, int, str]] = []
+    for template, _endpoint in LEGAL_PAGES:
+        try:
+            lines = (root / template).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue  # a missing template is reported by missing_legal_pages itself
+        for number, line in enumerate(lines, start=1):
+            found.extend((template, number, note) for note in OWNER_NOTE.findall(line))
+    return found
+
+
 def missing_legal_pages(app: Any = None) -> list[str]:
-    """Names of what the legal pages lack: templates and endpoints (when ``app`` is given). The support
-    contact is checked by ``config.missing_for_production`` (``SUPPORT_CONTACT``). Never raises; an
-    unexpected error is reported as a name too."""
+    """Names of what the legal pages lack: templates, endpoints (when ``app`` is given) and owner notes still
+    in the text (``file:line``, never the sentence). The support contact is checked by
+    ``config.missing_for_production`` (``SUPPORT_CONTACT``). Never raises; an unexpected error is reported as a
+    name too."""
     missing: list[str] = []
     try:
         for template, endpoint in LEGAL_PAGES:
@@ -106,6 +128,7 @@ def missing_legal_pages(app: Any = None) -> list[str]:
                 missing.append("template " + template)
             if app is not None and endpoint not in getattr(app, "view_functions", {}):
                 missing.append("endpoint " + endpoint)
+        missing.extend("owner text left at %s:%d" % (name, number) for name, number, _note in owner_notes())
     except Exception:  # noqa: BLE001 - the boot check must get a list, never an exception
         missing.append("legal pages (check failed)")
     return missing

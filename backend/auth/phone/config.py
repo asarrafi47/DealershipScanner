@@ -137,6 +137,13 @@ def allow_list_set() -> bool:
     return bool(allowed_numbers())
 
 
+def open_to_everyone() -> bool:
+    """Phone sign-in is on and no allow-list restricts it, so any number may sign up (the state the owner
+    asked for on 2026-12-15). While ``AUTH_PHONE_ALLOWED_NUMBERS`` is set, or the flag or the production boot
+    check keeps phone sign-in off, this is False and the pages do not advertise phone sign-up."""
+    return enabled() and not allow_list_set()
+
+
 def allow_list_unparsable_count() -> int:
     """How many allow-list entries are not a number the site would send to (never which ones)."""
     from backend.auth.phone import numbers  # numbers imports this module
@@ -224,6 +231,17 @@ def turnstile_secret_is_test_value() -> bool:
     return bool(_TURNSTILE_TEST_SECRET.match(turnstile_secret_key()))
 
 
+# Cloudflare's published test SITE keys: ``1x00000000000000000000AA`` (always passes), ``2x...AB`` (always blocks),
+# ``3x...FF`` (forces an interactive challenge). A page that shows one gives every visitor a dummy token, and a real
+# secret key refuses all of them, so nobody could sign up.
+_TURNSTILE_TEST_SITE = re.compile(r"^[1-3]x0{20,}[A-Z]{2}$")
+
+
+def turnstile_site_is_test_value() -> bool:
+    """True when ``TURNSTILE_SITE_KEY`` is one of Cloudflare's published test site keys."""
+    return bool(_TURNSTILE_TEST_SITE.match(turnstile_site_key()))
+
+
 def twilio_verify_service_sid() -> str:
     return _env("TWILIO_VERIFY_SERVICE_SID")
 
@@ -284,6 +302,13 @@ def _proxy_chain_spoofable() -> bool:
     return cip.trust_proxy_headers() and cip.trusted_proxy_hops() >= 2 and cip.trusted_proxy_cidrs() is None
 
 
+def _proxy_headers_trusted() -> bool:
+    """True when X-Forwarded-For is read (``TRUST_PROXY_HEADERS``): the production site is always behind proxies."""
+    from backend.utils import client_ip as cip  # imported here: keeps this module import-light
+
+    return cip.trust_proxy_headers()
+
+
 def support_contact() -> str:
     """``SUPPORT_CONTACT``: where a person can get help (an address or a link), shown beside the consent text
     and the person-check message. CTIA asks for a HELP contact, so production refuses the flag without it."""
@@ -340,6 +365,10 @@ def soft_problems_for_production() -> list[str]:
     ] if allow_list_unparsable_count() else [])
     if legal_pages_approved_version() != CONSENT_TEXT_VERSION:
         problems.append("LEGAL_PAGES_APPROVED_VERSION (must equal the consent text version)")
+    _try("TRUST_PROXY_HEADERS", lambda: [
+        "TRUST_PROXY_HEADERS (off: behind Cloudflare and Railway every visitor would count as one address, "
+        "and the per-address limits would turn nearly everyone away; set it to 1 with TRUSTED_PROXY_HOPS=2)"
+    ] if not _proxy_headers_trusted() else [])
     _try("TRUSTED_PROXY_CIDRS", lambda: [
         "TRUSTED_PROXY_CIDRS (set it to cloudflare: with TRUSTED_PROXY_HOPS of 2 or more and no trusted "
         "ranges, a request sent straight to the origin picks its own address and escapes every per-address limit)"
@@ -350,6 +379,8 @@ def soft_problems_for_production() -> list[str]:
         problems.append("TURNSTILE_SECRET_KEY (a Cloudflare test secret, not the site's own)")
     if not turnstile_site_key():
         problems.append("TURNSTILE_SITE_KEY")
+    elif turnstile_site_is_test_value():
+        problems.append("TURNSTILE_SITE_KEY (a Cloudflare test key, not the site's own)")
     if not support_contact():
         problems.append("SUPPORT_CONTACT (the HELP contact shown beside the consent text)")
     if provider == PROVIDER_TWILIO:
