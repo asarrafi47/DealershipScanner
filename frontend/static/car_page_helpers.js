@@ -11,7 +11,6 @@ window.CP = window.CP || {};
 (function (CP) {
     "use strict";
 
-    const DEP_CURRENT_CALENDAR_YEAR = 2026;
     const DEP_DEFAULT_ANNUAL_MILEAGE = 12000;
     const DEP_ANNUAL_MILEAGE_MIN = 5000;
     const DEP_ANNUAL_MILEAGE_MAX = 40000;
@@ -63,8 +62,10 @@ window.CP = window.CP || {};
         });
     }
 
-    function computeAnnualMileage(meta) {
-        const currentAge = Math.max(1, DEP_CURRENT_CALENDAR_YEAR - parseInt(meta.year, 10));
+    /** nowYear is optional (tests pass it); the page uses the browser's current calendar year. */
+    function computeAnnualMileage(meta, nowYear) {
+        const year = Number.isFinite(nowYear) ? nowYear : new Date().getFullYear();
+        const currentAge = Math.max(1, year - parseInt(meta.year, 10));
         const derived = parseInt(meta.mileage, 10) / currentAge;
         if (Number.isFinite(derived) && derived >= 2000 && derived <= 35000) {
             return Math.round(derived);

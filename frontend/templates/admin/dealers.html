@@ -75,6 +75,9 @@
                     <td>{{ row.worker_id or '—' }}</td>
                     <td>{{ row.created_at or '—' }}</td>
                     <td>{{ row.finished_at or '—' }}</td>
+                    {% set vc = (row.result or {}).get('vehicle_count') %}
+                    {% if vc is none %}{% set vc = (row.scrape_confidence or {}).get('vehicle_count') %}{% endif %}
+                    <td>{{ vc if vc is not none else '—' }}</td>
                     <td>{{ (row.error or '')[:80] }}</td>
                     <td class="dealers-job-actions">
                         <button type="button" class="dealers-job-detail-btn" data-job-id="{{ row.id }}">Details</button>
@@ -129,6 +132,7 @@
     const countEl = document.getElementById("dealers-jobs-count");
     const liveEl = document.getElementById("dealers-jobs-live");
     const emptyEl = document.getElementById("dealers-jobs-empty");
+    const jobsTable = tbody ? tbody.closest("table") : null;
     const backdrop = document.getElementById("dealers-job-sidebar-backdrop");
     const sidebar = document.getElementById("dealers-job-sidebar");
     const sidebarBody = document.getElementById("dealers-job-sidebar-body");
@@ -244,10 +248,13 @@
         if (countEl) countEl.textContent = "(" + jobs.length + ")";
         if (!jobs.length) {
             if (emptyEl) emptyEl.hidden = false;
+            // The table only starts hidden together with the "No jobs yet" line.
+            if (jobsTable && emptyEl) jobsTable.hidden = true;
             tbody.innerHTML = "";
             return;
         }
         if (emptyEl) emptyEl.hidden = true;
+        if (jobsTable) jobsTable.hidden = false;
         tbody.innerHTML = jobs.map(function (row) {
             const err = esc(jobResultSummary(row).slice(0, 100));
             const vc = jobVehicleCount(row);

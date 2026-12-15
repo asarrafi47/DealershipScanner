@@ -92,7 +92,7 @@
                         {% for u in v.gallery %}
                         <div class="dealer-inv-thumb-wrap">
                             <div class="dealer-inv-thumb" style="background-image:url('{{ u | css_url }}')"></div>
-                            <form method="POST" action="{{ url_for('dealer_portal.inventory_delete_photo', vehicle_id=v.id) }}" class="dealer-inv-thumb-delete-form" onsubmit="return confirm('Remove this photo?');">
+                            <form method="POST" action="{{ url_for('dealer_portal.inventory_delete_photo', vehicle_id=v.id) }}" class="dealer-inv-thumb-delete-form" data-confirm="Remove this photo?">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                 <input type="hidden" name="url" value="{{ u }}">
                                 <button type="submit" class="dealer-inv-thumb-delete-btn" aria-label="Delete photo" title="Delete photo">&times;</button>
@@ -102,7 +102,7 @@
                     </div>
                     {% endif %}
 
-                    <form method="POST" action="{{ url_for('dealer_portal.inventory_delete_vehicle', vehicle_id=v.id) }}" class="dealer-inv-delete-form" onsubmit="return confirm('Remove this vehicle from your inventory?');">
+                    <form method="POST" action="{{ url_for('dealer_portal.inventory_delete_vehicle', vehicle_id=v.id) }}" class="dealer-inv-delete-form" data-confirm="Remove this vehicle from your inventory?">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <button type="submit" class="dealer-inv-delete-btn">Delete vehicle</button>
                     </form>

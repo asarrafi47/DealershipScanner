@@ -979,6 +979,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ── Live results renderer ──────────────────────────────────────────
 
     const resultsGrid  = document.getElementById("results-grid");
+    if (resultsGrid && typeof DSL.wireCardImageFallback === "function") DSL.wireCardImageFallback(resultsGrid);
     const resultsCount = document.getElementById("results-count");
     const emptyState   = document.getElementById("empty-state");
     const listingsSortEl = document.getElementById("listings-sort");

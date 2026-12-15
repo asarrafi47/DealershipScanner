@@ -27,6 +27,8 @@
         // 0 mi is NOT evidence of "new": it is the feed's "not listed" sentinel on
         // 752 active Used rows (visual review 2026-09-28, DC-6 / IH-03).
         const yr = car && car.year != null ? Number(car.year) : null;
+        // Fixed model-year cutoff, the same one backend/utils/car_serialize/condition.py applies
+        // (model year <= 2023 is almost never new retail); keep the two in step if it moves.
         if (Number.isFinite(yr) && yr < 2024) return "pre-owned";
         return "";
     }
