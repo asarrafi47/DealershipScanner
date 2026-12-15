@@ -97,6 +97,12 @@ def _norm_fuel_type(s: str | None) -> str | None:
     if "diesel" in low:
         return "Diesel"
     if "electric" in low:
+        # "Gas/Electric Hybrid", "Plug-In Hybrid Electric" and "Hybrid Electric
+        # (FHEV)" are not battery-electric: same labels as coerce_fuel_type_stored.
+        if "plug" in low or "phev" in low:
+            return "Plug-In Hybrid"
+        if "hybrid" in low or "gas" in low or re.search(r"\b[a-z]?hev\b", low):
+            return "Hybrid"
         return "Electric"
     return _title_case_phrase(str(s))
 
@@ -147,18 +153,52 @@ def parse_cylinders_from_engine(engine: str | None) -> int | None:
     if not engine or not str(engine).strip():
         return None
     u = str(engine).upper()
-    m = re.search(r"(\d)\s*[-]?\s*CYL", u)
-    if m:
-        try:
-            return int(m.group(1))
-        except ValueError:
-            return None
-    m2 = re.search(r"V(\d)\b", u)
-    if m2:
-        try:
-            return int(m2.group(1))
-        except ValueError:
-            return None
+    # One or two digits ("10-Cyl", "12 Cylinder", "V12"); a count outside 1..16
+    # is not a cylinder count, and 0 (the electric sentinel) never comes from text.
+    for rx in (r"(?<!\d)(\d{1,2})\s*-?\s*CYL", r"\bV-?(\d{1,2})\b(?!\.\d)"):
+        m = re.search(rx, u)
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 16:
+                return n
+    return None
+
+
+# Text that names a combustion engine or a hybrid system: a vehicle carrying any of
+# it is not battery-electric, whatever other words ("Electric", "e-tron") appear.
+_NOT_BEV_TEXT_RE = re.compile(
+    r"hybrid|plug|phev|\bhev\b|\bgas(?:oline)?\b|diesel"
+    r"|\b\d\.\d\s*l\b|\bv-?\d{1,2}\b|\d\s*-?\s*cyl",
+    re.I,
+)
+_PLUG_IN_HYBRID_TEXT_RE = re.compile(r"plug[- ]?in\s+hybrid|\bphev\b", re.I)
+_BEV_WORD_RE = re.compile(r"electric|e-tron|\b(?:bev|ev)\b", re.I)
+# BMW BEV nameplates; the lookbehind skips an engine layout after a displacement
+# ("2.0L I4").
+_BMW_BEV_NAMEPLATE_RE = re.compile(r"(?<!\dl )\b(?:i3|i4|i5|i7|ix[1-3]?)\b", re.I)
+
+
+def _guess_fuel_type_from_text(vehicle: dict[str, Any], ep_engine: str) -> str | None:
+    """Fuel type for a row with none, from explicit text only; None when unsure.
+
+    "Plug-In Hybrid" / PHEV text gives "Plug-In Hybrid". "Electric" / "e-tron" / EV
+    text gives "Electric" only when nothing names a combustion engine or hybrid
+    system. BMW i-nameplates are matched on the model (title when the model is
+    empty) of a BMW. Engine layouts such as "I4" or the "ev" inside "Chev" are not
+    evidence; NHTSA vPIC decides the rest.
+    """
+    text = " ".join(
+        str(vehicle.get(k) or "") for k in ("engine_description", "model", "title", "trim")
+    )
+    text = f"{text} {ep_engine}"
+    if _PLUG_IN_HYBRID_TEXT_RE.search(text):
+        return "Plug-In Hybrid"
+    if _BEV_WORD_RE.search(text) and not _NOT_BEV_TEXT_RE.search(text):
+        return "Electric"
+    if str(vehicle.get("make") or "").strip().upper() == "BMW":
+        nameplate = str(vehicle.get("model") or "").strip() or str(vehicle.get("title") or "")
+        if _BMW_BEV_NAMEPLATE_RE.search(nameplate):
+            return "Electric"
     return None
 
 
@@ -627,16 +667,9 @@ def merge_analytics_ep_into_vehicle(
         skipped.append("fuel_type: ep empty or not normalizable")
 
     if is_effectively_empty(vehicle.get("fuel_type")):
-        blob = " ".join(
-            str(vehicle.get(k) or "")
-            for k in ("engine_description", "model", "title", "trim")
-        ).lower()
-        eng_ep = str(ep.get("engine") or "").lower()
-        if any(
-            tok in blob or tok in eng_ep
-            for tok in ("electric", " plug-in", "plug in", " bev", "ev ", " e-tron", " ix ", " i4", " i7", " i5", " i3")
-        ):
-            vehicle["fuel_type"] = "Electric"
+        guessed_ft = _guess_fuel_type_from_text(vehicle, str(ep.get("engine") or ""))
+        if guessed_ft:
+            vehicle["fuel_type"] = guessed_ft
             filled.append("fuel_type")
 
     try:

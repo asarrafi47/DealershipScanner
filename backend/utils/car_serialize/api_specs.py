@@ -123,6 +123,25 @@ def resolve_transmission_display(c: dict[str, Any], vs: dict[str, Any]) -> Any:
     return td
 
 
+def _vpic_drivetrain_over_dealer(c: dict[str, Any], dealer_d: str) -> str:
+    """The VIN decode's drivetrain when it contradicts the dealer's drive wheels, else *dealer_d*.
+
+    NHTSA vPIC outranks the feed for drivetrain (policy 2026-09-23); the write path
+    stores the decoded value, but a row not yet healed or overridden still carries
+    the feed's. Only a real disagreement overrides (RWD vs 4WD, FWD vs AWD): AWD and
+    4WD are the same wheels driven, and a 2WD / 4x2 side names no end, so neither
+    side of those is replaced. A VIN with no decode keeps the dealer value.
+    """
+    from backend.utils.vpic_specs import vpic_specs_for_vin
+    from backend.vehicle_facts.drivetrain import normalize_drivetrain, same_drive_wheels
+
+    vpic_d = normalize_drivetrain(vpic_specs_for_vin(c.get("vin")).get("drive_type"), "vpic")
+    dealer_norm = normalize_drivetrain(dealer_d, "dealer")
+    if vpic_d and dealer_norm and not same_drive_wheels(dealer_norm, vpic_d):
+        return vpic_d
+    return dealer_d
+
+
 def resolve_drivetrain_display(c: dict[str, Any], vs: dict[str, Any]) -> Any:
     dealer_d = coerce_drivetrain_stored(c.get("drivetrain"))
     bs_raw = str(c.get("body_style") or "").lower()
@@ -130,7 +149,7 @@ def resolve_drivetrain_display(c: dict[str, Any], vs: dict[str, Any]) -> Any:
         dealer_d = None
     inferred_dd = vs.get("drivetrain_display")
     if _dealer_spec_wins(dealer_d):
-        dd = format_display_value(dealer_d)
+        dd = format_display_value(_vpic_drivetrain_over_dealer(c, dealer_d))
     else:
         dd = format_display_value(inferred_dd or dealer_d)
     return dd

@@ -269,7 +269,11 @@ def _infer_layout_from_vehicle(
             return "I6"
 
     if mk in ("chevrolet", "chevy", "gmc") and cylinders == 6:
-        if re.search(r"\b2500\b|\b3500\b|\b4500\b|\b5500\b|silverado|sierra", blob):
+        # The 6-cylinder gas engines in these trucks and vans (4.3L EcoTec3 in the
+        # 1500s and Express/Savana 2500/3500) are V6; the inline sixes are diesels
+        # (3.0L Duramax, the Isuzu 6HK1). A model name or weight class alone is no
+        # evidence of an inline six.
+        if re.search(r"duramax|diesel", blob):
             return "I6"
 
     if cylinders == 4:
