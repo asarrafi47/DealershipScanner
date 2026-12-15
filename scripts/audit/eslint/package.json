@@ -1,0 +1,10 @@
+{
+  "name": "deep-bug-audit-eslint",
+  "private": true,
+  "description": "ESLint (recommended rules only) for the deep bug audit; nothing here ships to production",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0"
+  }
+}

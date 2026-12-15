@@ -187,3 +187,6 @@ frontend/static/**/*.gz
 frontend/static/**/*.br
 # Concatenated site stylesheet (backend/web/css_bundle.py); rebuilt by build_static_compressed.py and on demand.
 frontend/static/css/site.bundle.css
+
+# deep bug audit output (scripts/audit/deep_bug_audit.py)
+reports/deep-bug-audit/

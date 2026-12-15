@@ -1,0 +1,4 @@
+# Shell scripts run on Linux (Railway images, CI, cloud sessions): a CRLF shebang line ("bash\r") fails
+# with "bad interpreter". deploy/restart.sh and scripts/run-web-local.sh were committed with CRLF once;
+# the deep bug audit (shellcheck SC1017) now holds the count at zero.
+*.sh text eol=lf
