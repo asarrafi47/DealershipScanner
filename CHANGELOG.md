@@ -2,13 +2,17 @@
 
 ## [Unreleased]
 
-## [1.5.73] - 2026-12-14
+## [1.5.74] - 2026-12-15
 
 - **Read-only inventory connector for AI apps (Muse, Claude), flag off.** A new `POST /mcp` endpoint (MCP streamable HTTP, stateless JSON-RPC; `backend/routes/mcp_api.py`, `backend/connector/`) lets an AI app search inventory near a ZIP code (`search_vehicles`), read one car (`get_vehicle`) and list the makes, models and filter values we carry (`list_makes_models`). It is **off until `CONNECTOR_TOKENS` is set** (`label:sha256hex`, made with `scripts/connector_token.py`; `CONNECTOR_ENABLED=0` is a kill switch): while off, `/mcp` answers like any unknown page for every method (same status, headers, cookies and body), so merging and releasing it changes nothing visible. No migration, no new dependency, no write tool, no URL fetch.
   - Responses are built field by field from the website's own grid card (`backend/connector/public_fields.py`); seller-posted, flagged, inactive and incomplete listings are never served; dealer text is clipped and stripped of markup, links and invisible characters; every column of `cars` and `dealerships` is classified in a test, so a new column stays out until someone decides.
   - Limits: one ZIP and 50 miles at most, 25 cars a page and 100 per search, `get_vehicle` 10 a minute, per-token and per-IP buckets, two requests in flight, a body cap of 16 KiB, no `Mcp-Session-Id`, no cookie.
   - Wiring: `mcp_api.mcp` joins `SESSION_FREE_ENDPOINTS` and the CSRF exemptions; one app-level hook, `hide_while_disabled`, runs right after the session hook; `backend/tests/fixtures/app_surface.json` updated; new `Config.RATE_LIMIT_CONNECTOR_*` values. Owner steps and the full design: `docs/connector/DESIGN.md`.
   - Tests: `backend/tests/test_connector_fields.py`, `test_connector_tools.py`, `test_connector_api.py`.
+
+## [1.5.73] - 2026-12-14
+
+- **Deploy guard reads Railway's current service settings.** No migration, no app change. The settings guard (`deploy/railway/service_settings.py`) refused the scanner-nightly deploy of v1.5.65 on 2026-12-14 for three representation differences, not a drift: `numReplicas` null (never set; Railway runs one replica) now counts as 1, `serviceInstanceLimits` may carry a `pidLimit` beside `cpu` and `memoryBytes`, and 16 GB is accepted as 17179869184 bytes (16 GiB) or 16000000000 (16 decimal GB). Everything else stays strict: an explicit 0 or 2 replicas, a different cpu or memory, or an unknown shape still refuses. `service_settings.json` is unchanged.
 
 ## [1.5.72] - 2026-12-14
 
