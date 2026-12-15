@@ -171,9 +171,11 @@ def apply_proposal(io, request_id: str, dealer_id: str, proposal: dict, rollback
         _restore(io, dealer_id, raw_before)
         return "rolled_back", "canary_fail", "the canary rescan did not run: " + type(exc).__name__
     shown = "n/a" if stamped is None else format(stamped, ".2f")
-    if canary_verdict not in ("ok", "uncertain") or (stamped is not None and stamped < CANARY_MIN_STAMPED):
+    if canary_verdict not in ("ok", "uncertain") or stamped is None or stamped < CANARY_MIN_STAMPED:
+        # a ratio that could not be read after a rescan is not a pass: the apply is not kept on the live verdict alone
         _restore(io, dealer_id, raw_before)
-        return "rolled_back", "canary_fail", "canary verdict " + str(canary_verdict) + ", stamped " + shown
+        why = ", the stamped ratio could not be read" if stamped is None else ""
+        return "rolled_back", "canary_fail", "canary verdict " + str(canary_verdict) + ", stamped " + shown + why
     return "done", "", "applied; canary " + str(canary_verdict) + ", stamped " + shown
 
 

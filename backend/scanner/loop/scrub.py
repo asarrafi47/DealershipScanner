@@ -39,23 +39,38 @@ _COMPACT_SUFFIXES = ("token", "secret", "password", "passwd", "apikey", "accessk
                      "subscriptionkey", "authkey", "sessionid", "sessid")
 _COMPACT_NAMES = frozenset({"sid"})
 # Header and JSON key names whose value is a credential, written ``Name: value``, ``name=value`` or ``"name": "value"``.
+# These names are redacted whatever follows them.
 _HEADER_NAME = (
-    r"authorization|cookie"
-    r"|[a-z0-9_-]{0,60}(?:token|secret|password|passwd|apikey|accesskey|secretkey|privatekey|subscriptionkey"
+    r"authorization"
+    r"|x-(?:[a-z0-9_-]{0,60}-)?key"
+    r"|[a-z0-9_-]{0,60}(?:token|secret|password|passwd|(?:api|access|secret|private|subscription|auth)[_-]?key"
     r"|authorization|sessionid|sessid)"
-    r"|[a-z0-9_-]{0,60}[_-](?:key|auth|cookie|sid|session)"
 )
-_HEADER_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?P<name>" + _HEADER_NAME + r")"
-    r"(?P<q>[\"']?)(?P<sep>[ \t]*[:=][ \t]*)"
-    r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\n]*)",
-    re.IGNORECASE,
+# Names that often hold ordinary words (``primary_key``, ``dealer-auth``, ``x-session``, ``Cookie``): redacted only when
+# the value looks like a credential, so a diagnosis such as ``dealer-auth: dead (HTTP 401)`` survives in a log.
+_HEADER_NAME_LOOSE = r"cookie|[a-z0-9_-]{0,60}[_-](?:key|auth|cookie|sid|session)"
+# A credential-looking value: a ``name=`` pair (a cookie) or a run of 12+ token characters, after an optional quote,
+# an optional ``[redacted:...]`` mark and an optional one-word scheme (``Bearer``, ``Basic``).
+_LOOKS_LIKE_CREDENTIAL = (
+    r"(?=[\"']?(?:\[redacted:[a-z]+\])?(?:[A-Za-z0-9_.%-]+=|(?:[A-Za-z]{2,12}[ \t]+)?[A-Za-z0-9._~+/=%-]{12}))"
 )
+_HEADER_START = r"(?<![A-Za-z0-9_-])(?P<name>"
+_HEADER_SEP = r")(?P<q>[\"']?)(?P<sep>[ \t]*[:=][ \t]*)"
+_HEADER_VALUE = r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\n]*)"
+_HEADER_RE = re.compile(_HEADER_START + _HEADER_NAME + _HEADER_SEP + _HEADER_VALUE, re.IGNORECASE)
+_HEADER_LOOSE_RE = re.compile(
+    _HEADER_START + _HEADER_NAME_LOOSE + _HEADER_SEP + _LOOKS_LIKE_CREDENTIAL + _HEADER_VALUE, re.IGNORECASE)
 _HEADER_HINTS = ("authorization", "cookie", "x-", "token", "secret", "passw", "key", "auth", "sid", "session",
                  "subscription")
 # A bearer credential or a JWT written without a header name in front of it.
 _BEARER_RE = re.compile(r"\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE)
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
+# A token is tried where a run of token characters starts (after at most three ``word-`` pieces glued in front of it),
+# and every segment is bounded, so each run costs a bounded scan and a long body of ``eyJ`` repeats is linear in its
+# size, not one scan to the end of the text per ``eyJ``.
+_JWT_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?P<pre>(?:[A-Za-z0-9_]{1,40}-){0,3})"
+    r"eyJ[A-Za-z0-9_-]{5,4096}\.[A-Za-z0-9_-]{5,16384}\.[A-Za-z0-9_-]{0,4096}"
+)
 _DONE_RE = re.compile(r"(?:Bearer[ \t]+)?\[redacted:[a-z]+\]", re.IGNORECASE)  # a value that is already a mark
 _WS_RE = re.compile(r"\s+")
 
@@ -148,6 +163,11 @@ def _scrub_header(match, counts: dict) -> str:
     return match.group("name") + match.group("q") + sep + quote + PARAM_MARK + quote + rest
 
 
+def _scrub_jwt(match, counts: dict) -> str:
+    counts["header_value"] += 1
+    return match.group("pre") + PARAM_MARK
+
+
 def _scrub(text: str, secrets: list, counts: dict) -> str:
     text, removed = _drop_controls(text)
     counts["control_chars"] += removed
@@ -165,10 +185,10 @@ def _scrub(text: str, secrets: list, counts: dict) -> str:
         text, n = _BEARER_RE.subn(lambda m: m.group(1) + PARAM_MARK, text)
         counts["header_value"] += n
     if "eyJ" in text:
-        text, n = _JWT_RE.subn(PARAM_MARK, text)
-        counts["header_value"] += n
+        text = _JWT_RE.sub(lambda m: _scrub_jwt(m, counts), text)
     if any(hint in lowered for hint in _HEADER_HINTS):
         text = _HEADER_RE.sub(lambda m: _scrub_header(m, counts), text)
+        text = _HEADER_LOOSE_RE.sub(lambda m: _scrub_header(m, counts), text)
     return text
 
 

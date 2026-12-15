@@ -2,8 +2,9 @@
 """Client for the scan loop API (backend/routes/loop_api.py). Standard library only.
 
   python scripts/cloud/loop_client.py pull --out DIR      download the loop's files (logs, mirror, requests, proposals,
-                                                          fix_cycles, config, findings and the newest run bundle),
-                                                          one export per folder; a folder too large to export in one
+                                                          fix_cycles, config, findings and the newest run bundle,
+                                                          plus the newest fleet run's when that is another one), one
+                                                          export per folder; a folder too large to export in one
                                                           piece is skipped with a warning
   python scripts/cloud/loop_client.py push [--root DIR]   send a session's new requests, proposals, findings and its
                                                           summary.md / location.md notes found under DIR (default cwd)
@@ -32,7 +33,11 @@ from pathlib import Path
 PULL_PREFIXES = ("workspace/dealer_logs/", "mirror/", "requests/", "proposals/", "fix_cycles/", "config/", "findings/")
 PUSH_GLOBS = ("requests/rq-*.json", "proposals/*/pr-*.json", "findings/*.md",
               "workspace/dealer_logs/*/summary.md", "workspace/dealer_logs/*/location.md")
-_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,5}$")
+# Every component starts with a letter or digit, except the one the store allows with an underscore (mirrors
+# ``store._is_learning_dir``): ``workspace/dealer_logs/_learning/<file>``.
+_PATH_RE = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,5}"
+                      r"|workspace/dealer_logs/_learning/[A-Za-z0-9][A-Za-z0-9._-]{0,99})$")
+_RUN_ID_RE = re.compile(r"fleet_[0-9]{8}T[0-9]{6}Z")
 MAX_EXTRACT_BYTES = 128 * 1024 * 1024
 RETRY_DELAYS = (3, 6, 12)  # seconds to wait before another try of an export the server answered 429 (busy)
 
@@ -122,10 +127,12 @@ def pull(out: Path) -> int:
         (out / "runs").mkdir(exist_ok=True)
         (out / "runs" / "LATEST.json").write_bytes(latest)
         try:
-            run_id = json.loads(latest)["run_id"]
-        except (ValueError, KeyError, TypeError):
-            run_id = ""
-        if re.fullmatch(r"fleet_[0-9]{8}T[0-9]{6}Z", str(run_id)):
+            doc = json.loads(latest)
+            wanted = [doc.get("run_id"), doc.get("last_fleet_run_id")]
+        except (ValueError, AttributeError):
+            wanted = []
+        # LATEST may name an ad-hoc run over a few dealers: the newest fleet run (last_fleet_run_id) is pulled as well
+        for run_id in dict.fromkeys(r for r in wanted if isinstance(r, str) and _RUN_ID_RE.fullmatch(r)):
             status, blob = _export("runs/" + run_id + "/")
             if status == 200:
                 files += _extract(blob, out)

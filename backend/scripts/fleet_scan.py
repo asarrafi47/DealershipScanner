@@ -506,6 +506,26 @@ def main(clock: Callable[[], datetime] | None = None) -> int:
         release_fleet_lease(lease)
 
 
+def _loop_run_env() -> dict:
+    """The environment of this run as the scan loop publisher reads it: a run over named dealers (``SCAN_DEALERS``) is
+    not the whole fleet, so unless the caller says otherwise it is kind ``requested`` and never the fleet baseline."""
+    env = dict(os.environ)
+    if (env.get("SCAN_DEALERS") or "").strip() and not (env.get("LOOP_RUN_KIND") or "").strip():
+        env["LOOP_RUN_KIND"] = "requested"
+    return env
+
+
+def record_run_kind(run_dir: Path) -> None:
+    """Leave the run's kind next to its output, so a later catch-up publish from another run labels it the same.
+    Never raises: the marker is a convenience for the publisher."""
+    try:
+        from backend.scripts import ops_publisher
+
+        ops_publisher.write_run_kind(run_dir, _loop_run_env())
+    except Exception:  # noqa: BLE001 - a missing marker only means the publisher falls back to the stored kind
+        pass
+
+
 def publish_run(run_dir: Path) -> None:
     """Hand the finished run to the scan loop store in the Railway database (card L18). Never changes the exit code.
 
@@ -514,11 +534,7 @@ def publish_run(run_dir: Path) -> None:
     """
     if (os.environ.get("LOOP_STORE") or "").strip().lower() != "db":
         return
-    env = dict(os.environ)
-    if (env.get("SCAN_DEALERS") or "").strip():
-        # a run over named dealers is not the whole fleet: it must never become the fleet baseline of the loop
-        if not (env.get("LOOP_RUN_KIND") or "").strip():
-            env["LOOP_RUN_KIND"] = "requested"
+    env = _loop_run_env()
     try:
         proc = subprocess.run([sys.executable, "-m", "backend.scripts.ops_publish", "publish", "--run-dir", str(run_dir)],
                               capture_output=True, text=True, timeout=_env_int("LOOP_PUBLISH_TIMEOUT", 900), env=env)
@@ -534,6 +550,7 @@ def _scan(roster: list[str], window_spec: str | None, started: datetime, t_start
     prune(out_root, keep_days)
     run_dir = out_root / f"fleet_{started.strftime('%Y%m%dT%H%M%SZ')}"
     run_dir.mkdir(parents=True, exist_ok=True)
+    record_run_kind(run_dir)
     if ROSTER_REPORT:
         (run_dir / "roster_rule.json").write_text(json.dumps(ROSTER_REPORT, indent=1))
 

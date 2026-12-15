@@ -79,8 +79,9 @@ class RealIO:
 
         ``ratio`` is what BUNDLE.md section 6 asks for: the rows the rescan stamped over the dealer's active rows
         before it (an apply writes recipes only, so the count just before the rescan is the count before the apply).
-        ``None`` means it cannot be judged. The replay reads two pages per recipe, so its coverage of the site total
-        says nothing about the whole lot and is not used for the ratio.
+        ``None`` means it cannot be judged (the verdict is then at best ``uncertain`` and ``apply_proposal`` rolls the
+        apply back). The replay reads two pages per recipe, so its coverage of the site total says nothing about the
+        whole lot and is not used for the ratio.
         """
         before = self.active_rows(dealer_id)
         with tempfile.TemporaryDirectory(prefix="loop-canary-") as tmp:
@@ -94,7 +95,13 @@ class RealIO:
                                         **self._site(dealer_id))
         if report.vins_total <= 0:
             return "reject", 0.0
-        return report.verdict, stamped_ratio(stamped, before)
+        ratio = stamped_ratio(stamped, before)
+        verdict = report.verdict
+        if ratio is None:  # the rescan ran but a count is missing: say which, and never report a plain "ok"
+            logger.warning("canary: stamped ratio of %s unreadable (rows stamped: %s, active rows before: %s)", dealer_id,
+                           "missing" if stamped is None else stamped, "missing" if before is None else before)
+            verdict = "uncertain" if verdict == "ok" else verdict
+        return verdict, ratio
 
 
 def _place(dealer_id, url) -> dict:
