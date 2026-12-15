@@ -4,8 +4,8 @@ The offline tests (test_listings_first_page.py) run the page statements on SQLit
 Postgres can show: the window ``COUNT(*) OVER ()`` total, the ``xmin`` row versions the card
 freshness check reads, and the incomplete index as a subquery of the same database (off Postgres
 it is a sidecar file, so the page declines there). Each page must be the same slice of the same
-area the whole-area body serves, byte for byte, with the incomplete cars hidden the way
-production hides them.
+area the whole-area body serves (the cards are the body's own strings), with the incomplete
+cars hidden the way production hides them, and the cases that make a page decline or re-read.
 """
 
 from __future__ import annotations
@@ -121,15 +121,17 @@ def test_hidden_dealers_are_left_out(area):
     assert got.cards_json() == body.cards_json()
 
 
-def _mark_incomplete(area, monkeypatch, *, incomplete: int, pending: int):
+def _mark_incomplete(area, monkeypatch, pool, *, incomplete: int, pending: int):
+    """Mark the first ``incomplete`` cars of *pool* incomplete and the next ``pending`` as new
+    arrivals (shown). Pool = the front of the body, so the first page depends on the rule."""
     from backend.db import incomplete_listings_db as ild
     from backend.db.repositories import data_quality_repo as dq
     from backend.db.repositories import grid_cards_repo as gc
 
     monkeypatch.setenv("LISTINGS_INCLUDE_INCOMPLETE_CARS", "0")
     ild.ensure_incomplete_index_built()
+    ids = [int(i) for i in pool[: incomplete + pending]]
     with area.connect() as conn:
-        ids = [r[0] for r in conn.execute("SELECT id FROM cars ORDER BY id LIMIT %s", (incomplete + pending,)).fetchall()]
         conn.execute("DELETE FROM incomplete_listings")
         for n, cid in enumerate(ids):
             conn.execute(
@@ -143,13 +145,26 @@ def _mark_incomplete(area, monkeypatch, *, incomplete: int, pending: int):
     return ids[:incomplete], ids[incomplete:]
 
 
+def _stored_cards(area, ids) -> int:
+    with area.connect() as conn:
+        return int(conn.execute(
+            "SELECT COUNT(*) FROM listings_grid_cards WHERE car_id = ANY(%s)", (list(ids),)
+        ).fetchone()[0])
+
+
 def test_incomplete_cars_are_hidden_like_the_body_hides_them(area, monkeypatch):
+    """The incomplete cars HAVE stored cards (the store was filled before they were marked), so
+    what keeps them off the page is the page's own incomplete subquery, not an empty store."""
     from backend.db.repositories import grid_cards_repo as gc
 
-    gone, arrivals = _mark_incomplete(area, monkeypatch, incomplete=9, pending=4)
-    body = _body()
+    pool = [json.loads(c)["id"] for c in _body().cards_json()]  # every car gets a card
+    gone, arrivals = _mark_incomplete(area, monkeypatch, pool, incomplete=9, pending=4)
+    assert _stored_cards(area, gone) == len(gone)
+    body = _body()  # now with incomplete cars hidden
     served = {json.loads(c)["id"] for c in body.cards_json()}
     assert not (set(gone) & served)
+    assert set(pool[:9]) == set(gone) and not (set(gone) & set(json.loads(c)["id"] for c in body.cards_json()[:24]))
+    assert _stored_cards(area, gone) == len(gone)  # still stored: the page must filter them
     got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=500)
     assert got is not None
     assert got.total == len(body.entries)
@@ -157,7 +172,10 @@ def test_incomplete_cars_are_hidden_like_the_body_hides_them(area, monkeypatch):
     # A new arrival (pending=1) is shown, exactly as in the body.
     seen = {json.loads(c)["id"] for c in got.cards_json()}
     assert not (set(gone) & seen)
-    assert set(arrivals) & seen == set(arrivals) & served
+    assert set(arrivals) <= seen and set(arrivals) <= served
+    # Page by page too: the total counts only what the body counts.
+    first = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert first.total == len(body.entries) and first.cards_json() == body.cards_json()[:24]
 
 
 def test_a_changed_car_is_refreshed_on_its_page_like_the_body_does(area):
@@ -175,18 +193,66 @@ def test_a_changed_car_is_refreshed_on_its_page_like_the_body_does(area):
     assert gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0).cards_json()[:24] == got.cards_json()
 
 
-def test_first_page_document_and_api_on_postgres(area):
-    from backend.main import app
+def test_a_price_change_on_the_page_moves_the_car_where_the_body_puts_it(area):
+    """The rebuilt card sorts elsewhere than its stored key: the page is read again from the
+    rewritten store (one retry), so it is exactly the body's first page."""
+    from backend.db.repositories import grid_cards_repo as gc
 
-    _body()
+    body = _body()
+    victim = json.loads(body.cards_json()[0])["id"]
+    with area.connect() as conn:
+        conn.execute("UPDATE cars SET price = 99999 WHERE id = %s", (victim,))
+        conn.commit()
+    got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert got is not None
+    fresh = gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)
+    assert got.cards_json() == fresh.cards_json()[:24]
+    assert victim not in [json.loads(c)["id"] for c in got.cards_json()]
+
+
+def test_cars_without_a_card_are_counted_and_a_thin_store_is_declined(area):
+    from backend.db.repositories import grid_cards_repo as gc
+
+    body = _body()
+    ids = [json.loads(c)["id"] for c in body.cards_json()]
+    with area.connect() as conn:
+        conn.execute("DELETE FROM listings_grid_cards WHERE car_id = ANY(%s)", (ids[:3],))
+        conn.commit()
+    got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert got.total == len(ids) and got.missing_cards == 3
+    assert [json.loads(c)["id"] for c in got.cards_json()] == ids[3:27]
+    with area.connect() as conn:
+        conn.execute("DELETE FROM listings_grid_cards WHERE car_id = ANY(%s)", (ids[:gc._PAGE_MISSING_MIN + 5],))
+        conn.commit()
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
+
+
+@pytest.mark.parametrize("include_incomplete", ["1", "0"])
+def test_first_page_document_and_api_on_postgres(area, monkeypatch, include_incomplete):
+    """The endpoint and the document agree with the body in both incomplete modes (production
+    hides incomplete cars)."""
+    from backend.main import app
     from backend.routes import listings_api
 
+    pool = [json.loads(c)["id"] for c in _body().cards_json()]
+    gone = []
+    if include_incomplete == "0":
+        gone, _arrivals = _mark_incomplete(area, monkeypatch, pool, incomplete=9, pending=4)
+    monkeypatch.setenv("LISTINGS_INCLUDE_INCOMPLETE_CARS", include_incomplete)
+    body = _body()
+    ids = [json.loads(c)["id"] for c in body.cards_json()]
     listings_api.clear_cars_scope_cache()
     app.config["TESTING"] = True
     with app.test_client() as c:
         r = c.get("/api/listings/page?zip=92694&radius=50")
         assert r.status_code == 200
         d = json.loads(r.get_data())
-        assert d["ok"] and d["count"] > 24 and len(d["cars"]) == 24 and d["total_pages"] > 1
+        assert d["ok"] and d["count"] == len(ids) > 24 and d["total_pages"] > 1
+        assert [car["id"] for car in d["cars"]] == ids[:24]
+        assert not (set(gone) & {car["id"] for car in d["cars"]})
         html = c.get("/listings?zip_code=92694&radius=50").get_data(as_text=True)
         assert 'data-ssr="1"' in html and f"1–24 of {d['count']}" in html
+        grid = html.split('id="results-grid"', 1)[1].split('id="empty-state"', 1)[0]
+        import re
+
+        assert [int(x) for x in re.findall(r'<a href="/car/(\d+)[^"]*" class="result-card-link"', grid)] == ids[:24]

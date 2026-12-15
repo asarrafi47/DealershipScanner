@@ -616,6 +616,11 @@ def _listings_area_from_request() -> tuple[str, Any, bool]:
 _PAGE_CACHE_MAX = 192
 _page_cache: "OrderedDict[tuple, tuple[Any, str, bytes, bool]]" = OrderedDict()
 _page_cache_lock = threading.Lock()
+# Single flight: visitors from many addresses opening the same cold area in the same second
+# run its page query once (the rest wait here, then find the answer in the cache), as the
+# area body does with _cars_scope_build_locks. Striped by key; the query is tens of ms.
+_PAGE_BUILD_STRIPES = 16
+_page_build_locks: tuple[threading.Lock, ...] = tuple(threading.Lock() for _ in range(_PAGE_BUILD_STRIPES))
 _PAGE_PER_PAGE_CHOICES = (12, 24, 48)
 
 
@@ -632,6 +637,104 @@ def _page_int(name: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
+class StorePageAnswer:
+    """What :func:`store_page_answer` found: ``status`` is "ok" (``etag``, ``body`` and
+    ``volatile`` set), "limited" (this address is over its miss budget) or "unavailable"
+    (the store cannot answer exactly: the caller waits for the area body)."""
+
+    __slots__ = ("status", "etag", "body", "volatile")
+
+    def __init__(self, status: str, etag: str = "", body: bytes = b"", volatile: bool = False) -> None:
+        self.status = status
+        self.etag = etag
+        self.body = body
+        self.volatile = volatile
+
+
+def store_page_answer(
+    zip_code: str,
+    origin: tuple[float, float],
+    radius: float,
+    hidden: tuple,
+    page: int,
+    per_page: int,
+) -> StorePageAnswer:
+    """One page of an area as the page endpoint serves it (JSON bytes plus ETag), from the
+    in-memory page cache or one ordered, LIMITed query of the card store.
+
+    The page endpoint AND the server-rendered /listings document go through here, so both
+    share the cache and the per-address miss budget (``RATE_LIMIT_LISTINGS_PAGE_PER_MIN``):
+    a hit costs nothing, a miss is one store query and one token. A page is kept only while
+    ``grid_scope_token()`` is unchanged and only when it is complete: an answer with cars
+    still waiting for their card (or for the refresher) or with no cars at all is
+    ``volatile``, never kept in memory and never shared-cached."""
+    import hashlib
+    import json as _json
+    import math
+
+    from backend.db.repositories.grid_cards_repo import cards_page_near, grid_scope_token
+
+    token = grid_scope_token()
+    key = (zip_code, radius, hidden, page, per_page)
+
+    def cached():
+        with _page_cache_lock:
+            found = _page_cache.get(key)
+            if found is not None and found[0] == token:
+                _page_cache.move_to_end(key)
+                return found
+        return None
+
+    hit = cached()
+    if hit is None:
+        with _page_build_locks[hash(key) % _PAGE_BUILD_STRIPES]:
+            hit = cached()  # another request built it while this one waited
+            if hit is None:
+                if not allow_request(
+                    f"listings-page:{_client_ip()}",
+                    max_events=Config.RATE_LIMIT_LISTINGS_PAGE_PER_MIN,
+                    window_seconds=60.0,
+                ):
+                    return StorePageAnswer("limited")
+                try:
+                    res = cards_page_near(
+                        float(origin[0]), float(origin[1]), radius,
+                        offset=(page - 1) * per_page, limit=per_page, exclude_dealer_ids=hidden,
+                    )
+                except Exception:
+                    _logger.warning("listings page query failed", exc_info=True)
+                    return StorePageAnswer("unavailable")
+                if res is None:
+                    return StorePageAnswer("unavailable")
+                head = _json.dumps(
+                    {
+                        "ok": True,
+                        "api_version": LISTINGS_API_VERSION,
+                        "zip": zip_code,
+                        "radius": radius,
+                        "count": res.total,
+                        "page": page,
+                        "per_page": per_page,
+                        "total_pages": max(1, math.ceil(res.total / per_page)) if res.total else 1,
+                        "missing_coords": res.missing_coords,
+                        "partial": bool(res.partial or res.missing_cards),
+                    },
+                    separators=(",", ":"),
+                )
+                body = (head[:-1] + ',"cars":[' + ",".join(res.cards_json()) + "]}").encode("utf-8")
+                digest = hashlib.blake2b(body, digest_size=10).hexdigest()
+                etag = f'W/"lp-{zip_code}-{int(radius)}-{page}-{per_page}-{digest}"'
+                volatile = bool(res.partial) or bool(res.missing_cards) or not res.total
+                hit = (token, etag, body, volatile)
+                if not volatile:
+                    with _page_cache_lock:
+                        _page_cache[key] = hit
+                        _page_cache.move_to_end(key)
+                        while len(_page_cache) > _PAGE_CACHE_MAX:
+                            _page_cache.popitem(last=False)
+    return StorePageAnswer("ok", hit[1], hit[2], hit[3])
+
+
 def api_listings_page():
     """One page of the cars within ``radius`` miles of ``zip``, in the area body's order.
 
@@ -639,18 +742,16 @@ def api_listings_page():
     ``GET /api/listings/cars`` (same cars, order and distances, same ZIP/radius/session
     resolution and snapping, hidden dealers excluded) but only ``per_page`` (12, 24 or 48;
     default 24) of them, plus ``count`` (the whole area's size), ``page`` and
-    ``total_pages``. It never builds the area: one ordered, LIMITed query against the card
-    store, so it answers in tens of milliseconds for a metro whose full body takes seconds.
+    ``total_pages``. It never builds the area: a few ordered, LIMITed queries against the
+    card store, so it answers in tens of milliseconds for a metro whose full body takes
+    seconds. The page is the store's view: a car whose card is out of date or missing can
+    rank differently here than in the body until the next area build rewrites it.
 
     The listings page paints its first cards from this while the area body (which every
     client-side filter needs) downloads. 400 ``zip_required`` / ``zip_not_found`` as
     ``/api/listings/cars``; 503 ``page_unavailable`` when the store cannot answer exactly
     (the caller waits for the area body instead); 429 past the per-IP miss budget.
     """
-    import hashlib
-    import json as _json
-    import math
-
     zip_code, radius_raw, from_session = _listings_area_from_request()
     if not zip_code:
         return _area_required_response("cars")
@@ -671,81 +772,33 @@ def api_listings_page():
     if pp not in _PAGE_PER_PAGE_CHOICES:
         pp = 24
 
-    from backend.db.repositories.grid_cards_repo import cards_page_near, grid_scope_token
-
     private = bool(hidden) or from_session
-    token = grid_scope_token()
-    key = (zip_code, radius, hidden, page, pp)
-    with _page_cache_lock:
-        hit = _page_cache.get(key)
-        if hit is not None and hit[0] == token:
-            _page_cache.move_to_end(key)
-        else:
-            hit = None
-    if hit is None:
-        if not allow_request(
-            f"listings-page:{_client_ip()}",
-            max_events=Config.RATE_LIMIT_LISTINGS_PAGE_PER_MIN,
-            window_seconds=60.0,
-        ):
-            resp = jsonify({"ok": False, "error": "rate_limited"})
-            resp.status_code = 429
-            resp.headers["Retry-After"] = "30"
-            return resp
-        res = cards_page_near(
-            float(origin[0]), float(origin[1]), radius,
-            offset=(page - 1) * pp, limit=pp, exclude_dealer_ids=hidden,
-        )
-        if res is None:
-            resp = jsonify({"ok": False, "error": "page_unavailable", "api_version": LISTINGS_API_VERSION, "cars": []})
-            resp.status_code = 503
-            return resp
-        head = _json.dumps(
-            {
-                "ok": True,
-                "api_version": LISTINGS_API_VERSION,
-                "zip": zip_code,
-                "radius": radius,
-                "count": res.total,
-                "page": page,
-                "per_page": pp,
-                "total_pages": max(1, math.ceil(res.total / pp)) if res.total else 1,
-                "missing_coords": res.missing_coords,
-                "partial": bool(res.partial),
-            },
-            separators=(",", ":"),
-        )
-        body = (head[:-1] + ',"cars":[' + ",".join(res.cards_json()) + "]}").encode("utf-8")
-        digest = hashlib.blake2b(body, digest_size=10).hexdigest()
-        etag = f'W/"lp-{zip_code}-{int(radius)}-{page}-{pp}-{digest}"'
-        # Volatile: cards still waiting on the refresher, or an empty answer (an empty or
-        # not yet built card store says nothing about the area's real inventory, which is
-        # the body's call). Neither is kept in memory or shared-cached.
-        volatile = bool(res.partial) or not res.total
-        hit = (token, etag, body, volatile)
-        if not volatile:
-            with _page_cache_lock:
-                _page_cache[key] = hit
-                _page_cache.move_to_end(key)
-                while len(_page_cache) > _PAGE_CACHE_MAX:
-                    _page_cache.popitem(last=False)
-    _, etag, body, volatile = hit
+    answer = store_page_answer(zip_code, (float(origin[0]), float(origin[1])), radius, hidden, page, pp)
+    if answer.status == "limited":
+        resp = jsonify({"ok": False, "error": "rate_limited"})
+        resp.status_code = 429
+        resp.headers["Retry-After"] = "30"
+        return resp
+    if answer.status != "ok":
+        resp = jsonify({"ok": False, "error": "page_unavailable", "api_version": LISTINGS_API_VERSION, "cars": []})
+        resp.status_code = 503
+        return resp
     inm = (request.headers.get("If-None-Match") or "").strip()
-    if inm and inm == etag:
+    if inm and inm == answer.etag:
         resp = make_response("", 304)
     else:
-        resp = make_response(body)
+        resp = make_response(answer.body)
         resp.headers["Content-Type"] = "application/json"
-    resp.headers["ETag"] = etag
+    resp.headers["ETag"] = answer.etag
     if private:
         resp.headers["Cache-Control"] = "private, no-cache"
         resp.headers["Vary"] = "Accept-Encoding, Cookie"
     else:
         resp.headers["Cache-Control"] = (
-            "public, no-cache" if volatile else "public, max-age=0, s-maxage=30, stale-while-revalidate=30"
+            "public, no-cache" if answer.volatile else "public, max-age=0, s-maxage=30, stale-while-revalidate=30"
         )
         resp.headers["Vary"] = "Accept-Encoding"
-    if volatile:
+    if answer.volatile:
         resp.headers["X-Listings-Partial"] = "1"
     return resp
 

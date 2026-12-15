@@ -86,7 +86,7 @@ backend/db/repositories/dealers_repo.py  qmark_placeholder  7
 backend/db/repositories/dealers_repo.py  sqlite3_attr  2
 backend/db/repositories/grid_cards_repo.py  import_sqlite3  1
 backend/db/repositories/grid_cards_repo.py  qmark_placeholder  2
-backend/db/repositories/grid_cards_repo.py  sqlite3_attr  4
+backend/db/repositories/grid_cards_repo.py  sqlite3_attr  1
 backend/db/repositories/hidden_dealers_repo.py  qmark_placeholder  7
 backend/db/repositories/listings_repo.py  import_sqlite3  1
 backend/db/repositories/listings_repo.py  sqlite3_attr  2

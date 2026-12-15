@@ -234,9 +234,11 @@ def listings_page(*, listings_poll_ms: int = 0):
     geo_default = _listings_geo_default(zip_code, radius, geo_kwargs)
     ssr_page = None
     if search_started and not search_ran and sql_kwargs.get("zip_code"):
+        # The area the template and the client will load: the URL's ZIP and radius, else the
+        # remembered (session) ones (geo_default), which is not always what sql_kwargs holds.
         ssr_page = _server_page_of_cards(
-            str(sql_kwargs.get("zip_code") or ""),
-            sql_kwargs.get("radius_miles"),
+            str(geo_default.get("zip") or sql_kwargs.get("zip_code") or ""),
+            geo_default.get("radius") if geo_default.get("zip") else sql_kwargs.get("radius_miles"),
             tuple(hidden_dealer_ids),
             active,
             options,
@@ -282,9 +284,10 @@ def _server_page_of_cards(
     """The requested page of cards for the document itself, or None (client renders).
 
     From an area body that is already cached (see ``listings_api.cached_scope_for_page``) or,
-    for an unfiltered first page, straight from the card store. Either way the document
-    never waits for an area build, so its TTFB stays independent of how many cars the area
-    or the fleet holds."""
+    for an unfiltered first page, straight from the card store (``build_page_from_store``,
+    through the page endpoint's cache and per-address budget). Either way the document never
+    waits for an area build; the store path costs a few indexed queries that read the sort
+    key of the area's cars (tens of milliseconds for a metro, more for a 250 mi radius)."""
     from backend.listings.ssr_grid import (
         active_chips,
         build_page,

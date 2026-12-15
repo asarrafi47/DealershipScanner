@@ -397,6 +397,7 @@ _FLAG_RESETS: tuple[tuple[str, str, str], ...] = (
     ("backend.utils.market_price", "_cohort_cache", "clear"),
     ("backend.db.repositories.data_quality_repo", "_incomplete_index_snapshot_cache", "none"),
     ("backend.routes.listings_api", "_cars_scope_cache", "clear"),
+    ("backend.routes.listings_api", "_page_cache", "clear"),  # first-page answers, keyed by grid_scope_token
     ("backend.routes.dealership_page", "_dealer_cards_cache", "clear"),
     ("backend.routes.home_dashboard", "_reco_cache", "clear"),
     ("backend.routes.home_dashboard", "_lists_cache", "clear"),
@@ -418,6 +419,8 @@ _SWEEP_REVIEWED: dict[str, str] = {
     "backend.auth.session._DEV_OPERATOR_CACHE_S": "constant",
     "backend.auth.phone.session_epoch._CACHE_MAX_ENTRIES": "constant",
     "backend.routes.ai_narrate_bp._cache_lock": "lock",
+    "backend.routes.listings_api._PAGE_CACHE_MAX": "constant",
+    "backend.routes.listings_api._page_cache_lock": "lock",
     "backend.utils.guarded_fetch._VET_CACHE": "vetted host addresses (wall-clock TTL), no DB; cleared per test by the conftest autouse fixture",
     "backend.utils.guarded_fetch._VET_CACHE_LOCK": "lock",
     "backend.utils.guarded_fetch._VET_CACHE_MAX": "constant",

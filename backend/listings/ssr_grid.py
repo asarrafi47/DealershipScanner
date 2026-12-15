@@ -12,8 +12,8 @@ Cost model (the TTFB must not grow with the inventory):
   ``backend/routes/listings_api.py``, keyed by ZIP, snapped radius and hidden dealers),
   in the same order (the card store's ``(sort_bucket, sort_price, id)``, which is what
   the client's default "Best match" sort reproduces). Nothing here builds an area: when
-  the body is not cached the page renders as before and one background build is started,
-  which the client's own ``/api/listings/cars`` request then joins.
+  the body is not cached one background build is started, which the client's own
+  ``/api/listings/cars`` request then joins (and see "Cold area" below for what renders).
 * Each cached body carries a compact :class:`ScopeIndex` (built with the body, ~50 bytes
   per car): ids, distances and dictionary-coded facet columns. A request filters that
   index (no JSON parsing) and reads only the page's cards from ``listings_grid_cards``
@@ -21,6 +21,12 @@ Cost model (the TTFB must not grow with the inventory):
 * Filters the index cannot answer exactly like the client (colours, packages, dealer
   subset, inventory condition, CPO only, a non-default sort) skip the server page: the
   client renders it as before.
+
+Cold area (2026-12): with no body cached, an UNFILTERED view still gets its page, from the
+card store itself (:func:`build_page_from_store` -> ``cards_page_near``: a few ordered,
+LIMITed queries that read the sort key of the area's cars, not their JSON), through the
+page endpoint's cache and per-address budget. A filtered view on a cold area renders on the
+client as before. The query is O(cars in the area) in the database, not O(page).
 """
 
 from __future__ import annotations
@@ -343,49 +349,58 @@ def build_page_from_store(
     """The requested page of an UNFILTERED area, straight from the card store.
 
     Same page, total and links :func:`build_page` gives from a cached area body, but it
-    needs no area body at all: the first page of a metro costs one ordered, LIMITed query
-    (``cards_page_near``), so a cold area (no body cached, or one behind the data token for
-    longer than it may be served) no longer holds the document's first cars back for the
-    1-14 s a full area build takes. None when the store cannot answer exactly (then the
-    client renders the page as it always did)."""
-    from backend.db.repositories.grid_cards_repo import cards_page_near
+    needs no area body at all: the first page of a metro costs a few ordered, LIMITed
+    queries (``cards_page_near``), so a cold area (no body cached, or one behind the data
+    token for longer than it may be served) no longer holds the document's first cars back
+    for the 1-14 s a full area build takes. It goes through the page endpoint's
+    ``store_page_answer``, so it shares that endpoint's page cache and per-address budget
+    (the document is not a way around either). None when the store cannot answer exactly,
+    the budget is spent or the area has no cars in the store: the client then renders the
+    page as it always did."""
+    from backend.routes.listings_api import store_page_answer
 
     pp = per_page(args)
     page = page_number(args)
-    ox, oy, rad = float(origin[0]), float(origin[1]), float(radius)
+    rad = float(radius)
+    org = (float(origin[0]), float(origin[1]))
 
-    def fetch(pg: int):
-        return cards_page_near(ox, oy, rad, offset=(pg - 1) * pp, limit=pp, exclude_dealer_ids=hidden)
+    def fetch(pg: int) -> dict | str:
+        ans = store_page_answer(zip_for_url, org, rad, hidden, pg, pp)
+        if ans.status != "ok":
+            return ans.status
+        try:
+            data = json.loads(ans.body)
+        except ValueError:
+            return "unavailable"
+        return data if isinstance(data, dict) else "unavailable"
 
-    res = fetch(page)
-    if res is None and page > 1:
+    cur = fetch(page)
+    if cur == "unavailable" and page > 1:
         # Past the store's page window (?page=999): the first page tells the area's size, and
         # the client clamps to the last page, so do the same when that page is in the window.
         probe = fetch(1)
-        if probe is not None and probe.total:
-            last = max(1, math.ceil(probe.total / pp))
+        if isinstance(probe, dict) and probe.get("count"):
+            last = max(1, math.ceil(int(probe["count"]) / pp))
             if page > last:
                 page = last
-                res = fetch(page)
-    if res is None or not res.total:
-        # No store cards in the area (an empty or still-unbuilt store): the old path rendered
-        # no server page either, and "0 cars" must come from the real body, not from here.
+                cur = fetch(page)
+    if not isinstance(cur, dict) or not cur.get("count"):
+        # An empty answer says nothing about the area (the store may just be empty): "0 cars"
+        # must come from the real body, not from here.
         return None
-    total = res.total
+    total = int(cur["count"])
     total_pages = max(1, math.ceil(total / pp))
     if page > total_pages:  # ?page=999 inside the window: clamp like the client pager
         page = total_pages
-        res = fetch(page)
-        if res is None:
+        cur = fetch(page)
+        if not isinstance(cur, dict):
             return None
-    cards = []
-    for raw in res.cards_json():
-        try:
-            card = json.loads(raw)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(card, dict):
-            cards.append(card_view(card, zip_for_url))
+    cars = [c for c in (cur.get("cars") or []) if isinstance(c, dict)]
+    if len(cars) < min(pp, total - (page - 1) * pp):
+        # A short page (cars still without a card, a card that moved meanwhile): the document
+        # would claim "1-24 of N" over fewer cards, so leave the grid to the client.
+        return None
+    cards = [card_view(c, zip_for_url) for c in cars]
     return {
         "cards": cards,
         "total": total,

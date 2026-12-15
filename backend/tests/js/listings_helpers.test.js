@@ -206,6 +206,8 @@ test("plainAreaView: only the unfiltered, default-sorted area may show a provisi
     no({ validZip: false });
     no({ dealerScope: true });
     no({ dealerSubset: true });
+    no({ hiddenDealers: true });
+    assert.equal(D.plainAreaView(Object.assign(PLAIN_VIEW(), { hiddenDealers: false })), true);
     no({ query: "red mustang" });
     no({ sortMode: "price_asc" });
     no({ sortMode: "deal" });
@@ -224,4 +226,38 @@ test("plainAreaView: only the unfiltered, default-sorted area may show a provisi
     delete odd.pkgs;
     no({ facets: odd });
     assert.equal(D.plainAreaView(null), false);
+});
+
+const SIG_VIEW = () => ({
+    scope: "28202|50", query: "", sortMode: "relevance", perPage: 24,
+    dealerSubset: [], facets: PLAIN_FACETS(),
+});
+
+test("areaViewSignature: equal exactly when the same page of cars would be drawn", () => {
+    const D = dsl();
+    const base = D.areaViewSignature(SIG_VIEW());
+    assert.equal(typeof base, "string");
+    assert.equal(D.areaViewSignature(SIG_VIEW()), base);
+    // whitespace around the search text and an unset sort are not a change of view
+    assert.equal(D.areaViewSignature(Object.assign(SIG_VIEW(), { query: "  " })), base);
+    assert.equal(D.areaViewSignature(Object.assign(SIG_VIEW(), { sortMode: "" })), base);
+    // the order the dealer ids were picked in is not a change either
+    const two = (ids) => D.areaViewSignature(Object.assign(SIG_VIEW(), { dealerSubset: ids }));
+    assert.equal(two([3, 11]), two(["11", "3"]));
+
+    const differs = (patch) =>
+        assert.notEqual(D.areaViewSignature(Object.assign(SIG_VIEW(), patch)), base, JSON.stringify(patch));
+    differs({ scope: "28202|100" });
+    differs({ scope: "90210|50" });
+    differs({ scope: "" });
+    differs({ query: "mustang" });
+    differs({ sortMode: "price_asc" });
+    differs({ perPage: 48 });
+    differs({ dealerSubset: [3] });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { makesFilter: ["Ford"] }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: 30000 }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: NaN }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { cpoOnly: true }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { inventoryCondition: "used" }) });
+    assert.equal(D.areaViewSignature(null), "");
 });

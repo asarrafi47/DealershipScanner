@@ -10,7 +10,11 @@ with one ordered, LIMITed query, and ``GET /api/listings/page`` and the server-r
 What is pinned here: the page is the SAME slice of the SAME area the body serves (cars, order,
 distances, total) for every page size and page, with hidden dealers, the dealer_url fallback and
 the incomplete index; it never builds an area; it falls back (None) whenever it could not answer
-exactly; and its HTTP shape and caching.
+exactly (a thin card store, a window past the cap, a page whose cards keep moving); its HTTP shape
+and caching; and that the /listings document goes through the same cache and miss budget.
+
+Seeding goes through the inventory connection with plain formatted statements (this file adds no
+SQLite construct to the frozen list in sqlite_allowlist.txt).
 """
 
 from __future__ import annotations
@@ -18,7 +22,6 @@ from __future__ import annotations
 import gzip
 import json
 import re
-import sqlite3
 
 import pytest
 
@@ -31,30 +34,43 @@ ORIGIN = (33.55, -117.64)
 N_CARS = 130  # ~78 in range: two pages even at 48, with price ties and unpriced cars
 
 
-def _seed(inv, *, n=N_CARS):
-    conn = sqlite3.connect(str(inv.path))
+def _run(inv, *statements):
+    """Plain statements on the inventory connection (values are fixed test constants)."""
+    conn = inv.get_conn()
     try:
-        for rid, (lat, lon), host in (
-            (1, NEAR, "near-motors"),
-            (2, MID, "mid-motors"),
-            (3, FAR, "far-motors"),
-        ):
-            conn.execute(
-                "INSERT INTO dealerships (id, name, website_url, city, state, latitude, longitude, is_active) "
-                "VALUES (?, ?, ?, 'X', 'CA', ?, ?, 1)",
-                (rid, host, f"https://{host}.test", lat, lon),
-            )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS dealer_geopoints (dealer_url TEXT PRIMARY KEY, dealer_name TEXT, "
-            "lat REAL, lon REAL, zip_code TEXT, city TEXT, state TEXT, geocode_source TEXT, geocoded_at TEXT)"
-        )
-        conn.execute(
-            "INSERT INTO dealer_geopoints (dealer_url, lat, lon) VALUES (?, ?, ?)",
-            ("https://geo-only.test", NEAR[0] + 0.02, NEAR[1]),
-        )
+        for sql in statements:
+            conn.execute(sql)
         conn.commit()
     finally:
         conn.close()
+
+
+def _ids(inv, where):
+    conn = inv.get_conn()
+    try:
+        return {int(r[0]) for r in conn.execute(f"SELECT id FROM cars WHERE {where}").fetchall()}
+    finally:
+        conn.close()
+
+
+def _seed(inv, *, n=N_CARS):
+    for rid, (lat, lon), host in (
+        (1, NEAR, "near-motors"),
+        (2, MID, "mid-motors"),
+        (3, FAR, "far-motors"),
+    ):
+        _run(
+            inv,
+            "INSERT INTO dealerships (id, name, website_url, city, state, latitude, longitude, is_active) "
+            f"VALUES ({rid}, '{host}', 'https://{host}.test', 'X', 'CA', {lat!r}, {lon!r}, 1)",
+        )
+    _run(
+        inv,
+        "CREATE TABLE IF NOT EXISTS dealer_geopoints (dealer_url TEXT PRIMARY KEY, dealer_name TEXT, "
+        "lat REAL, lon REAL, zip_code TEXT, city TEXT, state TEXT, geocode_source TEXT, geocoded_at TEXT)",
+        "INSERT INTO dealer_geopoints (dealer_url, lat, lon) "
+        f"VALUES ('https://geo-only.test', {NEAR[0] + 0.02!r}, {NEAR[1]!r})",
+    )
     dealers = (
         ("near-motors", 1),
         ("mid-motors", 2),
@@ -220,14 +236,79 @@ def test_it_declines_what_it_cannot_answer_exactly(area, monkeypatch):
     assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
 
 
-def test_a_car_with_no_stored_card_is_not_paged_until_the_body_builds_it(area):
-    """The page reads the store; the whole-area build is what fills it. With an empty store
-    the page is empty (total 0) and callers treat that as "no first page", not as "no cars"."""
+def test_an_empty_or_thin_card_store_is_declined_not_served_as_a_short_area(area):
+    """The page reads the store; the whole-area build is what fills it. A store that lacks many
+    of the area's cars cannot describe it (its total would be short, its first page would skip
+    cars), so the caller gets None and waits for the body, which builds them."""
     from backend.db.repositories import grid_cards_repo as gc
 
     gc.ensure_grid_cards_table()
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
+
+    body = _fill_store()
+    ids = [json.loads(c)["id"] for c in body.cards_json()]
+    over = gc._PAGE_MISSING_MIN + 1
+    gone = ", ".join(str(i) for i in ids[:over])
+    _run(area, f"DELETE FROM listings_grid_cards WHERE car_id IN ({gone})")
+    assert len(ids) // gc._PAGE_MISSING_SHARE < over
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
+
+
+def test_a_small_area_missing_most_of_its_cards_is_declined(area):
+    """The 20-car allowance must not describe a 26-car area whose cards are mostly absent."""
+    from backend.db.repositories import grid_cards_repo as gc
+
+    ids = [json.loads(c)["id"] for c in _fill_store().cards_json()]
+    # radius 10 holds near-motors + geo-only; hiding geo-only leaves near-motors' 26 cars
+    hidden = ("geo-only-test",)
+    small = gc.cards_near(ORIGIN[0], ORIGIN[1], 10.0, exclude_dealer_ids=hidden)
+    small_ids = [json.loads(c)["id"] for c in small.cards_json()]
+    assert 20 < len(small_ids) < 40
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 10.0, offset=0, limit=24, exclude_dealer_ids=hidden) is not None
+    gone = ", ".join(str(i) for i in small_ids[: len(small_ids) // 2 + 2])
+    _run(area, f"DELETE FROM listings_grid_cards WHERE car_id IN ({gone})")
+    assert len(small_ids) // 2 + 2 <= gc._PAGE_MISSING_MIN  # under the flat allowance, over half the area
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 10.0, offset=0, limit=24, exclude_dealer_ids=hidden) is None
+    assert ids  # the rest of the store is untouched
+
+
+def test_a_page_that_comes_back_short_is_read_again_then_declined(area, monkeypatch):
+    from backend.db.repositories import grid_cards_repo as gc
+
+    _fill_store()
+    real = gc._resolve
+    drops = []
+
+    def drop_one(cands, ctx, **kw):
+        res = real(cands, ctx, **kw)
+        if len(drops) < drop_one.limit and res.entries:
+            drops.append(1)
+            res.entries = res.entries[:-1]
+        return res
+
+    monkeypatch.setattr(gc, "_resolve", drop_one)
+    drop_one.limit = 1  # a car vanished once: the second read is whole
     got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
-    assert got is not None and got.total == 0 and got.entries == []
+    assert got is not None and len(got.entries) == 24 and len(drops) == 1
+    drops.clear()
+    drop_one.limit = 5  # it keeps coming back short: the body's job
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
+
+
+def test_a_few_cars_without_a_card_are_counted_in_the_total_and_marked(area):
+    """New arrivals between builder runs have no card yet: the total still counts them (as the
+    body will), the page shows the next cars in order, and the page says it is incomplete."""
+    from backend.db.repositories import grid_cards_repo as gc
+
+    body = _fill_store()
+    ids = [json.loads(c)["id"] for c in body.cards_json()]
+    gone = ids[:3]
+    _run(area, f"DELETE FROM listings_grid_cards WHERE car_id IN ({', '.join(str(i) for i in gone)})")
+    got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert got is not None
+    assert got.total == len(ids)
+    assert got.missing_cards == 3
+    assert [json.loads(c)["id"] for c in got.cards_json()] == ids[3:27]
 
 
 def test_a_stale_stored_card_is_refreshed_like_the_body_does(area):
@@ -235,16 +316,67 @@ def test_a_stale_stored_card_is_refreshed_like_the_body_does(area):
 
     body = _fill_store()
     victim = json.loads(body.cards_json()[0])["id"]
-    conn = sqlite3.connect(str(area.path))
-    try:
-        conn.execute("UPDATE cars SET mileage = 4242 WHERE id = ?", (victim,))
-        conn.commit()
-    finally:
-        conn.close()
-    fresh_body = gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)
+    _run(area, f"UPDATE cars SET mileage = 4242 WHERE id = {int(victim)}")
     got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=100)
+    fresh_body = gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)
     assert got.cards_json() == fresh_body.cards_json()
     assert any(json.loads(c)["id"] == victim and json.loads(c)["mileage"] == 4242 for c in got.cards_json())
+
+
+def test_a_price_change_on_the_page_moves_the_car_where_the_body_puts_it(area):
+    """A card rebuilt for the page can sort elsewhere than its stored key said: the page is read
+    again from the rewritten store, so the first page is exactly the body's first page."""
+    from backend.db.repositories import grid_cards_repo as gc
+
+    body = _fill_store()
+    first_ids = [json.loads(c)["id"] for c in body.cards_json()]
+    victim = first_ids[0]
+    _run(area, f"UPDATE cars SET price = 99999 WHERE id = {int(victim)}")
+    got = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert got is not None
+    fresh_body = gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)
+    assert got.cards_json() == fresh_body.cards_json()[:24]
+    assert victim not in [json.loads(c)["id"] for c in got.cards_json()]
+
+
+def test_a_stale_card_outside_the_page_is_seen_once_the_area_has_been_built(area):
+    """The known window (documented on cards_page_near): a car far down the order whose price
+    dropped since its card was stored ranks higher in the body than in the page, until the next
+    area build (or the builder) rewrites its card. Pinned so a change to it is deliberate."""
+    from backend.db.repositories import grid_cards_repo as gc
+
+    body = _fill_store()
+    ids = [json.loads(c)["id"] for c in body.cards_json()]
+    conn = area.get_conn()
+    try:
+        bucket = {int(r[0]): int(r[1]) for r in conn.execute("SELECT car_id, sort_bucket FROM listings_grid_cards").fetchall()}
+    finally:
+        conn.close()
+    # the last priced car in the first car's relevance bucket: far down the order, and a price
+    # of 5000 (the rest start at 15000) puts it at the very top of that bucket
+    victim = [i for i in ids if bucket[i] == bucket[ids[0]]][-1]
+    assert ids.index(victim) > 24
+    _run(area, f"UPDATE cars SET price = 5000 WHERE id = {int(victim)}")
+    before = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert victim not in [json.loads(c)["id"] for c in before.cards_json()]
+    gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)  # the body rebuilds (and stores) the card
+    after = gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24)
+    assert json.loads(after.cards_json()[0])["id"] == victim
+
+
+def test_a_page_whose_cards_keep_moving_is_declined(area, monkeypatch):
+    from backend.db.repositories import grid_cards_repo as gc
+
+    _fill_store()
+    calls = []
+
+    def always_drifting(*a, **k):
+        calls.append(1)
+        return gc.PageResult(), True
+
+    monkeypatch.setattr(gc, "_page_once", always_drifting)
+    assert gc.cards_page_near(ORIGIN[0], ORIGIN[1], 50.0, offset=0, limit=24) is None
+    assert len(calls) == 2  # one retry, then the body's job
 
 
 def test_page_never_runs_a_whole_area_build(area, monkeypatch):
@@ -264,7 +396,6 @@ def test_page_never_runs_a_whole_area_build(area, monkeypatch):
 
 
 def test_api_page_is_the_matching_slice_of_the_cars_api(area, client):
-    full = _json(client.get("/api/listings/cars?zip=92694&radius=50", headers={"Accept-Encoding": "gzip"}))
     full = _json(client.get("/api/listings/cars?zip=92694&radius=50", headers={"Accept-Encoding": "gzip"}))
     for page, pp in ((1, 24), (2, 24), (3, 24), (1, 12), (2, 48)):
         r = client.get(f"/api/listings/page?zip=92694&radius=50&page={page}&per_page={pp}")
@@ -314,45 +445,89 @@ def test_api_page_cache_headers_and_etag(area, client):
     assert client.get("/api/listings/page?zip=92694&radius=25", headers={"If-None-Match": etag}).status_code == 200
 
 
-def test_api_page_for_a_signed_in_user_or_a_session_area_is_never_shared_cached(area, client, monkeypatch):
+def test_api_page_for_a_user_with_hidden_dealers_is_never_shared_cached(area, client, monkeypatch):
     from backend.routes import listings_api
 
     _fill_store()
-
     monkeypatch.setattr(listings_api, "hidden_dealer_ids_for_user", lambda _uid: {"near-motors-test"})
     r = client.get("/api/listings/page?zip=92694&radius=50")
     d = _json(r)
     assert r.headers["Cache-Control"] == "private, no-cache"
     assert "Cookie" in r.headers["Vary"]
     assert d["cars"] and not [c for c in d["cars"] if c["dealer_id"] == "near-motors-test"]
-    monkeypatch.undo()
 
-    # The session's remembered area (no ZIP on the URL) depends on the cookie too.
-    with client.session_transaction() as s:
-        s["listings_geo_zip"] = "92694"
-        s["listings_geo_radius"] = 50
-    from backend.listings.geo_session import listings_geo_kwargs_from_session
 
+def test_api_page_for_the_sessions_remembered_area_is_never_shared_cached(area, client):
+    """No ZIP on the URL: the answer depends on the cookie's remembered area, so a shared cache
+    must not keep it."""
+    from backend.listings.geo_session import LISTINGS_GEO_RADIUS_SESSION_KEY, LISTINGS_GEO_ZIP_SESSION_KEY
+
+    _fill_store()
     with client.session_transaction() as s:
-        remembered = listings_geo_kwargs_from_session(s)
-    if remembered.get("zip_code"):
-        r = client.get("/api/listings/page")
-        assert r.status_code == 200 and r.headers["Cache-Control"] == "private, no-cache"
+        s[LISTINGS_GEO_ZIP_SESSION_KEY] = "92694"
+        s[LISTINGS_GEO_RADIUS_SESSION_KEY] = 50.0
+    r = client.get("/api/listings/page")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.headers["Cache-Control"] == "private, no-cache"
+    assert "Cookie" in r.headers["Vary"]
+    d = _json(r)
+    assert (d["zip"], d["radius"]) == ("92694", 50.0) and d["cars"]
+    # The same area asked for by URL is shareable.
+    r = client.get("/api/listings/page?zip=92694&radius=50")
+    assert r.headers["Cache-Control"].startswith("public")
 
 
 def test_api_page_is_answered_from_a_memory_cache_until_the_data_moves(area, client, monkeypatch):
     from backend.db.repositories import grid_cards_repo as gc
 
     _fill_store()
+    monkeypatch.setattr(gc, "grid_scope_token", lambda: "t1")
     first = client.get("/api/listings/page?zip=92694&radius=50")
     assert first.status_code == 200
+    real = gc.cards_page_near
+    calls = []
 
-    def boom(*_a, **_k):
-        raise AssertionError("second identical request must not query")
+    def counting(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
 
-    monkeypatch.setattr(gc, "cards_page_near", boom)
+    monkeypatch.setattr(gc, "cards_page_near", counting)
     again = client.get("/api/listings/page?zip=92694&radius=50")
     assert again.status_code == 200 and again.get_data() == first.get_data()
+    assert calls == []  # same data token: no query
+
+    # A scan write moves the token: the page is read again, and what changed shows.
+    victim = _json(first)["cars"][0]["id"]
+    _run(area, f"UPDATE cars SET mileage = 4343 WHERE id = {int(victim)}")
+    monkeypatch.setattr(gc, "grid_scope_token", lambda: "t2")
+    moved = client.get("/api/listings/page?zip=92694&radius=50")
+    assert calls == [1]
+    assert moved.headers["ETag"] != first.headers["ETag"]
+    assert [c for c in _json(moved)["cars"] if c["id"] == victim][0]["mileage"] == 4343
+
+
+def test_api_page_with_cars_still_missing_their_card_is_never_kept(area, client, monkeypatch):
+    from backend.db.repositories import grid_cards_repo as gc
+
+    ids = [json.loads(c)["id"] for c in _fill_store().cards_json()]
+    _run(area, f"DELETE FROM listings_grid_cards WHERE car_id IN ({', '.join(str(i) for i in ids[:2])})")
+    monkeypatch.setattr(gc, "grid_scope_token", lambda: "t1")
+    r = client.get("/api/listings/page?zip=92694&radius=50")
+    d = _json(r)
+    assert r.status_code == 200 and d["partial"] is True and d["count"] == len(ids)
+    assert r.headers["X-Listings-Partial"] == "1"
+    assert r.headers["Cache-Control"] == "public, no-cache"  # a shared cache must revalidate
+    # Not in the memory cache either: once the store is whole, the next request shows it.
+    gc.cards_near(ORIGIN[0], ORIGIN[1], 50.0)
+    healed = _json(client.get("/api/listings/page?zip=92694&radius=50"))
+    assert healed["partial"] is False and [c["id"] for c in healed["cars"]] == ids[:24]
+
+
+def test_api_page_with_an_empty_store_says_503_and_is_never_kept(area, client):
+    r = client.get("/api/listings/page?zip=92694&radius=50")
+    assert r.status_code == 503
+    _fill_store()
+    assert client.get("/api/listings/page?zip=92694&radius=50").status_code == 200
 
 
 def test_api_page_never_builds_the_area(area, client, monkeypatch):
@@ -382,15 +557,50 @@ def test_api_page_says_503_when_the_store_cannot_answer(area, client, monkeypatc
 
 def test_api_page_misses_are_rate_limited_per_ip_but_hits_are_not(area, client, monkeypatch):
     from backend.config import Config
-    from backend.utils import ip_rate_limit
 
     _fill_store()
-    ip_rate_limit._events.clear()  # earlier tests' page requests share this IP's window
     monkeypatch.setattr(Config, "RATE_LIMIT_LISTINGS_PAGE_PER_MIN", 2)
-    codes = [client.get(f"/api/listings/page?zip=92694&radius=50&page={p}").status_code for p in (1, 2, 3, 4)]
-    assert codes[:2] == [200, 200] and 429 in codes[2:]
+    resps = [client.get(f"/api/listings/page?zip=92694&radius=50&page={p}") for p in (1, 2, 3, 4)]
+    assert [r.status_code for r in resps] == [200, 200, 429, 429]
+    assert resps[2].headers["Retry-After"] == "30"
+    assert resps[2].get_json() == {"ok": False, "error": "rate_limited"}
     # A page already in the memory cache costs no budget.
     assert client.get("/api/listings/page?zip=92694&radius=50&page=1").status_code == 200
+
+
+def test_concurrent_misses_for_one_page_run_one_query(area, monkeypatch):
+    """Visitors from many addresses opening the same cold area together share one store query."""
+    import threading
+    import time
+
+    from backend.db.repositories import grid_cards_repo as gc
+    from backend.main import app
+    from backend.routes import listings_api
+
+    _fill_store()
+    real = gc.cards_page_near
+    calls = []
+
+    def slow(*a, **k):
+        calls.append(1)
+        time.sleep(0.3)
+        return real(*a, **k)
+
+    monkeypatch.setattr(gc, "cards_page_near", slow)
+    out = []
+
+    def one():
+        with app.test_request_context("/"):
+            out.append(listings_api.store_page_answer("92694", ORIGIN, 50.0, (), 1, 24))
+
+    threads = [threading.Thread(target=one) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1
+    assert [a.status for a in out] == ["ok"] * 4
+    assert len({a.etag for a in out}) == 1
 
 
 # ── the /listings document ─────────────────────────────────────────────
@@ -424,6 +634,81 @@ def test_a_cold_area_document_carries_its_first_page_without_building_the_area(a
     assert 'rel="next"' not in last
 
 
+def test_the_document_shares_the_page_cache_with_the_endpoint(area, client, monkeypatch):
+    from backend.db.repositories import grid_cards_repo as gc
+    from backend.routes import listings_api
+
+    _fill_store()
+    listings_api.clear_cars_scope_cache()
+    monkeypatch.setattr(gc, "grid_scope_token", lambda: "t1")
+    api = _json(client.get("/api/listings/page?zip=92694&radius=50"))
+
+    def boom(*_a, **_k):
+        raise AssertionError("the page was asked for again")
+
+    monkeypatch.setattr(gc, "cards_page_near", boom)
+    html = client.get("/listings?zip_code=92694&radius=50").get_data(as_text=True)
+    assert _card_ids(html) == [c["id"] for c in api["cars"]]
+
+
+def test_the_document_spends_the_same_per_address_budget_as_the_endpoint(area, client, monkeypatch):
+    from backend.config import Config
+    from backend.routes import listings_api
+
+    _fill_store()
+    listings_api.clear_cars_scope_cache()
+    monkeypatch.setattr(Config, "RATE_LIMIT_LISTINGS_PAGE_PER_MIN", 1)
+    first = client.get("/listings?zip_code=92694&radius=50").get_data(as_text=True)
+    assert _card_ids(first)  # the first miss is served
+    # A different page is another miss: over budget, so the document carries no server page
+    # (the client loads the area itself) instead of hammering the store.
+    second = client.get("/listings?zip_code=92694&radius=50&page=2")
+    assert second.status_code == 200
+    assert _card_ids(second.get_data(as_text=True)) == []
+    # ... and the endpoint is over budget for that address too.
+    assert client.get("/api/listings/page?zip=92694&radius=50&page=3").status_code == 429
+    # A page already cached costs nothing, whoever asks.
+    assert _card_ids(client.get("/listings?zip_code=92694&radius=50").get_data(as_text=True))
+
+
+def test_the_document_page_is_for_the_area_the_client_will_load(area, client):
+    """No radius on the URL: the client loads the session's remembered radius, so the server
+    page must be drawn for that area, not for the default one."""
+    from backend.db.repositories import grid_cards_repo as gc
+    from backend.listings.geo_session import LISTINGS_GEO_RADIUS_SESSION_KEY, LISTINGS_GEO_ZIP_SESSION_KEY
+    from backend.routes import listings_api
+
+    n50 = len(_fill_store().entries)
+    n10 = len(gc.cards_near(ORIGIN[0], ORIGIN[1], 10.0).entries)
+    assert n10 < n50
+    listings_api.clear_cars_scope_cache()
+    with client.session_transaction() as s:
+        s[LISTINGS_GEO_ZIP_SESSION_KEY] = "92694"
+        s[LISTINGS_GEO_RADIUS_SESSION_KEY] = 10.0
+    html = client.get("/listings?zip_code=92694").get_data(as_text=True)
+    assert 'data-ssr="1"' in html
+    assert f"of {n10}" in html and f"of {n50}" not in html
+
+
+def test_a_short_page_is_not_drawn_by_the_document(area, client, monkeypatch):
+    """"1-24 of N" over fewer cards must not be server-rendered: the client draws it instead."""
+    from backend.routes import listings_api
+
+    _fill_store()
+    listings_api.clear_cars_scope_cache()
+    real = listings_api.store_page_answer
+
+    def short(*a, **k):
+        ans = real(*a, **k)
+        data = json.loads(ans.body)
+        data["cars"] = data["cars"][:5]
+        return listings_api.StorePageAnswer("ok", ans.etag, json.dumps(data).encode(), ans.volatile)
+
+    monkeypatch.setattr(listings_api, "store_page_answer", short)
+    html = client.get("/listings?zip_code=92694&radius=50").get_data(as_text=True)
+    assert _card_ids(html) == [] and 'data-ssr="1"' not in html
+
+
 def test_the_cold_document_page_equals_the_warm_body_page(area, client):
     from backend.routes import listings_api
 
@@ -450,11 +735,8 @@ def test_a_cold_document_with_hidden_dealers_leaves_them_out(area, client, monke
     html = client.get("/listings?zip_code=92694&radius=50").get_data(as_text=True)
     ids = _card_ids(html)
     assert ids
-    conn = sqlite3.connect(str(area.path))
-    try:
-        hidden = {r[0] for r in conn.execute("SELECT id FROM cars WHERE dealer_id = 'near-motors-test'")}
-    finally:
-        conn.close()
+    hidden = _ids(area, "dealer_id = 'near-motors-test'")
+    assert hidden
     assert not (set(ids) & hidden)
 
 
