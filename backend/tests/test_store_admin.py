@@ -61,7 +61,7 @@ def test_scope_admin_sees_all():
 
 def test_scope_dealer_staff_requires_predicate():
     sql, bind = invq._scope_sql({"role": "dealer_staff", "dealer_id": "", "dealership_registry_id": None})
-    assert sql == "0"
+    assert sql == "1 = 0"
 
 
 def test_scope_dealer_staff_by_id():

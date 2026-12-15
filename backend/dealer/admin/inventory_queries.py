@@ -41,7 +41,8 @@ def _scope_sql(profile: dict[str, Any]) -> tuple[str, tuple[Any, ...]]:
     """
     Return SQL predicate (no leading ``AND``) plus bind values for dealer scoping.
 
-    ``admin``: empty predicate. ``dealer_staff`` without dealer/registry: ``0`` (no rows).
+    ``admin``: empty predicate. ``dealer_staff`` without dealer/registry: ``1 = 0`` (no rows; a boolean
+    expression, because Postgres rejects a bare integer as a ``WHERE`` / ``AND`` operand).
     """
     role = (profile.get("role") or "dealer_staff").strip().lower()
     if role == "admin":
@@ -62,7 +63,7 @@ def _scope_sql(profile: dict[str, Any]) -> tuple[str, tuple[Any, ...]]:
         except (TypeError, ValueError):
             pass
     if not parts:
-        return "0", ()
+        return "1 = 0", ()
     if len(parts) == 1:
         return parts[0], tuple(vals)
     return "(" + " OR ".join(parts) + ")", tuple(vals)
@@ -177,7 +178,7 @@ def list_inventory_rows(
         where_parts.append(pred)
         params.extend(pred_bind)
 
-    where_sql = " AND ".join(where_parts) if where_parts else "1"
+    where_sql = " AND ".join(where_parts) if where_parts else "1 = 1"
 
     sort_map = {
         "price": "price",
