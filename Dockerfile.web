@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # System packages: fetch/TLS tools and build deps. No browser and none of
 # Chromium's system libraries (P3.8, D-SEC1 (a)).
