@@ -7,7 +7,6 @@ import os
 
 from backend.config import Config
 import secrets
-import sqlite3
 import time
 from urllib.parse import urlencode
 
@@ -17,6 +16,7 @@ from flask import Blueprint, redirect, request, session, url_for
 from backend.auth.oauth_link import Resolution, resolve_by_email
 from backend.db.users_db import (
     get_user_by_apple_sub,
+    is_integrity_error,
     save_apple_oauth_user,
     sync_env_admin_user_row,
     user_exists_by_username,
@@ -211,7 +211,10 @@ def _resolve_or_create_user(info: dict) -> Resolution:
         return Resolution(error=REGISTRATION_ADMIN_BLOCKED_MSG)
     try:
         uid = save_apple_oauth_user(username, email, apple_sub, role=ROLE_GENERAL)
-    except sqlite3.IntegrityError:
+    except Exception as ex:
+        # By class name: SQLCipher's IntegrityError is not a sqlite3.IntegrityError.
+        if not is_integrity_error(ex):
+            raise
         # A concurrent callback for the same sub may have created the row. Never
         # fall back to an email or username match here: that would log in to an
         # account without the verified-email check above.

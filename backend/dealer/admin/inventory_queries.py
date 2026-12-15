@@ -245,7 +245,8 @@ def export_inventory_rows(profile: dict[str, Any], *, limit: int = 5000) -> list
         f"""
         SELECT id, vin, stock_number, year, make, model, trim, condition, mileage, price, msrp,
                dealer_id, dealer_name, scraped_at, first_seen_at, last_price_change_at,
-               listing_active, data_quality_score, source_url, dealer_url
+               listing_active, data_quality_score, source_url, dealer_url,
+               gallery, exterior_color, interior_color, description, packages
         FROM cars
         WHERE {where_sql}
         ORDER BY dealer_id, make, model, vin

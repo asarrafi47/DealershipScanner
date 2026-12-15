@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 from collections import OrderedDict
 
 from flask import Blueprint, jsonify, request
@@ -52,6 +53,10 @@ def _client_ip() -> str:
 # and re-generates; unchanged cars return instantly without hitting the model.
 _CACHE_MAX = 2000
 _cache: "OrderedDict[tuple, str]" = OrderedDict()
+# The route runs on several gthreads: get + move_to_end and insert + evict must each be one
+# critical section, or a concurrent eviction between them makes move_to_end raise KeyError.
+# Never held across the model call.
+_cache_lock = threading.Lock()
 _CACHE_FIELDS = (
     "year", "make", "model", "trim", "body_style", "price", "msrp", "mileage",
     "exterior_color", "interior_color", "engine_description", "cylinders",
@@ -90,9 +95,11 @@ def narrate_car(car_id: int):
             row_dict = {k: row[k] for k in row.keys()}
 
         key = _cache_key(car_id, row_dict)
-        cached = _cache.get(key)
+        with _cache_lock:
+            cached = _cache.get(key)
+            if cached is not None:
+                _cache.move_to_end(key)
         if cached is not None:
-            _cache.move_to_end(key)
             return jsonify({"ok": True, "description": cached, "cached": True})
 
         # Only a cache miss calls the model, so only a cache miss is counted.
@@ -101,10 +108,11 @@ def narrate_car(car_id: int):
                 description = narrate_vehicle(row_dict)
         except ChatDenied as denied:
             return chat_web.denial_response(denied.denial)
-        _cache[key] = description
-        _cache.move_to_end(key)
-        while len(_cache) > _CACHE_MAX:
-            _cache.popitem(last=False)
+        with _cache_lock:
+            _cache[key] = description
+            _cache.move_to_end(key)
+            while len(_cache) > _CACHE_MAX:
+                _cache.popitem(last=False)
         return jsonify({"ok": True, "description": description})
     except Exception:  # noqa: BLE001 - surface as generic JSON 500
         # Log the detail server-side; never return the raw exception message to

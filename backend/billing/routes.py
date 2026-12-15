@@ -289,9 +289,14 @@ def premium_webhook():
             _log.info("premium revoked for user_id=%d (status=%s)", user_id, status)
         elif str((obj.get("metadata") or {}).get("premium") or "").strip() != "1":
             _log.info("premium renew ignored for user_id=%d: subscription metadata lacks premium=1", user_id)
-        elif str((obj.get("metadata") or {}).get("premium") or "").strip() != "1":
-            _log.info("premium renew ignored for user_id=%d: subscription metadata lacks premium=1", user_id)
         else:
+            # Same held-subscription rule as the revoke branch: an event for some OTHER live
+            # subscription of this user must not overwrite the held subscription id and plan
+            # (checkout.session.completed is what makes a newly bought subscription the held one).
+            held = str((get_user_billing_snapshot(user_id) or {}).get("premium_stripe_subscription_id") or "").strip()
+            if held and subscription_id and held != str(subscription_id):
+                _log.info("premium renew skipped for user_id=%d: sub %s is not the held sub", user_id, subscription_id)
+                return jsonify({"ok": True})
             md = obj.get("metadata") or {}
             plan_id = (md.get("plan_id") or "").strip().lower() or None
             grant_user_premium(

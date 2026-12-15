@@ -154,6 +154,45 @@ def record_search_event(
         _log.debug("record_search_event failed", exc_info=True)
 
 
+# The usage dashboard reads at most 365 days (``_since_sql``); rows older than the
+# retention window below are not read by anything.
+SEARCH_EVENTS_RETENTION_DAYS = 400
+
+
+def purge_old_search_events(
+    days: int = SEARCH_EVENTS_RETENTION_DAYS, batch: int = 5000
+) -> int:
+    """Delete ``search_events`` older than *days* (never fewer than 366), in batches.
+
+    One commit per batch keeps each write lock on ``users.db`` short. Returns the number
+    of rows deleted; never raises. Nothing schedules this yet: it is meant to be called
+    from a cron or post-scan step once the retention window is confirmed.
+    """
+    d = max(366, int(days))
+    size = max(1, int(batch))
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=d)).strftime("%Y-%m-%d %H:%M:%S")
+    total = 0
+    try:
+        conn = get_users_conn()
+        try:
+            while True:
+                cur = conn.execute(
+                    "DELETE FROM search_events WHERE id IN "
+                    "(SELECT id FROM search_events WHERE occurred_at < ? LIMIT ?)",
+                    (cutoff, size),
+                )
+                n = int(cur.rowcount or 0)
+                conn.commit()
+                total += n
+                if n < size:
+                    break
+        finally:
+            conn.close()
+    except Exception:
+        _log.warning("purge_old_search_events failed", exc_info=True)
+    return total
+
+
 def _audience_clause(audience: str) -> tuple[str, list[Any]]:
     a = (audience or _AUDIENCE_ALL).strip().lower()
     if a == _AUDIENCE_AUTH:

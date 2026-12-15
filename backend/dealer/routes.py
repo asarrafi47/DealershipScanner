@@ -33,6 +33,7 @@ from backend.db.users_db import (
     create_org,
     get_user_by_login,
     get_user_profile,
+    is_integrity_error,
     save_user,
     sync_env_admin_user_row,
     user_exists_by_email,
@@ -206,13 +207,18 @@ def _dealer_register_post(ip: str):
         return _register_page(error="Organization (dealership) name is required."), False
     try:
         org_id = create_org(org_name)
-    except sqlite3.IntegrityError:
-        return _register_page(error="That organization name is already in use."), False
     except ValueError as e:
         return _register_page(error=str(e)), False
+    except Exception as ex:
+        # By class name: SQLCipher's IntegrityError is not a sqlite3.IntegrityError.
+        if not is_integrity_error(ex):
+            raise
+        return _register_page(error="That organization name is already in use."), False
     try:
         uid = save_user(username, email, password, role=ROLE_DEALERSHIP_OWNER, org_id=org_id)
-    except sqlite3.IntegrityError:
+    except Exception as ex:
+        if not is_integrity_error(ex):
+            raise
         return _register_page(error="That username or email is already registered."), False
     from backend.auth.session import finalize_app_session as _finalize_app_session, post_login_redirect as _post_login_redirect  # noqa: PLC0415
     session.clear()
@@ -482,32 +488,22 @@ def inventory_update_vehicle(vehicle_id: int):
         return _refused_response()
     if not uid:
         abort(403)
-    if not ddb.get_vehicle(uid, vehicle_id):
+    current = ddb.get_vehicle(uid, vehicle_id)
+    if not current:
         abort(404)
 
-    def _opt_int(key: str) -> Any:
-        raw = (request.form.get(key) or "").strip()
-        if not raw:
-            return None
-        try:
-            return int(raw)
-        except ValueError:
-            return None
-
-    def _opt_float(key: str) -> Any:
-        raw = (request.form.get(key) or "").strip()
-        if not raw:
-            return None
-        try:
-            return float(raw)
-        except ValueError:
-            return None
-
     fields: dict[str, Any] = {}
+    cleared: list[str] = []
+    # title, make and model stay required (a blank is ignored). Every other field the form
+    # submits is clearable: a blank is an explicit "remove this value" and is stored as NULL
+    # (it used to be dropped, so a wrong price or trim could never be taken off a vehicle
+    # and the page still said "Vehicle updated."). A field absent from the form is untouched,
+    # and a non-numeric entry in a numeric field is ignored.
+    for k in ("title", "make", "model"):
+        v = (request.form.get(k) or "").strip()
+        if v:
+            fields[k] = v[:500]
     for k in (
-        "title",
-        "make",
-        "model",
         "trim",
         "transmission",
         "drivetrain",
@@ -519,28 +515,49 @@ def inventory_update_vehicle(vehicle_id: int):
         "stock_number",
         "notes",
     ):
+        if k not in request.form:
+            continue
         v = (request.form.get(k) or "").strip()
         if v:
             fields[k] = v[:2000] if k == "notes" else v[:500]
-    yi = _opt_int("year")
-    if yi is not None:
-        fields["year"] = yi
-    mi = _opt_int("mileage")
-    if mi is not None:
-        fields["mileage"] = mi
-    ci = _opt_int("cylinders")
-    if ci is not None:
-        fields["cylinders"] = ci
-    pr = _opt_float("price")
-    if pr is not None:
-        fields["price"] = pr
+        else:
+            fields[k] = None
+            cleared.append(k)
+    for k, parse in (("year", int), ("mileage", int), ("cylinders", int), ("price", float)):
+        if k not in request.form:
+            continue
+        raw = (request.form.get(k) or "").strip()
+        if not raw:
+            fields[k] = None
+            cleared.append(k)
+            continue
+        try:
+            fields[k] = parse(raw)
+        except ValueError:
+            continue
 
     if fields:
+        changed = any(current.get(k) != v for k, v in fields.items())
         ddb.update_vehicle_fields(uid, vehicle_id, fields)
-        from backend.dealer.portal_sync import sync_portal_vehicle_to_public_listings
+        from backend.dealer.portal_sync import (
+            SYNC_PUBLISHED,
+            clear_portal_vehicle_public_fields,
+            sync_portal_vehicle_to_public_listings,
+        )
 
-        _tell_sync_result(sync_portal_vehicle_to_public_listings(uid, ddb.get_vehicle(uid, vehicle_id) or {}))
-        flash("Vehicle updated.", "success")
+        vehicle = ddb.get_vehicle(uid, vehicle_id) or {}
+        result = sync_portal_vehicle_to_public_listings(uid, vehicle)
+        if cleared and result == SYNC_PUBLISHED:
+            # The public sync keeps a stored value when the incoming one is empty, so a value
+            # the seller just removed is cleared on the public row explicitly.
+            clear_portal_vehicle_public_fields(uid, str(vehicle.get("vin") or ""), cleared)
+        _tell_sync_result(result)
+        if changed:
+            flash("Vehicle updated.", "success")
+        else:
+            flash("No changes to save.", "info")
+    else:
+        flash("No changes to save.", "info")
     return redirect(url_for("dealer_portal.inventory_listings"))
 
 

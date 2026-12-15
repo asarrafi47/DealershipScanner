@@ -164,6 +164,12 @@ def link_cars_to_dealership_registry(
     Matches on ``dealer_url`` (normalized host / URL variants) and, when given, on
     ``dealer_id`` (same slug as ``dealers.json`` / ``scanner.js``), so links succeed even if
     URL text differs between Node insert and the registry row.
+
+    The host match is anchored (``dealer_url_like_patterns``), never a bare ``%host%``
+    substring: a brand-corporate row such as ``subaru.com`` must not claim every
+    ``*subaru.com`` rooftop's unstamped cars. A host that more than one active registry row
+    sits on (``shared_registry_hosts``) says nothing about which store a car belongs to, so
+    for those only the ``dealer_id`` slug links cars.
     """
     if not website_url or not registry_id:
         return 0
@@ -181,15 +187,29 @@ def link_cars_to_dealership_registry(
     total = 0
     with db_conn() as conn:
         cursor = conn.cursor()
+        shared_host = False
         if host:
+            from backend.listings.dealer_registry_match import (
+                dealer_url_like_patterns,
+                shared_registry_hosts,
+            )
+
+            shared_host = host in shared_registry_hosts(conn)
+        if shared_host:
+            # Sister stores share this host (and often the bare-host ``dealer_url``), so a
+            # URL match cannot tell them apart; the dealer_id branch below is the link.
+            pass
+        elif host:
+            patterns = dealer_url_like_patterns(host)
+            like_where = " OR ".join("LOWER(COALESCE(dealer_url, '')) LIKE ?" for _ in patterns)
             cursor.execute(
-                """
+                f"""
                 UPDATE cars
                 SET dealership_registry_id = ?
                 WHERE dealership_registry_id IS NULL
                   AND (
                     LOWER(TRIM(dealer_url)) IN (?, ?, ?)
-                    OR LOWER(dealer_url) LIKE ?
+                    OR {like_where}
                   )
                 """,
                 (
@@ -197,9 +217,10 @@ def link_cars_to_dealership_registry(
                     w_lower,
                     base_lower,
                     base_slash_lower,
-                    f"%{host}%",
+                    *patterns,
                 ),
             )
+            total += cursor.rowcount
         else:
             cursor.execute(
                 """
@@ -210,7 +231,7 @@ def link_cars_to_dealership_registry(
                 """,
                 (registry_id, w_lower, base_lower),
             )
-        total += cursor.rowcount
+            total += cursor.rowcount
         if did:
             cursor.execute(
                 """
