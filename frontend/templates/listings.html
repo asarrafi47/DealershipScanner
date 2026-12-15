@@ -463,10 +463,12 @@
                         </div>
                     </div>
                     {% from "_listings_ssr_card.html" import ssr_card %}
-                    {# Server-rendered page of cards (crawlers, no-JS, first paint) when the
-                       area body is already cached; main.js keeps it on screen while it loads
-                       the area, then renders the same page itself. #}
-                    <div class="results-grid" id="results-grid"{% if ssr_page and ssr_page.cards %} data-ssr="1"{% endif %}>
+                    {# Server-rendered page of cards (crawlers, no-JS, first paint): from the
+                       cached area body, or, for an unfiltered view on a cold area, straight
+                       from the card store. main.js keeps it on screen while it loads the
+                       area (as long as the filters, ZIP and radius still match what the server
+                       drew), then renders the same page itself. #}
+                    <div class="results-grid" id="results-grid"{% if ssr_page and ssr_page.cards %} data-ssr="1" data-ssr-per-page="{{ ssr_page.per_page }}"{% endif %}>
                         {%- if ssr_page %}{% for c in ssr_page.cards %}{{ ssr_card(c, logged_in_user) }}{% endfor %}{% endif -%}
                     </div>
                     {% if ssr_page and ssr_page.total_pages > 1 %}

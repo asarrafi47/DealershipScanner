@@ -38,6 +38,70 @@
             + `&radius=${encodeURIComponent(parts[1] || "")}`;
     }
 
+    /**
+     * GET URL for one page of a "zip|radius" scope: the area's first cards, in the whole-area
+     * body's order, without waiting for that body (see main.js loadProvisionalFirstPage).
+     */
+    function listingsPageUrl(scope, page, perPage) {
+        const parts = String(scope || "").split("|");
+        return `/api/listings/page?zip=${encodeURIComponent(parts[0] || "")}`
+            + `&radius=${encodeURIComponent(parts[1] || "")}`
+            + `&page=${encodeURIComponent(page)}&per_page=${encodeURIComponent(perPage)}`;
+    }
+
+    const PLAIN_VIEW_LISTS = [
+        "makesFilter", "models", "trims", "fuels", "cyls", "trans", "drives",
+        "inductions", "bodies", "extColors", "intColors", "pkgs",
+    ];
+
+    /**
+     * True when the grid the shopper is about to get is the plain area: a valid ZIP, no facet,
+     * no search text, no dealer subset, the default sort, not a dealership page. Only then is
+     * the first page of the area (in the server's order) exactly the first page the client draws
+     * once the whole area has loaded, so it may stand in for it meanwhile.
+     * `v`: { validZip, dealerScope, query, sortMode, dealerSubset, hiddenDealers, facets }
+     * where `facets` is main.js collectFacetFilterState(). A shopper who has hidden dealerships
+     * gets the full client path (the server answers that shopper privately, and the client
+     * filters the area itself), so the stand-in page is for everyone else.
+     */
+    function plainAreaView(v) {
+        if (!v || !v.validZip || v.dealerScope || v.dealerSubset || v.hiddenDealers) return false;
+        if (String(v.query || "").trim()) return false;
+        if (v.sortMode && v.sortMode !== "relevance") return false;
+        const f = v.facets;
+        if (!f) return false;
+        for (const k of PLAIN_VIEW_LISTS) {
+            if (!Array.isArray(f[k]) || f[k].length) return false;
+        }
+        // null = no limit chosen; anything else (a number, NaN, a stray string) is a filter.
+        if (f.maxPrice != null || f.maxMileage != null) return false;
+        if (f.inventoryCondition || f.cpoOnly) return false;
+        return true;
+    }
+
+    /**
+     * A string that is equal for two views exactly when they would draw the same page of cars:
+     * the area ("zip|radius"), search text, sort, page size, dealer subset and every facet.
+     * main.js compares it against the view the server page was drawn for, to tell whether a
+     * server-rendered page still stands for what the shopper now asks. Pure; the order of the
+     * dealer ids does not matter, a NaN limit is told apart from "no limit".
+     */
+    function areaViewSignature(v) {
+        if (!v) return "";
+        const ids = Array.isArray(v.dealerSubset) ? v.dealerSubset.map(String).sort() : [];
+        return JSON.stringify(
+            [
+                String(v.scope || ""),
+                String(v.query || "").trim(),
+                v.sortMode || "relevance",
+                Number(v.perPage) || 0,
+                ids,
+                v.facets || null,
+            ],
+            (k, val) => (typeof val === "number" && !Number.isFinite(val) ? "NaN" : val)
+        );
+    }
+
     function listingsCarsError(code) {
         const err = new Error(code || "cars fetch failed");
         err.code = code || "fetch_failed";
@@ -83,6 +147,9 @@
     DSL.listingsCarsScopeKey = listingsCarsScopeKey;
     DSL.listingsRadiusFilterKey = listingsRadiusFilterKey;
     DSL.listingsCarsUrl = listingsCarsUrl;
+    DSL.listingsPageUrl = listingsPageUrl;
+    DSL.plainAreaView = plainAreaView;
+    DSL.areaViewSignature = areaViewSignature;
     DSL.listingsCarsError = listingsCarsError;
     DSL.zipDigits = zipDigits;
     DSL.carHrefWithZip = carHrefWithZip;

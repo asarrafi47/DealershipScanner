@@ -234,9 +234,11 @@ def listings_page(*, listings_poll_ms: int = 0):
     geo_default = _listings_geo_default(zip_code, radius, geo_kwargs)
     ssr_page = None
     if search_started and not search_ran and sql_kwargs.get("zip_code"):
+        # The area the template and the client will load: the URL's ZIP and radius, else the
+        # remembered (session) ones (geo_default), which is not always what sql_kwargs holds.
         ssr_page = _server_page_of_cards(
-            str(sql_kwargs.get("zip_code") or ""),
-            sql_kwargs.get("radius_miles"),
+            str(geo_default.get("zip") or sql_kwargs.get("zip_code") or ""),
+            geo_default.get("radius") if geo_default.get("zip") else sql_kwargs.get("radius_miles"),
             tuple(hidden_dealer_ids),
             active,
             options,
@@ -281,21 +283,51 @@ def _server_page_of_cards(
 ):
     """The requested page of cards for the document itself, or None (client renders).
 
-    Only from an area body that is already cached (see
-    ``listings_api.cached_scope_for_page``): the document never waits for an area build,
-    so its TTFB stays independent of how many cars the area or the fleet holds."""
-    from backend.listings.ssr_grid import active_chips, build_page, effective_filters
+    From an area body that is already cached (see ``listings_api.cached_scope_for_page``) or,
+    for an unfiltered first page, straight from the card store (``build_page_from_store``,
+    through the page endpoint's cache and per-address budget). Either way the document never
+    waits for an area build; the store path costs a few indexed queries that read the sort
+    key of the area's cars (tens of milliseconds for a metro, more for a 250 mi radius)."""
+    from backend.listings.ssr_grid import (
+        active_chips,
+        build_page,
+        build_page_from_store,
+        effective_filters,
+        is_unfiltered,
+    )
 
     try:
         eff = effective_filters(active, options, request.args)
         if eff is None:
             return None
-        from backend.routes.listings_api import cached_scope_for_page
+        from backend.routes.listings_api import cached_scope_for_page, snap_listings_radius
 
         entry = cached_scope_for_page(zip_code, radius, hidden)
-        if entry is None or entry.ssr_index is None:
-            return None
-        page = build_page(entry.ssr_index, eff, request.args, request.path, zip_code)
+        if entry is not None and entry.ssr_index is not None:
+            page = build_page(entry.ssr_index, eff, request.args, request.path, zip_code)
+        else:
+            # No area body to read (cold area, or one the data token left behind): an
+            # unfiltered first page does not need one. It comes straight from the card
+            # store in tens of milliseconds, so the document's cars never wait for the
+            # 1-14 s area build that cached_scope_for_page has just started in the
+            # background. A filtered deep link still renders client-side as before.
+            if not is_unfiltered(eff):
+                return None
+            from backend.db.geo import zip_to_coords
+
+            origin = zip_to_coords(zip_code)
+            if origin is None:
+                return None
+            page = build_page_from_store(
+                (float(origin[0]), float(origin[1])),
+                snap_listings_radius(radius),
+                hidden,
+                request.args,
+                request.path,
+                zip_code,
+            )
+            if page is None:
+                return None
         page["chips"] = active_chips(
             active, options, str(geo_default.get("zip") or ""), geo_default.get("radius")
         )

@@ -121,6 +121,13 @@ document.addEventListener("DOMContentLoaded", () => {
     let _checkedCache = null;
     let _compatRowCache = null;
 
+    // First cars before the whole area (loadProvisionalFirstPage, further down). Declared here,
+    // not beside it, so the load-error path above it can cancel a pending answer.
+    let _provisionalSeq = 0;
+    let _provisionalKey = "";  // "scope|page|perPage" asked for and not yet answered or painted
+    // The view the server-rendered page was drawn for (set at boot; null = not captured yet).
+    let _ssrViewSig = null;
+
     function invalidateCheckedCache() {
         _checkedCache = null;
     }
@@ -739,6 +746,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function showListingsLoadError(err) {
         retireServerRenderedPage();
+        // A first-page answer still on its way must not paint cards under this message.
+        _provisionalSeq += 1;
+        _provisionalKey = "";
         const grid = document.getElementById("results-grid");
         const count = document.getElementById("results-count");
         const empty = document.getElementById("empty-state");
@@ -1168,7 +1178,17 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 localStorage.setItem(PER_PAGE_STORAGE_KEY, listingsPerPageEl.value);
             } catch (_) {}
-            if (!_listingsAllCars.length) return;
+            if (!_listingsAllCars.length) {
+                // The area is still loading: a server-drawn or provisional page of the old size
+                // must not stay up under the new choice (renders redraw it at the new size).
+                if (
+                    listingsSearchStarted() && !listingsCarsReady()
+                    && resultsGrid && resultsGrid.querySelector('a[href*="/car/"]')
+                ) {
+                    showInventoryLoading();
+                }
+                return;
+            }
             resetListingsPage();
             renderListingsPage();
         });
@@ -1467,6 +1487,12 @@ document.addEventListener("DOMContentLoaded", () => {
             return renderCardHtml(row, savedSet, compareIds);
         }).join("");
         updatePaginationUI(total, _listingsPage, perPage);
+        wireResultsGridAfterPaint();
+        if (opts && opts.scroll) scrollListingsResultsIntoView();
+    }
+
+    /** Everything a freshly drawn page of cards needs: chips/URL sync, hearts, compare, prefetch. */
+    function wireResultsGridAfterPaint() {
         scheduleListingsUiSync();
         wireResultSaveButtons();
         if (typeof window.__DS_compareSyncTray === "function") {
@@ -1478,7 +1504,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (typeof window.__DS_prefetchVisibleCarLinks === "function") {
             window.__DS_prefetchVisibleCarLinks(resultsGrid, 8);
         }
-        if (opts && opts.scroll) scrollListingsResultsIntoView();
     }
 
     function carDistanceMiles(car) {
@@ -2090,8 +2115,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (prompt) prompt.hidden = true;
         if (resultsGrid.getAttribute("data-ssr") === "1") {
             // The server already rendered this page of cards: keep them on screen (no
-            // skeleton flash) until the area lands and renderCarGrid draws the same page.
-            return;
+            // skeleton flash) until the area lands and renderCarGrid draws the same page, but
+            // only while they still stand for what the shopper asks. A changed filter, search,
+            // sort, page size, ZIP or radius must not leave the old cars up for the whole wait.
+            if (_ssrViewSig === null) _ssrViewSig = currentAreaViewSignature();
+            if (_ssrViewSig === currentAreaViewSignature()) return;
+            retireServerRenderedPage();
         }
         if (
             LISTINGS_DEALER_SCOPE
@@ -2107,6 +2136,93 @@ document.addEventListener("DOMContentLoaded", () => {
         if (emptyState) emptyState.style.display = "none";
         if (zeroHintEl) zeroHintEl.hidden = true;
         if (listingsPagination) listingsPagination.hidden = true;
+        loadProvisionalFirstPage();
+    }
+
+    // ── First cars before the whole area ────────────────────────────────
+    // Every client-side filter needs the whole area (GET /api/listings/cars: every car within
+    // the radius, 1-3.5 MB gzipped, and on a cold server seconds of build time), but the
+    // shopper's eyes need 24 cards. While the area loads, GET /api/listings/page answers just
+    // the first page of the SAME area in the SAME order (one indexed query, ~25 KB) and this
+    // draws it in place of the skeletons. Only for the plain view (no filter, search or dealer
+    // subset, default sort), where it is exactly the first page the client draws once the area
+    // has landed; renderCarGrid then replaces it, with no layout change. Anything unexpected
+    // (an error, an empty or stale answer, a view that moved on) leaves the skeletons alone.
+    function plainAreaViewNow() {
+        invalidateCheckedCache();  // see currentAreaViewSignature
+        const smartIn = document.getElementById("smart-search-input");
+        // A dealer deep link (?dealer_registry_id=) narrows the area before the dealer picker
+        // has loaded its checkboxes: the URL says so even though the form does not yet.
+        const dealerLink = new URLSearchParams(window.location.search).getAll("dealer_registry_id").length > 0;
+        return DSL.plainAreaView({
+            validZip: listingsHasValidZip(),
+            dealerScope: LISTINGS_DEALER_SCOPE,
+            query: smartIn ? smartIn.value : "",
+            sortMode: getListingsSortMode(),
+            dealerSubset: !!buildDealerFilterIdSet() || dealerLink,
+            hiddenDealers: !!(window.HIDDEN_DEALER_IDS && window.HIDDEN_DEALER_IDS.size),
+            facets: collectFacetFilterState(),
+        });
+    }
+
+    /** The view the shopper is asking for, as one comparable string (see DSL.areaViewSignature). */
+    function currentAreaViewSignature(drawn) {
+        // A filter chip's X unchecks its box without a change event, so the memoised
+        // checked() list may be behind the form: read the form itself.
+        invalidateCheckedCache();
+        const smartIn = document.getElementById("smart-search-input");
+        const subset = buildDealerFilterIdSet();
+        return DSL.areaViewSignature({
+            scope: listingsCarsScopeKey(),
+            query: smartIn ? smartIn.value : "",
+            sortMode: (drawn && drawn.sortMode) || getListingsSortMode(),
+            perPage: (drawn && drawn.perPage) || getListingsPerPage(),
+            dealerSubset: subset ? [...subset] : [],
+            facets: collectFacetFilterState(),
+        });
+    }
+
+    function loadProvisionalFirstPage() {
+        const scope = listingsCarsScopeKey();
+        const perPage = getListingsPerPage();
+        const page = _bootKeepPage ? Math.max(1, _listingsPage) : 1;
+        const key = `${scope}|${page}|${perPage}`;
+        const wanted = !!resultsGrid && !!scope && scope !== "dealer"
+            && typeof fetch === "function" && plainAreaViewNow();
+        // The same ask already in flight (several render paths call this for one search) is
+        // kept; anything else supersedes it, and its answer is dropped when it arrives.
+        if (wanted && key === _provisionalKey) return;
+        const seq = ++_provisionalSeq;
+        _provisionalKey = wanted ? key : "";
+        if (!wanted) return;
+        const settle = () => { if (seq === _provisionalSeq) _provisionalKey = ""; };
+        fetch(DSL.listingsPageUrl(scope, page, perPage), { credentials: "same-origin" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                settle();
+                if (!data || data.ok !== true || !Array.isArray(data.cars) || !data.cars.length) return;
+                if (seq !== _provisionalSeq || listingsCarsReady()) return;
+                if (listingsCarsScopeKey() !== scope || !plainAreaViewNow()) return;
+                paintProvisionalFirstPage(data, page, perPage);
+            })
+            .catch(settle);
+    }
+
+    function paintProvisionalFirstPage(data, page, perPage) {
+        // The URL sync (wireResultsGridAfterPaint) writes this page number into ?page=.
+        _listingsPage = page;
+        const savedSet = window.SAVED_CAR_IDS instanceof Set ? window.SAVED_CAR_IDS : new Set();
+        const compareIds = typeof window.__DS_compareReadIds === "function"
+            ? window.__DS_compareReadIds()
+            : [];
+        resultsGrid.innerHTML = data.cars.map((c) => renderCardHtml(c, savedSet, compareIds)).join("");
+        const total = Number(data.count) > 0 ? Number(data.count) : data.cars.length;
+        const labels = DSL.paginationLabels(total, page, perPage);
+        if (resultsCount) resultsCount.textContent = labels.count;
+        if (listingsRange) listingsRange.textContent = labels.range;
+        // The pager needs the whole area (page numbers move through it): it appears with it.
+        if (listingsPagination) listingsPagination.hidden = true;
+        wireResultsGridAfterPaint();
     }
 
     function listingsCarsUrl(scope) {
@@ -2268,6 +2384,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function bootListingsGrid() {
+        // What the server-rendered page (if any) was drawn for, before the shopper can touch
+        // the form: showInventoryLoading keeps that page only while the view still matches.
+        if (resultsGrid && resultsGrid.getAttribute("data-ssr") === "1") {
+            // The server draws the default sort and the URL's page size only (never this
+            // browser's saved choices), so that is the view the page stands for.
+            const drawnPp = parseInt(resultsGrid.getAttribute("data-ssr-per-page"), 10);
+            _ssrViewSig = currentAreaViewSignature({
+                sortMode: "relevance",
+                perPage: drawnPp > 0 ? drawnPp : DEFAULT_PER_PAGE,
+            });
+        }
         if (typeof INITIAL_GRID_CARS !== "undefined" && Array.isArray(INITIAL_GRID_CARS) && INITIAL_GRID_CARS.length) {
             runCascade();
             const smartIn = document.getElementById("smart-search-input");

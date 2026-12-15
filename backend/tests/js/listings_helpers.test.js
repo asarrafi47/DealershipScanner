@@ -169,3 +169,95 @@ test("zero-results geo message lists up to four makes", () => {
         "No A, B, C, D… within 25 mi of 37421. Try a larger radius or different makes."
     );
 });
+
+// ── the provisional first page (web speed 2026-12) ──────────────────────
+
+test("listingsPageUrl: one page of the area the cars URL names", () => {
+    const D = dsl();
+    assert.equal(
+        D.listingsPageUrl("28202|50", 1, 24),
+        "/api/listings/page?zip=28202&radius=50&page=1&per_page=24"
+    );
+    assert.equal(
+        D.listingsPageUrl("90210|100", 3, 48),
+        "/api/listings/page?zip=90210&radius=100&page=3&per_page=48"
+    );
+    // same zip/radius the cars URL would carry for that scope
+    const cars = D.listingsCarsUrl("28202|50");
+    assert.ok(D.listingsPageUrl("28202|50", 1, 12).includes(cars.split("?")[1]));
+});
+
+const PLAIN_FACETS = () => ({
+    makesFilter: [], models: [], trims: [], fuels: [], cyls: [], trans: [], drives: [],
+    inductions: [], bodies: [], extColors: [], intColors: [], pkgs: [],
+    maxPrice: null, maxMileage: null, inventoryCondition: "", cpoOnly: false,
+});
+const PLAIN_VIEW = () => ({
+    validZip: true, dealerScope: false, query: "", sortMode: "relevance",
+    dealerSubset: false, facets: PLAIN_FACETS(),
+});
+
+test("plainAreaView: only the unfiltered, default-sorted area may show a provisional page", () => {
+    const D = dsl();
+    assert.equal(D.plainAreaView(PLAIN_VIEW()), true);
+    assert.equal(D.plainAreaView(Object.assign(PLAIN_VIEW(), { sortMode: "" })), true);
+
+    const no = (patch) => assert.equal(D.plainAreaView(Object.assign(PLAIN_VIEW(), patch)), false, JSON.stringify(patch));
+    no({ validZip: false });
+    no({ dealerScope: true });
+    no({ dealerSubset: true });
+    no({ hiddenDealers: true });
+    assert.equal(D.plainAreaView(Object.assign(PLAIN_VIEW(), { hiddenDealers: false })), true);
+    no({ query: "red mustang" });
+    no({ sortMode: "price_asc" });
+    no({ sortMode: "deal" });
+    no({ facets: null });
+    no({ facets: Object.assign(PLAIN_FACETS(), { makesFilter: ["Ford"] }) });
+    for (const k of ["models", "trims", "fuels", "cyls", "trans", "drives", "inductions", "bodies", "extColors", "intColors", "pkgs"]) {
+        no({ facets: Object.assign(PLAIN_FACETS(), { [k]: ["x"] }) });
+    }
+    no({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: 30000 }) });
+    no({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: NaN }) });
+    no({ facets: Object.assign(PLAIN_FACETS(), { maxMileage: 50000 }) });
+    no({ facets: Object.assign(PLAIN_FACETS(), { inventoryCondition: "used" }) });
+    no({ facets: Object.assign(PLAIN_FACETS(), { cpoOnly: true }) });
+    // a facet list that is missing (an unknown state shape) is never "plain"
+    const odd = PLAIN_FACETS();
+    delete odd.pkgs;
+    no({ facets: odd });
+    assert.equal(D.plainAreaView(null), false);
+});
+
+const SIG_VIEW = () => ({
+    scope: "28202|50", query: "", sortMode: "relevance", perPage: 24,
+    dealerSubset: [], facets: PLAIN_FACETS(),
+});
+
+test("areaViewSignature: equal exactly when the same page of cars would be drawn", () => {
+    const D = dsl();
+    const base = D.areaViewSignature(SIG_VIEW());
+    assert.equal(typeof base, "string");
+    assert.equal(D.areaViewSignature(SIG_VIEW()), base);
+    // whitespace around the search text and an unset sort are not a change of view
+    assert.equal(D.areaViewSignature(Object.assign(SIG_VIEW(), { query: "  " })), base);
+    assert.equal(D.areaViewSignature(Object.assign(SIG_VIEW(), { sortMode: "" })), base);
+    // the order the dealer ids were picked in is not a change either
+    const two = (ids) => D.areaViewSignature(Object.assign(SIG_VIEW(), { dealerSubset: ids }));
+    assert.equal(two([3, 11]), two(["11", "3"]));
+
+    const differs = (patch) =>
+        assert.notEqual(D.areaViewSignature(Object.assign(SIG_VIEW(), patch)), base, JSON.stringify(patch));
+    differs({ scope: "28202|100" });
+    differs({ scope: "90210|50" });
+    differs({ scope: "" });
+    differs({ query: "mustang" });
+    differs({ sortMode: "price_asc" });
+    differs({ perPage: 48 });
+    differs({ dealerSubset: [3] });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { makesFilter: ["Ford"] }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: 30000 }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { maxPrice: NaN }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { cpoOnly: true }) });
+    differs({ facets: Object.assign(PLAIN_FACETS(), { inventoryCondition: "used" }) });
+    assert.equal(D.areaViewSignature(null), "");
+});

@@ -619,6 +619,13 @@
    ]
   ],
   [
+   "/api/listings/page",
+   "api_listings_page",
+   [
+    "GET"
+   ]
+  ],
+  [
    "/api/loop/export",
    "loop_api.export",
    [
