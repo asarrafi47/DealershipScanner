@@ -4,7 +4,7 @@
 # template synthesis, then a Playwright capture of the SRP's inventory endpoints
 # when no template describes the site). Writes recipes + discovery logs, never
 # car rows. Scans never run here (docs/HTTP_ONLY_SCANS_PLAN.md).
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates git gcc g++ libffi-dev \
