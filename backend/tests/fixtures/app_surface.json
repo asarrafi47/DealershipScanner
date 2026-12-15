@@ -1419,6 +1419,15 @@
    ]
   ],
   [
+   "/mcp",
+   "mcp_api.mcp",
+   [
+    "DELETE",
+    "GET",
+    "POST"
+   ]
+  ],
+  [
    "/mfa/choose",
    "mfa_legacy_mfa_choose",
    [
@@ -1589,6 +1598,7 @@
    ],
    "None": [
     "enforce_session_policy",
+    "hide_while_disabled",
     "_per_request_csp_nonce",
     "_csrf_mutating_requests",
     "_billing_gate_paid_routes",
@@ -1650,6 +1660,9 @@
     "_default_template_ctx_processor"
    ],
    "loop_api": [
+    "_default_template_ctx_processor"
+   ],
+   "mcp_api": [
     "_default_template_ctx_processor"
    ]
   }
