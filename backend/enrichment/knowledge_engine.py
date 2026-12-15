@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import os
 import re
+import time
 from functools import lru_cache
 from typing import Any
 
@@ -20,17 +21,44 @@ def _conn():
     return get_conn()
 
 
-@lru_cache(maxsize=8192)
+class _DegradedLookup(Exception):
+    """A cached catalog read failed; ``value`` is the best answer without the database.
+
+    ``lru_cache`` stores nothing for a call that raises, so a reference read that
+    swallowed its database error used to cache the empty answer for the whole process
+    (one transient connection error blanked a model until restart). The cached
+    function raises this instead, the public wrapper returns ``value`` for that one
+    call, and the next call asks the database again."""
+
+    def __init__(self, value: Any) -> None:
+        super().__init__("catalog read failed")
+        self.value = value
+
+
 def catalog_model_is_trimless(year: int, make: str, model: str) -> bool:
     """
     True when the catalog shows this (year, make, model) has no meaningful trim
     variants — a standalone model (BMW XM/M6/i8, base F-250) whose only
     ``epa_master`` trim is the model name or where there is a single trim. Such
     a car with a blank dealer trim is NOT missing data; the model has no trim to
-    capture. Returns False when the model isn't in the catalog (can't tell).
+    capture. Returns False when the model isn't in the catalog (can't tell), and
+    when the read fails (that False is not cached, so the next call asks again).
     """
     if not year or not make or not model:
         return False
+    try:
+        year_i = int(year)
+    except (TypeError, ValueError):
+        return False
+    try:
+        return _catalog_model_is_trimless_cached(year_i, make, model)
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=8192)
+def _catalog_model_is_trimless_cached(year: int, make: str, model: str) -> bool:
+    """The catalog read behind :func:`catalog_model_is_trimless`; raises on a database error."""
     conn = None
     try:
         conn = _conn()
@@ -38,11 +66,9 @@ def catalog_model_is_trimless(year: int, make: str, model: str) -> bool:
         cur.execute(
             "SELECT DISTINCT trim FROM epa_master "
             "WHERE year=? AND lower(make)=lower(?) AND lower(model)=lower(?)",
-            (int(year), str(make).strip(), str(model).strip()),
+            (year, str(make).strip(), str(model).strip()),
         )
         trims = [(r[0] or "").strip() for r in cur.fetchall()]
-    except Exception:
-        return False
     finally:
         if conn is not None:
             conn.close()
@@ -54,6 +80,9 @@ def catalog_model_is_trimless(year: int, make: str, model: str) -> bool:
     # (Land Cruiser→"1958") is NOT trimless — a blank there is a real gap.
     mnorm = "".join(ch for ch in str(model).lower() if ch.isalnum())
     return all("".join(ch for ch in t.lower() if ch.isalnum()) == mnorm for t in trims)
+
+
+catalog_model_is_trimless.cache_clear = _catalog_model_is_trimless_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def _bmw_has_30i_suffix(blob: str) -> bool:
@@ -488,7 +517,12 @@ def _epa_trim_lookup_key(
 @lru_cache(maxsize=16384)
 def _lookup_epa_by_trim_cached(key: tuple[int, str, str, str]) -> frozenset[tuple[str, Any]]:
     year, make, model, trim_clean = key
-    result = _lookup_epa_by_trim_uncached(year, make, model, trim_clean)
+    failures: list[BaseException] = []
+    result = _lookup_epa_by_trim_uncached(year, make, model, trim_clean, _failures=failures)
+    if failures:
+        # The catalog could not be read (the answer, if any, came from the dictionary
+        # CSV fallback): hand it back, but do not remember it for the process lifetime.
+        raise _DegradedLookup(frozenset(result.items())) from failures[0]
     return frozenset(result.items())
 
 
@@ -511,11 +545,15 @@ def lookup_epa_by_trim(
     key = _epa_trim_lookup_key(year, make, model, trim)
     if key is None:
         return {}
-    return dict(_lookup_epa_by_trim_cached(key))
+    try:
+        return dict(_lookup_epa_by_trim_cached(key))
+    except _DegradedLookup as degraded:
+        return dict(degraded.value)
 
 
 @lru_cache(maxsize=4096)
 def _lookup_epa_master_by_id_cached(epa_master_id: int) -> frozenset:
+    """Raises on a database error, so a failed read is never cached."""
     conn = None
     try:
         conn = _conn()
@@ -531,8 +569,6 @@ def _lookup_epa_master_by_id_cached(epa_master_id: int) -> frozenset:
         row = cur.fetchone()
         if row:
             return frozenset(_epa_row_to_dict(row).items())
-    except Exception:
-        pass
     finally:
         if conn is not None:
             conn.close()
@@ -551,7 +587,10 @@ def lookup_epa_master_by_id(epa_master_id: Any) -> dict[str, Any]:
         return {}
     if mid <= 0:
         return {}
-    return dict(_lookup_epa_master_by_id_cached(mid))
+    try:
+        return dict(_lookup_epa_master_by_id_cached(mid))
+    except Exception:
+        return {}
 
 
 def _extended_family_suspicious(cur, year: int, make: str, model: str) -> bool:
@@ -591,7 +630,10 @@ def _lookup_extended_by_master_id_cached(epa_master_id: int) -> frozenset:
     row = _xspecs.row_by_master_id(epa_master_id)
     if not row:
         return frozenset()
-    ymm = _epa_master_ymm(int(epa_master_id))
+    try:
+        ymm = _epa_master_ymm(int(epa_master_id))
+    except Exception:
+        ymm = None  # not cached: the next call asks the database again
     if ymm is None:
         result = _plausible_extended(row, None, None, None)
     else:
@@ -607,6 +649,7 @@ _lookup_extended_by_master_id_cached.cache_clear = _xspecs.clear_cache  # type: 
 
 @lru_cache(maxsize=8192)
 def _epa_master_ymm(epa_master_id: int) -> tuple[int, str, str] | None:
+    """Raises on a database error, so a failed read is never cached."""
     conn = None
     try:
         conn = _conn()
@@ -614,8 +657,6 @@ def _epa_master_ymm(epa_master_id: int) -> tuple[int, str, str] | None:
         cur.execute("SELECT year, make, model, trim FROM epa_master WHERE id=?", (int(epa_master_id),))
         r = cur.fetchone()
         return (int(r[0]), str(r[1] or ""), str(r[2] or "")) if r else None
-    except Exception:
-        return None
     finally:
         if conn is not None:
             conn.close()
@@ -637,7 +678,12 @@ def _lookup_epa_by_trim_uncached(
     make: str,
     model: str,
     trim_clean: str,
+    *,
+    _failures: list[BaseException] | None = None,
 ) -> dict[str, Any]:
+    """Catalog row for a trim, else the dictionary CSV's. A caller that passes
+    *_failures* is told (by an exception appended to it) that the catalog read
+    failed, so it can refuse to cache what the CSV fallback returned."""
     conn = None
     try:
         conn = _conn()
@@ -701,8 +747,9 @@ def _lookup_epa_by_trim_uncached(
                     break
         if row:
             return _epa_row_to_dict(row)
-    except Exception:
-        pass
+    except Exception as exc:
+        if _failures is not None:
+            _failures.append(exc)
     finally:
         if conn is not None:
             conn.close()
@@ -1261,11 +1308,18 @@ _VPIC_BODY_MAP = {
 }
 
 
-# nhtsa_vpic_cache is a reference cache populated out-of-band (backfill scripts);
-# within a serving process it is read-only, so per-vin memoization is safe. Backed by
-# a plain dict (rather than lru_cache) so a batch job can bulk-prime every vin with a
-# single query — see ``prime_vpic_cache`` — instead of one round-trip per car.
+# nhtsa_vpic_cache is filled out-of-band (the scanner's post-scan decode, backfill
+# scripts), NOT by the serving process: a VIN served before its decode lands has no
+# row yet and gets one minutes later. So only a real decode is memoized for the life
+# of the process (a decode of a VIN never changes). "No row yet" and a failed read are
+# remembered only briefly in ``_VPIC_MISS`` -- long enough that one page of cars does
+# not re-query the same VINs per car, short enough that a decode that lands is seen.
+# Backed by plain dicts (rather than lru_cache) so a batch job can bulk-prime every vin
+# with a single query -- see ``prime_vpic_cache`` -- instead of one round-trip per car.
 _VPIC_MEMO: dict[str | None, dict[str, Any]] = {}
+_VPIC_MISS: dict[str, float] = {}  # vin -> time.monotonic() until which "no decode" is believed
+_VPIC_MISS_TTL_S = 60.0
+_VPIC_MAX_ENTRIES = 300_000  # either dict is cleared when it reaches this (vins served ~200k)
 
 
 def _empty_vpic() -> dict[str, Any]:
@@ -1279,6 +1333,30 @@ def _empty_vpic() -> dict[str, Any]:
 
 def clear_vpic_lookup_cache() -> None:
     _VPIC_MEMO.clear()
+    _VPIC_MISS.clear()
+
+
+def _vpic_memoize(vin: str, out: dict[str, Any]) -> None:
+    if len(_VPIC_MEMO) >= _VPIC_MAX_ENTRIES:
+        _VPIC_MEMO.clear()
+    _VPIC_MEMO[vin] = out
+    _VPIC_MISS.pop(vin, None)
+
+
+def _vpic_note_miss(vin: str) -> None:
+    if len(_VPIC_MISS) >= _VPIC_MAX_ENTRIES:
+        _VPIC_MISS.clear()
+    _VPIC_MISS[vin] = time.monotonic() + _VPIC_MISS_TTL_S
+
+
+def _vpic_recent_miss(vin: str) -> bool:
+    until = _VPIC_MISS.get(vin)
+    if until is None:
+        return False
+    if time.monotonic() < until:
+        return True
+    _VPIC_MISS.pop(vin, None)
+    return False
 
 
 def lookup_vpic_from_cache(vin: str | None) -> dict[str, Any]:
@@ -1287,11 +1365,22 @@ def lookup_vpic_from_cache(vin: str | None) -> dict[str, Any]:
 
     Keys returned (all may be None):
       transmission, drivetrain, cylinders, engine_l, fuel_type, body_style, trim
+
+    All None when there is no decode (yet). That answer is not kept for the life of
+    the process: a decode that lands later is picked up within ``_VPIC_MISS_TTL_S``.
     """
-    if vin in _VPIC_MEMO:
-        return dict(_VPIC_MEMO[vin])
+    if not vin:
+        return _empty_vpic()
+    hit = _VPIC_MEMO.get(vin)
+    if hit is not None:
+        return dict(hit)
+    if _vpic_recent_miss(vin):
+        return _empty_vpic()
     out = _lookup_vpic_from_cache_uncached(vin)
-    _VPIC_MEMO[vin] = out
+    if out is None:
+        _vpic_note_miss(vin)
+        return _empty_vpic()
+    _vpic_memoize(vin, out)
     return dict(out)
 
 
@@ -1300,14 +1389,15 @@ def prime_vpic_cache(vins) -> None:
     Bulk-load nhtsa_vpic_cache for *vins* into the memo with batched ``IN`` queries,
     so a subsequent per-vin :func:`lookup_vpic_from_cache` is a pure in-memory hit.
     Result is byte-for-byte identical to the per-vin path (same normalization); it just
-    collapses N round-trips into ceil(N/batch). vins already memoized are skipped.
+    collapses N round-trips into ceil(N/batch). vins already memoized, or found to have
+    no decode within the last ``_VPIC_MISS_TTL_S``, are skipped.
     """
     import json as _json
 
     todo: list[str] = []
     seen: set[str] = set()
     for v in vins:
-        if not v or v in _VPIC_MEMO or v in seen:
+        if not v or v in _VPIC_MEMO or v in seen or _vpic_recent_miss(v):
             continue
         seen.add(v)
         todo.append(v)
@@ -1327,11 +1417,12 @@ def prime_vpic_cache(vins) -> None:
                 v = row[0]
                 try:
                     r = _json.loads(row[1]).get("Results", [{}])[0]
-                    _VPIC_MEMO[v] = _normalize_vpic_response(r)
+                    _vpic_memoize(v, _normalize_vpic_response(r))
                 except Exception:
-                    _VPIC_MEMO[v] = _empty_vpic()
+                    _vpic_memoize(v, _empty_vpic())
             for v in batch:
-                _VPIC_MEMO.setdefault(v, _empty_vpic())
+                if v not in _VPIC_MEMO:
+                    _vpic_note_miss(v)
     except Exception:
         # On any failure leave the memo as-is; per-vin lookups still work (they query).
         pass
@@ -1340,24 +1431,31 @@ def prime_vpic_cache(vins) -> None:
             conn.close()
 
 
-def _lookup_vpic_from_cache_uncached(vin: str | None) -> dict[str, Any]:
+def _lookup_vpic_from_cache_uncached(vin: str | None) -> dict[str, Any] | None:
+    """Normalized decode for *vin*, or None when there is none to use: no
+    ``nhtsa_vpic_cache`` row (yet) or the read failed. A stored row whose JSON
+    cannot be read is a decode that says nothing (all None)."""
     if not vin:
-        return _empty_vpic()
+        return None
     conn = None
     try:
-        import json as _json
         conn = _conn()
         row = conn.execute(
             "SELECT response_json FROM nhtsa_vpic_cache WHERE vin=?", (vin,)
         ).fetchone()
-        if not row:
-            return _empty_vpic()
-        r = _json.loads(row[0]).get("Results", [{}])[0]
     except Exception:
-        return _empty_vpic()
+        return None
     finally:
         if conn is not None:
             conn.close()
+    if not row:
+        return None
+    import json as _json
+
+    try:
+        r = _json.loads(row[0]).get("Results", [{}])[0]
+    except Exception:
+        return _empty_vpic()
     return _normalize_vpic_response(r)
 
 
@@ -1421,11 +1519,19 @@ def _lookup_epa_aggregate_cached(
     prefer_cylinders: int | None,
 ) -> dict[str, Any]:
     # Static reference table (epa_master, rebuilt by scripts): safe to memoize for
-    # the process lifetime. The public wrapper hands out a fresh shallow copy so no
-    # caller can mutate the shared cached dict (all values are scalars).
-    return _lookup_epa_aggregate_uncached(
-        year, make, model, title=title, trim=trim, prefer_cylinders=prefer_cylinders
+    # the process lifetime, for a read that worked. The public wrapper hands out a
+    # fresh shallow copy so no caller can mutate the shared cached dict (all values
+    # are scalars).
+    failures: list[BaseException] = []
+    out = _lookup_epa_aggregate_uncached(
+        year, make, model, title=title, trim=trim, prefer_cylinders=prefer_cylinders,
+        _failures=failures,
     )
+    if failures:
+        # A failed (or only partly answered) read must not become the permanent
+        # answer for this model: return it this once and ask again next time.
+        raise _DegradedLookup(out) from failures[0]
+    return out
 
 
 def clear_epa_aggregate_lookup_cache() -> None:
@@ -1455,28 +1561,16 @@ def lookup_epa_aggregate(
     if (make or "").strip().upper() != "BMW":
         title = None
         trim = None
-    return dict(
-        _lookup_epa_aggregate_cached(year, make, model, title, trim, prefer_cylinders)
-    )
+    try:
+        return dict(
+            _lookup_epa_aggregate_cached(year, make, model, title, trim, prefer_cylinders)
+        )
+    except _DegradedLookup as degraded:
+        return dict(degraded.value)
 
 
-def _lookup_epa_aggregate_uncached(
-    year: int | None,
-    make: str | None,
-    model: str | None,
-    *,
-    title: str | None = None,
-    trim: str | None = None,
-    prefer_cylinders: int | None = None,
-) -> dict[str, Any]:
-    """
-    Mode row from epa_master: cylinders, drive, transmission, MPG, displacement, atv_type.
-
-    *title* / *trim* refine BMW I-series and similar short-model EPA matches (e.g. eDrive40).
-    *prefer_cylinders* (dealer-reported count) picks the matching engine family when a
-    model spans several (e.g. GLE 350 2.0L I4 vs GLE 450 3.0L I6) instead of the mode row.
-    """
-    out: dict[str, Any] = {
+def _empty_epa_aggregate() -> dict[str, Any]:
+    return {
         "cylinders": None,
         "drivetrain": None,
         "gears": None,
@@ -1489,6 +1583,30 @@ def _lookup_epa_aggregate_uncached(
         "atv_type": None,
         "fuel_type": None,
     }
+
+
+def _lookup_epa_aggregate_uncached(
+    year: int | None,
+    make: str | None,
+    model: str | None,
+    *,
+    title: str | None = None,
+    trim: str | None = None,
+    prefer_cylinders: int | None = None,
+    _failures: list[BaseException] | None = None,
+) -> dict[str, Any]:
+    """
+    Mode row from epa_master: cylinders, drive, transmission, MPG, displacement, atv_type.
+
+    *title* / *trim* refine BMW I-series and similar short-model EPA matches (e.g. eDrive40).
+    *prefer_cylinders* (dealer-reported count) picks the matching engine family when a
+    model spans several (e.g. GLE 350 2.0L I4 vs GLE 450 3.0L I6) instead of the mode row.
+
+    A database failure is swallowed (the answer is then empty or the reduced fallback
+    query's). A caller that passes *_failures* gets the swallowed exceptions appended,
+    so it can tell a failed read from a model the catalog does not have.
+    """
+    out = _empty_epa_aggregate()
     if not year or not make or not model:
         return out
     conn = None
@@ -1591,7 +1709,9 @@ def _lookup_epa_aggregate_uncached(
             out["atv_type"] = cats[0] if cats else None
         if fuel_cat:
             out["fuel_type"] = fuel_cat.split(",")[0].strip() or None
-    except Exception:
+    except Exception as exc:
+        if _failures is not None:
+            _failures.append(exc)
         if conn is not None:
             conn.close()
             conn = None

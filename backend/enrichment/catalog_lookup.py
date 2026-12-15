@@ -44,6 +44,8 @@ def _catalog_trim_lookup_key(
 
 @lru_cache(maxsize=8192)
 def _find_catalog_vehicle_id_cached(key: tuple[int, str, str, str]) -> int | None:
+    # Raises on a database error: lru_cache stores nothing for a call that raises, so
+    # one transient failure is not remembered as "not in the catalog" until restart.
     year, make, model, trim = key
     return _find_catalog_vehicle_id_uncached(year, make, model, trim)
 
@@ -59,6 +61,8 @@ def _find_catalog_vehicle_id_uncached(
     model: str,
     trim: str,
 ) -> int | None:
+    """Best-matching ``catalog_trims.id`` or None when the catalog has none.
+    Raises on a database error (a failed read is not "no match")."""
     conn = None
     try:
         conn = _conn()
@@ -96,8 +100,6 @@ def _find_catalog_vehicle_id_uncached(
         trim_clean = trim.strip()
         best = min(rows, key=lambda r: abs(len(str(r[1] or "")) - len(trim_clean)))
         return int(best[0])
-    except Exception:
-        return None
     finally:
         if conn is not None:
             conn.close()
@@ -109,7 +111,8 @@ def _fetch_catalog_options_and_packages(vehicle_id: int) -> dict[str, Any]:
     # provenance as catalog_trims), so a resolved vehicle_id always maps to the same
     # rows for the process lifetime. Memoize to avoid re-querying it for every listing
     # that shares a catalog trim. The public wrapper returns a deep copy so callers can
-    # never mutate the shared cached nested lists/dicts.
+    # never mutate the shared cached nested lists/dicts. Raises on a database error
+    # (not cached), so a failed read is not remembered as "no packages".
     conn = None
     try:
         conn = _conn()
@@ -143,8 +146,6 @@ def _fetch_catalog_options_and_packages(vehicle_id: int) -> dict[str, Any]:
             for r in cur.fetchall()
             if r[0]
         ]
-    except Exception:
-        return {}
     finally:
         if conn is not None:
             conn.close()
@@ -169,7 +170,11 @@ def lookup_catalog_options_and_packages(
     key = _catalog_trim_lookup_key(year, make, model, trim)
     if key is None:
         return {}
-    vehicle_id = _find_catalog_vehicle_id_cached(key)
-    if not vehicle_id:
+    try:
+        vehicle_id = _find_catalog_vehicle_id_cached(key)
+        if not vehicle_id:
+            return {}
+        return copy.deepcopy(_fetch_catalog_options_and_packages(vehicle_id))
+    except Exception:
+        # A failed read answers "nothing" for this call only; nothing was cached.
         return {}
-    return copy.deepcopy(_fetch_catalog_options_and_packages(vehicle_id))

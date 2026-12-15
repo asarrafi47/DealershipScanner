@@ -15,6 +15,7 @@ Reference data only — mirrors the reference-store rule: never written onto car
 from __future__ import annotations
 
 import re
+import time
 from functools import lru_cache
 from typing import Any, Iterable
 
@@ -233,8 +234,10 @@ def record_package_observations(
 
     ``source`` is 'oem_sticker' | 'dealer_listing' | 'estimate'. ``items`` are
     dicts with keys: kind ('package'|'option'), name, and optional code, price,
-    category. Returns the number of observations written. Safe to re-run — the
-    observation UNIQUE key makes it idempotent per (vin, kind, name, source).
+    category. Returns the number of NEW observations (a sighting of a VIN/name/source
+    already on file is not counted). Safe to re-run: the observation UNIQUE key makes
+    it idempotent per (vin, kind, name, source), and a re-run does not add to the
+    ``package_values`` observation / sticker counters either.
     """
     if source not in _SOURCE_AUTHORITY:
         raise ValueError(f"unknown source: {source!r}")
@@ -292,17 +295,32 @@ def record_package_observations(
                     (vin, year, make, model, trim, kind, code, raw_name, name_norm,
                      price, category, source, seen_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (vin, kind, name_norm, source) DO UPDATE SET
-                    price = COALESCE(EXCLUDED.price, package_observations.price),
-                    code = COALESCE(EXCLUDED.code, package_observations.code),
-                    category = COALESCE(EXCLUDED.category, package_observations.category),
-                    seen_at = EXCLUDED.seen_at
+                ON CONFLICT (vin, kind, name_norm, source) DO NOTHING
                 """,
                 (vin, year, make, model, trim, kind, code, raw_name, name_norm,
                  price, category, source, now),
             )
+            # rowcount 0 = this VIN/name/source was already on file: a replay, not a
+            # new sighting. (Anything else, including a driver that reports -1, is
+            # treated as new, which is what every call used to be.)
+            new_sighting = cur.rowcount != 0
+            if not new_sighting:
+                cur.execute(
+                    """
+                    UPDATE package_observations SET
+                        price = COALESCE(?, price),
+                        code = COALESCE(?, code),
+                        category = COALESCE(?, category),
+                        seen_at = ?
+                    WHERE vin = ? AND kind = ? AND name_norm = ? AND source = ?
+                    """,
+                    (price, code, category, now, vin, kind, name_norm, source),
+                )
 
-            sticker_inc = 1 if source == "oem_sticker" else 0
+            # Counters move only for a new sighting; a row created here starts at 1.
+            obs_inc = 1 if new_sighting else 0
+            sticker_first = 1 if source == "oem_sticker" else 0
+            sticker_inc = sticker_first if new_sighting else 0
             cur.execute(
                 """
                 INSERT INTO package_values
@@ -311,7 +329,7 @@ def record_package_observations(
                      observation_count, sticker_count, confidence, first_seen_at, last_seen_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
                 ON CONFLICT (year, make, model, trim, kind, match_key) DO UPDATE SET
-                    observation_count = package_values.observation_count + 1,
+                    observation_count = package_values.observation_count + ?,
                     sticker_count = package_values.sticker_count + ?,
                     -- adopt the new price only when it beats the incumbent's authority
                     msrp = CASE
@@ -337,10 +355,11 @@ def record_package_observations(
                 """,
                 (year, make, model, trim, kind, match_key, raw_name, name_norm,
                  code, price, source if price is not None else None, price_authority,
-                 category, sticker_inc, confidence, now, now,
-                 sticker_inc),
+                 category, sticker_first, confidence, now, now,
+                 obs_inc, sticker_inc),
             )
-            written += 1
+            if new_sighting:
+                written += 1
         if own_conn:
             conn.commit()
     finally:
@@ -349,13 +368,31 @@ def record_package_observations(
                 conn.close()
             except Exception:
                 pass
+    if written:
+        # This process's memoized lookups predate the write: a miss (or an older
+        # price) cached for this package would otherwise outlive it. Other
+        # processes' writes are picked up by the lookups' time bucket.
+        clear_lookup_cache()
     return written
+
+
+# package_values is written by this process (window-sticker analysis) and by others
+# (scanner post-scan, backfills), so a memoized lookup, a miss above all, must not be
+# believed for the life of the process. The memo keys below carry a coarse time bucket:
+# an entry is read again once the bucket turns over. A read that FAILS raises, which
+# ``lru_cache`` never stores, so it is not remembered at all.
+_LOOKUP_TTL_S = 300.0
+
+
+def _ttl_bucket() -> int:
+    return int(time.monotonic() // _LOOKUP_TTL_S)
 
 
 @lru_cache(maxsize=4096)
 def _lookup_cached(
-    year: int | None, make: str, model: str, trim: str
+    year: int | None, make: str, model: str, trim: str, bucket: int
 ) -> tuple[tuple, tuple]:
+    del bucket  # part of the memo key only
     conn = None
     try:
         conn = _conn()
@@ -379,8 +416,6 @@ def _lookup_cached(
             entry = (name, code, msrp, msrp_source, category, conf, scount, ocount)
             (packages if kind == "package" else options).append(entry)
         return tuple(packages), tuple(options)
-    except Exception:
-        return (), ()
     finally:
         if conn is not None:
             try:
@@ -421,7 +456,10 @@ def lookup_package_values(
     except (TypeError, ValueError):
         y = None
     trim_s = _clean(trim) or ""
-    packages, options = _lookup_cached(y, make_s, model_s, trim_s)
+    try:
+        packages, options = _lookup_cached(y, make_s, model_s, trim_s, _ttl_bucket())
+    except Exception:
+        packages, options = (), ()
     return {
         "packages": [_entry_to_dict(e) for e in packages],
         "options": [_entry_to_dict(e) for e in options],
@@ -465,7 +503,7 @@ def lookup_package_values(
 
 @lru_cache(maxsize=8192)
 def _price_cached(
-    make: str, model: str, year: int | None, trim: str, name_norm: str
+    make: str, model: str, year: int | None, trim: str, name_norm: str, bucket: int
 ) -> tuple:
     """Best observed price for a named package, and the config it was seen on.
 
@@ -478,6 +516,7 @@ def _price_cached(
     but the caller is told, instead of being handed a number that looks like a
     quote for the car in front of it.
     """
+    del bucket  # part of the memo key only
     conn = None
     try:
         conn = _conn()
@@ -501,8 +540,6 @@ def _price_cached(
             return (None, None, False, None, None, False)
         msrp, source, sticker_count, obs_year, obs_trim, spec = row
         return (msrp, source, bool(sticker_count), obs_year, obs_trim, spec == 3)
-    except Exception:
-        return (None, None, False, None, None, False)
     finally:
         if conn is not None:
             try:
@@ -543,9 +580,12 @@ def price_for_package(
         y = int(year) if year not in (None, "") else None
     except (TypeError, ValueError):
         y = None
-    price, source, from_sticker, obs_year, obs_trim, exact = _price_cached(
-        make_s, model_s, y, _clean(trim) or "", name_norm
-    )
+    try:
+        price, source, from_sticker, obs_year, obs_trim, exact = _price_cached(
+            make_s, model_s, y, _clean(trim) or "", name_norm, _ttl_bucket()
+        )
+    except Exception:
+        return miss
     if price is None:
         return miss
     return {
