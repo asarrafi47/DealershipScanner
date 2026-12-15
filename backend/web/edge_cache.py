@@ -109,7 +109,7 @@ def _is_shared_cacheable(cache_control: str) -> bool:
 
 # Endpoints whose responses never depend on, or change, the session. ``save_session`` returns
 # early for them: no cookie, no ``Vary: Cookie``, and their own Cache-Control stands.
-SESSION_FREE_ENDPOINTS = frozenset({"static", "favicon", "serve_car_image"})
+SESSION_FREE_ENDPOINTS = frozenset({"static", "favicon", "serve_car_image", "mcp_api.mcp"})
 
 
 class EdgeSafeSessionInterface(SecureCookieSessionInterface):
