@@ -321,6 +321,27 @@ approval, then prints `deploy key authenticates as asarrafi47/DealershipScanner`
 `production` from any other branch fails at once ("not allowed to deploy to production").
 **Settings > Secrets and variables > Actions > Repository secrets** holds none of the release secrets.
 
+## Setting variables from a cloud session (the `vars` action)
+
+A cloud session holds no Railway token (`docs/CLOUD.md`), so the `Release and deploy` workflow also has a `vars` action for the
+few NON-SECRET variables that phone sign-up needs (limits, the contact line, the legal-version number and the
+`AUTH_PHONE_LOGIN_ENABLED` switch) and for clearing the leftover `SCAN_DEALERS` roster of a supervised scan. The workflow log of
+this repository is public, so `deploy/railway/vars_guard.py` refuses any name that is not on its list (no pepper, key, token,
+password or database address can pass), any value that does not match its pattern or its ceiling, and a name sent to the wrong
+service. Starting a scan stays with the `scan` action.
+
+```
+settings   one line of NAME=value pairs with single spaces, e.g. SMS_DAILY_SEND_CAP=300 SMS_IP_PER_DAY=25
+service    web, or scanner-nightly (only SCAN_DEALERS= with an empty value, which clears it)
+apply      dry-run (default: validates and prints the plan) or apply
+```
+
+Run the dry run first (it needs no Railway call), then `apply`, then the `deploy` action: variables are set with `--skip-deploys`, so
+nothing changes in the running service until the next deploy. Clearing `SCAN_DEALERS` is the exception: Railway's delete has no
+skip switch, so scanner-nightly restarts once, idle. After an apply the job reads the variable list back inside the runner and
+prints only names (`read-back ok`, or which name differs); a listing format the guard does not know is reported as skipped, not
+failed. A change to the allow-list is a pull request: edit `ALLOWED` in `vars_guard.py` and its test.
+
 ## Pre-migration backup
 
 Action `backup` (and `full`) dumps prod with `pg_dump -Fc`, checks the dump has a table of contents,

@@ -23,7 +23,7 @@ from markupsafe import Markup, escape
 from backend.auth.phone import config as phone_config
 from backend.auth.phone import consent
 
-LAST_UPDATED = "2026-11-27"
+LAST_UPDATED = "2026-12-15"
 PROGRAM_NAME = "Sarrafi Cars"
 SUPPORT_PLACEHOLDER = "[support contact to be added by the owner]"
 

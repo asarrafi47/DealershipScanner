@@ -6,7 +6,7 @@ own pool), so a returning person is never locked out by a busy day of new number
 page is what has to be true first, in order, and who does each step. Variable NAMES only; the owner pastes every secret by hand.
 
 Everything in the code is done and tested (section 7). What is left is Railway variables, one Twilio and one Cloudflare
-check, the legal text and the owner's spend decision. The flag (`AUTH_PHONE_LOGIN_ENABLED`) is the LAST step.
+check, one real contact line and the owner's spend decision. The flag (`AUTH_PHONE_LOGIN_ENABLED`) is the LAST step.
 
 ## 1. What "open to everyone" means in the code
 
@@ -51,11 +51,11 @@ Tags: **owner** = an account, a secret, legal text or money; **eng** = an engine
 3. **`PHONE_HASH_PEPPER` (owner, secret).** 32 or more random characters. The one hard refusal: with the flag on and no pepper the
    web process does not start.
 4. **`SUPPORT_CONTACT` (owner decision).** The email or https link printed beside the consent text as the HELP contact.
-5. **Legal text (owner).** Three bracketed notes in `frontend/templates/privacy.html` still address the owner (section 5). Until
-   they are replaced with the owner's answers the boot check keeps phone sign-in OFF even with the version variable set (a
-   critical log line names `file:line`), because setting `LEGAL_PAGES_APPROVED_VERSION` only removes the DRAFT banner and the
-   bracketed sentences would be published word for word. Then read `/terms`, `/privacy`, `/sms-consent` and set
-   `LEGAL_PAGES_APPROVED_VERSION=1` (exactly the consent text version).
+5. **Legal text (done in 1.5.77, owner reads it).** The three bracketed owner notes in `frontend/templates/privacy.html` were replaced on
+   2026-12-15 with each provider's own published retention (section 5), written as their statements with upper bounds so they hold
+   on any plan. The boot check still keeps phone sign-in OFF if a bracketed owner note ever comes back (a critical log line names
+   `file:line`). Then read `/terms`, `/privacy`, `/sms-consent` and set `LEGAL_PAGES_APPROVED_VERSION=1` (exactly the consent
+   text version), which removes the DRAFT banner.
 6. **Spend and capacity (owner decision, eng sets).** Section 4. At the code defaults only 15 new numbers a day get a code (30
    texts a day, half for new numbers) and the 16th is told "busy, try after midnight Eastern". Also decide
    `SMS_ALLOWED_COUNTRIES`: the default `US` refuses Puerto Rico, Guam, the US Virgin Islands, American Samoa and the Northern
@@ -83,6 +83,11 @@ Tags: **owner** = an account, a secret, legal text or money; **eng** = an engine
     `/login` is the phone page, `/register` shows the phone link, `/api/health` is the expected version. Rollback is the flag off
     (phone-created accounts cannot sign in until it is back on, so say so first) or, for a bad day, the
     `auth_phone.sends_paused` switch on the admin chat-usage page, which keeps the page and existing sessions.
+
+Setting the variables of steps 4 to 6 and 11 from a cloud session: the `vars` action of the `Release and deploy` workflow
+(`docs/RELEASING.md`, "Setting variables from a cloud session") takes `settings`, `service` and `apply`; run it as a dry run first,
+then with `apply`, then run `deploy` so the web service restarts with them. Secrets (the pepper, the Turnstile secret, the Twilio
+key) are never accepted there: the owner pastes those.
 
 ## 4. The limits for an open launch
 
@@ -118,22 +123,24 @@ after midnight Eastern" although this does not reset at midnight. Keep `SMS_PREP
 `SMS_TOPUP_AT` at every top-up. Changing a value needs a Railway variable change and a redeploy (the admin page edits only `chat.*`
 settings); after a Railway rollback re-check these variables, a rollback restores the old deployment's set.
 
-## 5. The three owner notes in the privacy page, and what the code does
+## 5. What the privacy page now says about retention, and where it comes from
 
-Only the owner can state the first two and the last; the rest of the "How long we keep things" list is what the code does
-(`backend/auth/phone/retention.py`, run by the nightly job of step 9):
+Written 2026-12-15 from each provider's public documents (each claim was checked a second time against its page); they are the
+providers' statements and can change, so re-check them when a provider changes its policy. The page says so itself.
 
-| Where | The note | What the owner answers |
+| Provider | What the page states | Source |
 |---|---|---|
-| `privacy.html:51` | "[The owner confirms each provider's retention before approval.]" | How long Twilio (codes, Lookup), Cloudflare (Turnstile), Railway (hosting, logs), the email provider and the chat model provider keep what they receive: one sentence each or a link to each policy. |
-| `privacy.html:63` | "[The owner confirms this period.]" | How long Railway keeps server logs on the plan in use. Logs never hold a number or a code (a test greps for it). |
-| `privacy.html:68` | "[The owner states the backup retention.]" | How long Railway keeps database backups. |
+| Twilio | no fixed period published for code and lookup records; deleted data can stay in backups up to 30 days; may keep some data longer for spam, fraud or abuse | Twilio data-retention and privacy documentation |
+| Cloudflare | no period published for visitor details; logs kept "a limited time"; the analytics we see in our own account up to 90 days | Cloudflare Turnstile privacy addendum, GDPR and analytics documentation |
+| Railway | logs up to 90 days then deleted (dashboard history is shorter on some plans); scheduled database backups up to about 3 months; internal disaster-recovery copies have no published limit | Railway docs (logs, volume backups) and its community answers on log storage |
+| Email provider | named only generically: a limited time under its own policy (DNS shows no sending domain set up for the site, so the provider in use was not confirmed) | none |
+| Anthropic (chat model) | about 30 days, not used for training; flagged conversations up to 2 years and safety scores up to 7 years | Anthropic privacy center and API data-retention documentation |
 
-What the code does, for the same page: sign-in code requests are deleted 7 days after they end (an open one whose code expired
-counts as ended, and its number is cleared at expiry); the record of each code sent, 30 days; wrong-code counters, 24 hours;
-the line-type lookup cache, 30 days; chat usage counters, 35 days; the phone number and identity, until the account is deleted
-from the admin hub (which frees the number). A number not used for 180 days is detached from its old account and gets a fresh one
-at its next sign-in.
+What the code does, for the same page (`backend/auth/phone/retention.py`, run by the nightly job of step 9): sign-in code requests are
+deleted 7 days after they end (an open one whose code expired counts as ended, and its number is cleared at expiry); the record of each
+code sent, 30 days; wrong-code counters, 24 hours; the line-type lookup cache, 30 days; chat usage counters, 35 days; the phone number
+and identity, until the account is deleted from the admin hub (which frees the number). A number not used for 180 days is detached from
+its old account and gets a fresh one at its next sign-in.
 
 ## 6. Known gaps (decided, not fixed here)
 
